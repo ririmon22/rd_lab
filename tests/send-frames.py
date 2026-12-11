@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Send crafted probe frames from an interface (Switch input observation).
+"""インターフェースから試験用フレームを送る（Switch 入力の観測用）。
 
-usage: send-frames.py IFNAME DST_MAC CLASS COUNT
-CLASS: macsec (ethertype 0x88e5, invalid SecTAG/ICV: receivers drop it)
-       mka    (EAPOL type 5 with garbage body: fails MKA ICV check)
-       plain  (local experimental ethertype 0x88b5)
-The payload carries an ASCII marker so captures can be matched.
+使い方: send-frames.py IFNAME DST_MAC CLASS COUNT
+CLASS: macsec（EtherType 0x88e5。SecTAG/ICV が不正なので受信側は破棄する）
+       mka   （EAPOL type 5 で本文は無意味。MKA の ICV 検査で失敗する）
+       plain （ローカル実験用 EtherType 0x88b5）
+ペイロードに ASCII のマーカーを入れ、捕捉と突き合わせられるようにする。
 """
 import socket
 import struct

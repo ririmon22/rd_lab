@@ -1,19 +1,19 @@
 /*
- * rd-switch: Linux Switch for PRELIMINARY checks (profile B-L). The
- * commercial Switch under evaluation uses its own standard functions; this
- * program never stands in for it.
+ * rd-switch: 予備確認用の Linux Switch（プロファイル B-L）。評価対象の商用
+ * Switch は機器の標準機能を使う。このプログラムは商用 Switch の代わりには
+ * ならない。
  *
- * Embeds hostapd 2.12.1 (its objects are linked without hostapd/main.o; see
- * switch/build.mk): one wired 802.1X authenticator / RADIUS NAS per access
- * port, driven by this process's eloop. Port authorization comes from
- * hostapd's sta_authorized_cb and is applied with libnftables to a bridge
- * whose forwarding policy is drop. No menu, no stdin, no external commands.
+ * hostapd 2.12.1 を組み込む（hostapd/main.o を除いたオブジェクトをリンクする。
+ * switch/build.mk を参照）。アクセスポートごとに有線 802.1X Authenticator /
+ * RADIUS NAS を1つ置き、このプロセスの eloop で動かす。ポートの認可は hostapd
+ * の sta_authorized_cb から受け、転送ポリシーが drop のブリッジへ libnftables
+ * で反映する。メニュー、標準入力、外部コマンドは使わない。
  *
- * Fail-closed: ports start closed; an open port is a set element with a
- * lease that this process keeps refreshing, so a crashed or hung switch
- * process closes the port when the lease runs out. On exit all ports close.
+ * fail-closed: ポートは閉じた状態で始まる。開いたポートはリース付きの set
+ * 要素で、このプロセスが更新し続ける。プロセスが異常終了・停止するとリース
+ * 切れでポートが閉じる。終了時は全ポートを閉じる。
  *
- * usage: rd-switch CONFIG [KEY=VALUE...]
+ * 使い方: rd-switch CONFIG [KEY=VALUE...]
  */
 
 #include "utils/includes.h"
@@ -40,9 +40,9 @@
 
 struct port {
 	const char *name;
-	const char *label;        /* a / b, for counter names */
+	const char *label;        /* a / b。カウンタ名に使う */
 	struct hostapd_iface *iface;
-	unsigned int authorized;  /* authorized stations on this port */
+	unsigned int authorized;  /* このポートで認可済みの端末数 */
 	bool open;
 };
 
@@ -90,7 +90,7 @@ static int port_open(struct port *p, bool refresh)
 {
 	char cmd[256];
 
-	/* One batch: delete+add renews the lease atomically. */
+	/* 1回のバッチで delete+add し、リースを不可分に更新する。 */
 	if (refresh)
 		os_snprintf(cmd, sizeof(cmd),
 			    "delete element bridge rd_lab auth_ports { \"%s\" }\n"
@@ -111,7 +111,7 @@ static void port_close(struct port *p)
 		    "delete element bridge rd_lab auth_ports { \"%s\" }\n",
 		    p->name);
 	if (nft_run(cmd) != 0) {
-		/* Could not close this one: close every port. */
+		/* このポートを閉じられなかった: 全ポートを閉じる。 */
 		close_all_ports();
 		rd_log("switch", "close of %s failed: all ports closed", p->name);
 	}
@@ -145,7 +145,7 @@ static char * build_ruleset(const char *template_path)
 						    "        iifname \"%s\" ether type %s counter name \"%s\"\n",
 						    sw.port[i].name, match[c], name);
 				else
-					/* Only frames bridged from an access port. */
+					/* アクセスポートから転送されたフレームだけを数える。 */
 					os_snprintf(line, sizeof(line),
 						    "        iifname { \"%s\", \"%s\" } oifname \"%s\" ether type %s counter name \"%s\"\n",
 						    sw.port[0].name, sw.port[1].name,
@@ -168,7 +168,7 @@ static char * build_ruleset(const char *template_path)
 	}
 }
 
-/* ------------------------------------------------------------ bridge */
+/* ------------------------------------------------------------ ブリッジ */
 
 static int write_file(const char *path, const char *value)
 {
@@ -211,7 +211,7 @@ static int setup_bridge(void)
 		close(s);
 		return -1;
 	}
-	/* Forward the PAE group address so MKA can cross; nft decides. */
+	/* MKA が通れるよう PAE グループアドレスを転送対象にする。可否は nft が決める。 */
 	os_snprintf(path, sizeof(path),
 		    "/sys/class/net/%s/bridge/group_fwd_mask", sw.bridge);
 	if (write_file(path, "8") < 0)
@@ -219,7 +219,7 @@ static int setup_bridge(void)
 	os_snprintf(path, sizeof(path), "/sys/class/net/%s/bridge/stp_state",
 		    sw.bridge);
 	write_file(path, "0");
-	/* The switch itself sends nothing on the access segment. */
+	/* Switch 自身はアクセス側へ何も送らない。 */
 	os_snprintf(path, sizeof(path),
 		    "/proc/sys/net/ipv6/conf/%s/disable_ipv6", sw.bridge);
 	write_file(path, "1");
@@ -317,8 +317,8 @@ static void on_logger(void *ctx, const u8 *addr, unsigned int module,
 }
 
 /*
- * Driver initialization for the wired driver: the part of hostapd main.c's
- * (static) hostapd_driver_init that applies to a wired port without MLD.
+ * wired ドライバの初期化。hostapd main.c の（static な）hostapd_driver_init
+ * のうち、MLD を使わない有線ポートに当てはまる部分。
  */
 static int driver_init(struct hostapd_iface *iface)
 {
@@ -391,7 +391,7 @@ static struct hostapd_iface * port_iface(struct port *p, const char *tdir,
 	free(text);
 	if (fd < 0)
 		return NULL;
-	iface = hostapd_init(&sw.interfaces, cpath); /* config_read_cb */
+	iface = hostapd_init(&sw.interfaces, cpath); /* 内部で config_read_cb を呼ぶ */
 	close(fd);
 	if (!iface)
 		return NULL;
@@ -435,9 +435,9 @@ int main(int argc, char *argv[])
 	if (os_program_init())
 		return 1;
 	wpa_debug_timestamp = 1;
-	wpa_debug_level = MSG_INFO; /* never key dumps */
+	wpa_debug_level = MSG_INFO; /* 鍵を出力しない */
 
-	/* 1. Closed before any port is bridged. */
+	/* 1. どのポートもブリッジに入れる前に閉じておく。 */
 	sw.nft = nft_ctx_new(NFT_CTX_DEFAULT);
 	if (!sw.nft)
 		return 1;
@@ -461,7 +461,7 @@ int main(int argc, char *argv[])
 	rd_log("switch", "bridge %s ports %s %s up; all ports unauthorized; log %s",
 	       sw.bridge, sw.port[0].name, sw.port[1].name, rd_log_path());
 
-	/* 2. hostapd library: event loop, drivers, one NAS per port. */
+	/* 2. hostapd ライブラリ: イベントループ、ドライバ、ポートごとに1つの NAS。 */
 	hostapd_logger_register_cb(on_logger);
 	if (eap_server_register_methods() || eloop_init()) {
 		rd_log("switch", "hostapd global init failed");
@@ -516,7 +516,7 @@ int main(int argc, char *argv[])
 		rd_log("switch", "hostapd interface setup failed");
 	}
 
-	/* 3. Close every port, then tear hostapd down. */
+	/* 3. 全ポートを閉じてから hostapd を解放する。 */
 	close_all_ports();
 	rd_log("switch", "ports closed (forward policy drop remains)");
 	eloop_cancel_timeout(lease_refresh, NULL, NULL);

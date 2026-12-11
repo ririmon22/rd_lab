@@ -1,6 +1,6 @@
 /*
- * rd_lab common helpers shared by rd-supplicant, rd-switch and rd-radius.
- * Plain C, no OSS headers: compiled with each role's OSS build flags.
+ * rd-supplicant、rd-switch、rd-radius が共有する rd_lab の共通関数。
+ * OSS のヘッダに依存しない C。各役割の OSS ビルドフラグでコンパイルする。
  */
 #ifndef RD_COMMON_H
 #define RD_COMMON_H
@@ -8,19 +8,19 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-/* key=value configuration: FILE, then KEY=VALUE overrides from argv. */
+/* key=value 形式の設定: FILE を読み、argv の KEY=VALUE で上書きする。 */
 int rd_conf_load(const char *path, int argc, char **argv);
 const char *rd_conf(const char *key, const char *def);
 const char *rd_conf_req(const char *key);
 int rd_conf_int(const char *key, int def);
-/* Absolute path of a configured path (relative to the working directory). */
+/* 設定されたパスの絶対パス（相対パスは作業ディレクトリ基準）。 */
 const char *rd_conf_path(const char *key, const char *def);
 
 /*
- * Logging. rd_log_tee(): stdout and stderr of the whole process (including
- * OSS output) go to the terminal and to DIR/NAME-<time>.log via an in-process
- * thread. rd_log_dual(): only rd_log() lines go to terminal and file (used by
- * the interactive supplicant, whose OSS log has its own file).
+ * ログ。rd_log_tee(): プロセス全体の標準出力と標準エラー（OSS の出力を含む）
+ * を、プロセス内のスレッドで端末と DIR/NAME-<時刻>.log の両方へ送る。
+ * rd_log_dual(): rd_log() の行だけを端末とファイルへ出す（対話型の
+ * サプリカントで使う。OSS のログは別ファイルに出る）。
  */
 int rd_log_tee(const char *dir, const char *name);
 int rd_log_dual(const char *dir, const char *name);
@@ -29,14 +29,14 @@ const char *rd_log_path(void);
 void rd_log(const char *tag, const char *fmt, ...)
 	__attribute__((format(printf, 2, 3)));
 void rd_now(char *buf, size_t len);
-void rd_stamp(char *buf, size_t len); /* YYYYmmddTHHMMSS */
+void rd_stamp(char *buf, size_t len); /* 形式 YYYYmmddTHHMMSS */
 
-/* Secret file: must exist, be non-empty and not group/world accessible. */
+/* 秘密ファイル: 存在し、空でなく、group/world から読めないこと。 */
 int rd_read_secret(const char *path, char *buf, size_t len);
 void rd_wipe(void *p, size_t len);
 bool rd_is_hex(const char *s, size_t min_len, size_t max_len);
 
-/* Template rendering: @NAME@ replaced by vars[i].value; unknown = error. */
+/* テンプレート展開: @NAME@ を vars[i].value で置換する。未知の名前はエラー。 */
 struct rd_var {
 	const char *name;
 	const char *value;
@@ -45,8 +45,8 @@ char *rd_render_file(const char *template_path, const struct rd_var *vars,
 		     size_t nvars);
 
 /*
- * In-memory file for handing a configuration (that may contain secrets) to
- * an OSS parser that wants a path. Returns fd; PATH receives /proc/self/fd/N.
+ * パスを要求する OSS パーサへ、秘密を含みうる設定を渡すためのメモリ上の
+ * ファイル。fd を返し、PATH には /proc/self/fd/N が入る。
  */
 int rd_memfd(const char *name, const char *content, char *path, size_t len);
 

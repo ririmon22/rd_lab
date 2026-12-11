@@ -1,4 +1,4 @@
-/* rd_lab common helpers. See rd_common.h. */
+/* rd_lab の共通関数。rd_common.h を参照。 */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -152,13 +152,13 @@ const char *rd_conf_path(const char *key, const char *def)
 	return rd_conf(key, NULL);
 }
 
-/* ------------------------------------------------------------ logging */
+/* ------------------------------------------------------------ ログ */
 
 static FILE *log_file;
 static char log_path[PATH_MAX];
 static int tee_pipe[2] = { -1, -1 };
-static int tee_stop[2] = { -1, -1 }; /* written once by rd_log_close */
-static pid_t tee_pid; /* forked children (embedded OSS) must not stop the tee */
+static int tee_stop[2] = { -1, -1 }; /* rd_log_close が一度だけ書き込む */
+static pid_t tee_pid; /* fork した子（組み込み OSS）に tee を止めさせない */
 static int term_fd = -1;
 static pthread_t tee_thread;
 static bool tee_running;
@@ -185,7 +185,7 @@ void rd_stamp(char *buf, size_t len)
 	strftime(buf, len, "%Y%m%dT%H%M%S", &tm);
 }
 
-/* mkdir -p with mode 0700 for every directory it creates. */
+/* mkdir -p 相当。作成するディレクトリはすべてモード 0700。 */
 int rd_mkdir_private(const char *path)
 {
 	char buf[PATH_MAX], *p;
@@ -265,9 +265,9 @@ static bool tee_copy(void)
 }
 
 /*
- * Copies the pipe to the terminal and the log file. It ends on EOF or when
- * rd_log_close asks; then it drains what is buffered without waiting, since
- * an embedded library may still hold a duplicate of the write end.
+ * パイプの内容を端末とログファイルへ写す。EOF か rd_log_close の要求で終わる。
+ * 組み込みライブラリが書き込み側の複製を持ち続けることがあるため、終了時は
+ * 待たずにバッファ済みの分だけを吐き出す。
  */
 static void *tee_main(void *arg)
 {
@@ -330,11 +330,11 @@ int rd_log_dual(const char *dir, const char *name)
 void rd_log_close(void)
 {
 	if (tee_running && getpid() != tee_pid)
-		return; /* exit() of a forked child: the tee belongs to the parent */
+		return; /* fork した子の exit(): tee は親プロセスのもの */
 	if (tee_running) {
 		fflush(stdout);
 		fflush(stderr);
-		/* Back to the terminal; the thread drains the pipe and ends. */
+		/* 出力を端末に戻す。スレッドはパイプを吐き出して終わる。 */
 		dup2(term_fd, STDOUT_FILENO);
 		dup2(term_fd, STDERR_FILENO);
 		write_all(tee_stop[1], "x", 1);
@@ -368,7 +368,7 @@ void rd_log(const char *tag, const char *fmt, ...)
 	va_end(ap);
 	strcat(line, "\n");
 	if (tee_running) {
-		/* stdout is the tee: terminal and file. */
+		/* stdout は tee: 端末とファイルの両方へ出る。 */
 		fputs(line, stdout);
 		fflush(stdout);
 		return;
@@ -381,7 +381,7 @@ void rd_log(const char *tag, const char *fmt, ...)
 	pthread_mutex_unlock(&log_lock);
 }
 
-/* ------------------------------------------------------------ secrets */
+/* ------------------------------------------------------------ 秘密 */
 
 void rd_wipe(void *p, size_t len)
 {
@@ -434,7 +434,7 @@ bool rd_is_hex(const char *s, size_t min_len, size_t max_len)
 	return true;
 }
 
-/* ------------------------------------------------------------ templates */
+/* ------------------------------------------------------------ テンプレート */
 
 char *rd_render_file(const char *template_path, const struct rd_var *vars,
 		     size_t nvars)

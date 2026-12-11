@@ -1,20 +1,21 @@
 /*
- * rd-radius: RADIUS role of rd_lab. Non-interactive; state goes to the log.
+ * rd-radius: rd_lab の RADIUS 役割。非対話で動き、状態はログに出す。
  *
- * Embeds the FreeRADIUS 3.2.11 server in this process: the objects of the
- * upstream radiusd target except radiusd.o are linked with this file, and
- * libfreeradius-{server,radius,eap} plus the rlm_* modules (dlopen) come from
- * the same FreeRADIUS build (see radius/build.mk). This main performs the
- * fixed start-up radiusd would do for "-f -l stdout -n radiusd -d RADDB":
- * tls_global_init, main_config_init, radius_event_init, modules_init,
- * radius_event_start, then radius_event_process until SIGTERM/SIGINT.
- * EAP-TLS, RADIUS and cryptography are FreeRADIUS/OpenSSL.
+ * FreeRADIUS 3.2.11 のサーバーをこのプロセスに組み込む。上流の radiusd
+ * ターゲットのオブジェクトから radiusd.o を除いたものをこのファイルとリンク
+ * し、libfreeradius-{server,radius,eap} と rlm_* モジュール（dlopen）は同じ
+ * FreeRADIUS ビルドのものを使う（radius/build.mk を参照）。この main は、
+ * radiusd を "-f -l stdout -n radiusd -d RADDB" で起動したときの固定の起動
+ * 手順を行う: tls_global_init、main_config_init、radius_event_init、
+ * modules_init、radius_event_start の後、SIGTERM/SIGINT まで
+ * radius_event_process を回す。EAP-TLS、RADIUS、暗号処理は
+ * FreeRADIUS/OpenSSL が行う。
  *
- * Secrets and site parameters reach the static raddb (config/radius) only as
- * $ENV{RD_...} values set here; the shared secret is removed from the
- * environment as soon as the configuration has been parsed.
+ * 秘密とサイト固有の値は、ここで設定する $ENV{RD_...} としてだけ静的な raddb
+ * （config/radius）へ渡す。共有秘密は設定の解析が終わりしだい環境変数から
+ * 消す。
  *
- * usage: rd-radius CONFIG [KEY=VALUE...]
+ * 使い方: rd-radius CONFIG [KEY=VALUE...]
  */
 RCSID("rd_lab rd-radius")
 
@@ -28,7 +29,7 @@ RCSID("rd_lab rd-radius")
 
 #include "rd_common.h"
 
-/* Globals that the server objects expect from the radiusd main file. */
+/* サーバーのオブジェクトが radiusd の main ファイルに期待するグローバル変数。 */
 char const *radacct_dir = NULL;
 char const *radlog_dir = NULL;
 bool log_stripped_names;
@@ -78,7 +79,7 @@ int main(int argc, char *argv[])
 	if (rd_log_tee(log_dir, "radius") < 0)
 		return 1;
 
-	/* Site parameters for the static raddb ($ENV{...}). */
+	/* 静的な raddb 用のサイト固有値（$ENV{...}）。 */
 	{
 		char path[PATH_MAX];
 
@@ -96,7 +97,7 @@ int main(int argc, char *argv[])
 	set_env("RD_RADIUS_SECRET", secret);
 	rd_wipe(secret, sizeof(secret));
 
-	/* Equivalent of: radiusd -f -l stdout -n radiusd -d RADDB */
+	/* radiusd -f -l stdout -n radiusd -d RADDB と同等の初期化 */
 	autofree = talloc_init("main");
 	rad_debug_lvl = 0;
 	set_radius_dir(autofree, raddb);
@@ -106,7 +107,7 @@ int main(int argc, char *argv[])
 	main_config.daemonize = false;
 	main_config.dictionary_dir = talloc_typed_strdup(autofree,
 		rd_conf_path("dictdir", NULL));
-	fr_log_fp = stdout; /* stdout is the in-process tee: terminal + file */
+	fr_log_fp = stdout; /* stdout はプロセス内の tee: 端末とファイルへ出る */
 	default_log.dst = L_DST_STDOUT;
 	default_log.fd = STDOUT_FILENO;
 
@@ -132,7 +133,7 @@ int main(int argc, char *argv[])
 		unsetenv("RD_RADIUS_SECRET");
 		return EXIT_FAILURE;
 	}
-	/* Parsed into the client definition; not needed in the environment. */
+	/* クライアント定義に取り込み済み。環境変数にはもう不要。 */
 	unsetenv("RD_RADIUS_SECRET");
 #if defined(HAVE_OPENSSL_CRYPTO_H) && defined(ENABLE_OPENSSL_VERSION_CHECK)
 	if (tls_global_version_check(main_config.allow_vulnerable_openssl) < 0)
@@ -157,7 +158,7 @@ int main(int argc, char *argv[])
 		ERROR("%s", fr_strerror());
 		return EXIT_FAILURE;
 	}
-	signal(SIGHUP, SIG_IGN); /* no reload: restart to change configuration */
+	signal(SIGHUP, SIG_IGN); /* 再読み込みはしない: 設定変更は再起動で行う */
 #ifdef WITH_STATS
 	radius_stats_init(0);
 #endif
@@ -165,7 +166,7 @@ int main(int argc, char *argv[])
 	state = fr_state_init(NULL);
 
 	while ((status = radius_event_process()) == 0x80) {
-		/* HUP is ignored; nothing to reload. */
+		/* HUP は無視する。再読み込みするものはない。 */
 	}
 	if (status < 0) {
 		ERROR("Exiting due to internal error: %s", fr_strerror());

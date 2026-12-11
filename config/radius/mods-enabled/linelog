@@ -1,4 +1,4 @@
-# One decision line per final result, for correlating with Switch/terminal logs.
+# 最終結果ごとに判定を1行残す。Switch・端末のログとの突き合わせ用。
 linelog rd_lab_accept {
     filename = $ENV{RD_RUN_DIR}/decisions.log
     permissions = 0600

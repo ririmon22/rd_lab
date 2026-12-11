@@ -1,6 +1,7 @@
-# rd-switch: hostapd 2.12.1 objects (built by its own Makefile, out of tree,
-# with switch/hostapd.config) linked with our main, without hostapd/main.o.
-# Our code is compiled with the same CFLAGS as the hostapd objects.
+# rd-switch: hostapd 2.12.1 のオブジェクト（上流の Makefile で
+# switch/hostapd.config を使い、ソースツリー外にビルドする）を、hostapd/main.o
+# を除いて自前の main とリンクする。自前のコードも hostapd のオブジェクトと
+# 同じ CFLAGS でコンパイルする。
 include $(dir $(lastword $(MAKEFILE_LIST)))../common/oss.mk
 
 HAPD_NAME := hostapd-2.12.1

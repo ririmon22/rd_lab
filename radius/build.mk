@@ -1,8 +1,8 @@
-# rd-radius: FreeRADIUS 3.2.11 built with its own configure/make and installed
-# under $(BUILD)/freeradius (libraries, rlm_* modules, dictionaries). Our main
-# is linked with the objects of the upstream radiusd target except radiusd.o,
-# against libfreeradius-{server,radius,eap}, exporting symbols for the
-# dlopen()ed modules exactly as radiusd is linked.
+# rd-radius: FreeRADIUS 3.2.11 を上流の configure/make でビルドし、
+# $(BUILD)/freeradius にインストールする（ライブラリ、rlm_* モジュール、辞書）。
+# 自前の main を、上流 radiusd ターゲットのオブジェクト（radiusd.o を除く）と
+# libfreeradius-{server,radius,eap} にリンクする。dlopen() するモジュールのため、
+# radiusd と同じくシンボルを公開してリンクする。
 include $(dir $(lastword $(MAKEFILE_LIST)))../common/oss.mk
 
 FR_NAME := freeradius-server-3.2.11
@@ -34,7 +34,7 @@ $(VARS): $(FR_PREFIX)/.installed $(PRINT_MK) $(ROOT)/radius/fr-sources.mk
 -include $(VARS)
 FR_OBJS = $(patsubst %.c,$(FR)/build/objs/src/main/%.o,$(FR_SOURCES))
 
-# FreeRADIUS CFLAGS use paths relative to its source tree.
+# FreeRADIUS の CFLAGS はソースツリーからの相対パスを使う。
 $(OBJ)/rd_radius.o: $(ROOT)/radius/rd_radius.c $(ROOT)/common/rd_common.h $(VARS)
 	mkdir -p $(OBJ)
 	cd $(FR) && $(CC) $(FR_CFLAGS) -I$(ROOT)/common -c -o $@ $<

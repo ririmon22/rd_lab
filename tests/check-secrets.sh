@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Fail if any secret value from the bundles appears in logs/evidence or in git.
+# バンドル内の秘密の値がログ・証跡・git に現れたら失敗にする。
 #
 #   tests/check-secrets.sh SECRETS_DIR EVIDENCE_DIR...
 #
-# Checked values: RADIUS shared secret, CAK, and every base64 line of every
-# private key (*.key). Matches are reported by file name only, never by value.
+# 照合する値: RADIUS 共有秘密、CAK、すべての秘密鍵（*.key）の base64 行すべて。
+# 一致はファイル名だけで報告し、値は表示しない。
 set -euo pipefail
 secrets=${1:?secrets dir}; shift
 (( $# )) || { echo "usage: check-secrets.sh SECRETS_DIR EVIDENCE_DIR..." >&2; exit 2; }
@@ -17,7 +17,7 @@ trap 'rm -f -- "$patterns"' EXIT
 [[ -s $patterns ]] || { echo "no secret values found under $secrets" >&2; exit 2; }
 
 status=0
-# -a: also scan binary files such as pcaps; -l: names only.
+# -a: pcap などのバイナリも調べる。-l: ファイル名だけ。
 if leaks=$(grep -rlaF -f "$patterns" -- "$@" 2>/dev/null); then
     printf 'SECRET FOUND in: %s\n' $leaks
     status=1

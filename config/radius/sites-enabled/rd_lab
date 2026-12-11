@@ -5,12 +5,12 @@ server rd_lab {
         port = $ENV{RD_RADIUS_PORT}
     }
     authorize {
-        # ok: EAP start, updated: continuing EAP session.
+        # ok: EAP の開始、updated: 継続中の EAP セッション。
         eap {
             ok = return
             updated = return
         }
-        # Anything that is not EAP is rejected.
+        # EAP 以外はすべて拒否する。
         update control {
             &Auth-Type := Reject
         }
@@ -26,11 +26,10 @@ server rd_lab {
     }
 }
 
-# Called by the EAP-TLS module after chain validation against the lab CA.
-# A terminal is authorized only by its own verified certificate: CN must be a
-# known terminal (A or B, the CNs issued by scripts/pki.sh) and equal the EAP
-# identity it presented. Each request is
-# decided independently; nothing waits for the other terminal.
+# ラボ CA によるチェーン検証の後に EAP-TLS モジュールから呼ばれる。
+# 端末は自身の検証済み証明書だけで認可する: CN が既知の端末（scripts/pki.sh
+# が発行する CN の A または B）で、かつ提示した EAP Identity と一致すること。
+# 各要求は独立に判定し、他方の端末は待たない。
 server check-eap-tls {
     authorize {
         if (&TLS-Client-Cert-Common-Name && &User-Name && \

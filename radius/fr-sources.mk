@@ -1,5 +1,5 @@
-# Prints the source files of the upstream radiusd target, minus radiusd.c
-# (its main), straight from FreeRADIUS's own src/main/radiusd.mk.
+# 上流 radiusd ターゲットのソースファイルから radiusd.c（main）を除いたものを、
+# FreeRADIUS 自身の src/main/radiusd.mk から直接読み出して表示する。
 OPENSSL_LIBS := -lssl
 include $(FR)/src/main/radiusd.mk
 rd-print:

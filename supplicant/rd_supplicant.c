@@ -1,19 +1,19 @@
 /*
- * rd-supplicant: terminal A/B of rd_lab.
+ * rd-supplicant: rd_lab の端末 A/B。
  *
- * Embeds wpa_supplicant 2.12 in this process (its objects are linked
- * without its main.o; see supplicant/build.mk). Two wpa_supplicant
- * interfaces share one wpa_global and one eloop:
- *   - "auth": driver wired, IEEE 802.1X EAP-TLS (TLS 1.3) on the access port
- *   - "kay":  driver macsec_linux, standard MKA with the pre-shared CAK/CKN,
- *             added only after this terminal's own final EAP success.
- * EAP-TLS, MKA and all cryptography are wpa_supplicant/OpenSSL; MACsec data
- * protection is the Linux kernel. No wpa_ctrl, no external commands.
+ * wpa_supplicant 2.12 をこのプロセスに組み込む（main.o を除いたオブジェクト
+ * をリンクする。supplicant/build.mk を参照）。2つの wpa_supplicant
+ * インターフェースが1つの wpa_global と1つの eloop を共有する:
+ *   - "auth": wired ドライバ。アクセスポート上の IEEE 802.1X EAP-TLS（TLS 1.3）
+ *   - "kay":  macsec_linux ドライバ。事前共有 CAK/CKN による標準 MKA。
+ *             自端末の最終 EAP 成功後にだけ追加する。
+ * EAP-TLS、MKA と暗号処理はすべて wpa_supplicant/OpenSSL が行い、MACsec の
+ * データ保護は Linux カーネルが行う。wpa_ctrl も外部コマンドも使わない。
  *
- * The interactive menu (stdin) is the only operator interface:
- *   1 connect, 2 status, 3 disconnect (EAPOL-Logoff), 4 reconnect, 0 quit
+ * 操作者向けのインターフェースは対話メニュー（標準入力）だけ:
+ *   1 接続、2 状態、3 切断（EAPOL-Logoff）、4 再接続、0 終了
  *
- * usage: rd-supplicant CONFIG [KEY=VALUE...]
+ * 使い方: rd-supplicant CONFIG [KEY=VALUE...]
  */
 
 #include "includes.h"
@@ -37,11 +37,11 @@
 
 static struct {
 	struct wpa_global *global;
-	struct wpa_supplicant *auth; /* wired EAP-TLS interface */
-	struct wpa_supplicant *kay;  /* macsec_linux KaY interface */
+	struct wpa_supplicant *auth; /* 有線 EAP-TLS 用インターフェース */
+	struct wpa_supplicant *kay;  /* macsec_linux の KaY 用インターフェース */
 	const char *identity;
 	const char *ifname;
-	const char *macsec_addr;     /* a.b.c.d/len */
+	const char *macsec_addr;     /* a.b.c.d/プレフィックス長 */
 	const char *bundle;
 	const char *template_dir;
 	const char *server_name;
@@ -62,7 +62,7 @@ struct sa_view {
 	bool key_server;
 };
 
-/* ------------------------------------------------------------ helpers */
+/* ------------------------------------------------------------ 補助関数 */
 
 static int if_up(const char *ifname)
 {
@@ -81,7 +81,7 @@ static int if_up(const char *ifname)
 	return ret;
 }
 
-/* Name of the MACsec interface the KaY created on top of the access port. */
+/* KaY がアクセスポート上に作成した MACsec インターフェースの名前を返す。 */
 static bool find_macsec_if(char *name, size_t len)
 {
 	DIR *d = opendir("/sys/class/net");
@@ -117,7 +117,7 @@ static bool find_macsec_if(char *name, size_t len)
 	return found;
 }
 
-/* Keep the configured IPv4 test address on the MACsec interface. */
+/* 設定された IPv4 試験用アドレスを MACsec インターフェースに付与し続ける。 */
 static void ensure_macsec_addr(void)
 {
 	char dev[IFNAMSIZ], addr[64], *slash;
@@ -163,10 +163,10 @@ static void ensure_macsec_addr(void)
 }
 
 /*
- * Final EAP success of the current session: the EAP-Success event was seen,
- * the EAPOL state machine has not failed and wpa_supplicant reached
- * COMPLETED, which for wired 802.1X with eapol_flags=0 is entered together
- * with the Authorized supplicant port (SUPP_PAE AUTHENTICATED).
+ * 現在のセッションの最終 EAP 成功を判定する: EAP-Success イベントを受け、
+ * EAPOL 状態機械が失敗しておらず、wpa_supplicant が COMPLETED に達している
+ * こと。eapol_flags=0 の有線 802.1X では、COMPLETED にはサプリカントポートの
+ * Authorized（SUPP_PAE AUTHENTICATED）と同時に入る。
  */
 static bool auth_authorized(void)
 {
@@ -251,7 +251,7 @@ static void update_state(void)
 	}
 }
 
-/* ------------------------------------------------------------ interfaces */
+/* ------------------------------------------------------------ インターフェース */
 
 static struct wpa_supplicant * add_iface(const char *driver,
 					 const char *template,
@@ -277,7 +277,7 @@ static struct wpa_supplicant * add_iface(const char *driver,
 	iface.ifname = st.ifname;
 	iface.confname = cpath;
 	wpa_s = wpa_supplicant_add_iface(st.global, &iface, NULL);
-	close(fd); /* parsed; the configuration never existed on disk */
+	close(fd); /* 解析済み。設定はディスクに一度も書かれない */
 	return wpa_s;
 }
 
@@ -308,11 +308,11 @@ static void do_connect(void)
 		return;
 	}
 	/*
-	 * EAPOL-Start retransmission (IEEE 802.1X startPeriod/maxStart, via
-	 * the EAPOL state machine API). An authenticator may still be tearing
-	 * down the previous session after our Logoff (hostapd removes the
-	 * station some seconds later) and drop the first Start; retrying it
-	 * within auth_timeout instead of the default 30 s lets reconnect work.
+	 * EAPOL-Start の再送（IEEE 802.1X の startPeriod/maxStart を EAPOL 状態
+	 * 機械の API で設定する）。Logoff の直後は Authenticator が前のセッション
+	 * を片付けている途中で（hostapd は数秒後に端末の情報を消す）、最初の Start
+	 * を捨てることがある。既定の 30 秒ではなく auth_timeout 内に再送すること
+	 * で再接続が成立する。
 	 */
 	eapol_sm_configure(st.auth->eapol, -1, -1, st.start_period,
 			   st.auth_timeout / st.start_period + 1);
@@ -369,7 +369,7 @@ static void do_disconnect(bool logoff)
 		return;
 	}
 	if (logoff && st.auth && st.auth->eapol) {
-		/* Same call as the LOGOFF control command; sent synchronously. */
+		/* 制御コマンド LOGOFF と同じ呼び出し。同期的に送信される。 */
 		eapol_sm_notify_logoff(st.auth->eapol, true);
 		rd_log(st.tag, "disconnect: EAPOL-Logoff sent");
 	}
@@ -415,7 +415,7 @@ static void do_status(void)
 	fflush(stdout);
 }
 
-/* ------------------------------------------------------------ events */
+/* ------------------------------------------------------------ イベント */
 
 static void on_msg(void *ctx, int level, enum wpa_msg_type type,
 		   const char *txt, size_t len)
@@ -426,7 +426,7 @@ static void on_msg(void *ctx, int level, enum wpa_msg_type type,
 	if (!st.auth || ctx != st.auth)
 		return;
 	if (os_strncmp(txt, "CTRL-EVENT-EAP-STARTED", 22) == 0) {
-		st.eap_success_seen = false; /* a new EAP exchange */
+		st.eap_success_seen = false; /* 新しい EAP 交換の開始 */
 	} else if (os_strncmp(txt, "CTRL-EVENT-EAP-SUCCESS", 22) == 0) {
 		st.eap_success_seen = true;
 		rd_log(st.tag, "EAP success event");
@@ -444,7 +444,7 @@ static void tick(void *eloop_ctx, void *user_ctx)
 	(void) user_ctx;
 	if (st.auth && !st.kay) {
 		if (st.eap_success_seen && auth_authorized()) {
-			/* This terminal's own final EAP success: start MKA. */
+			/* 自端末の最終 EAP 成功: MKA を開始する。 */
 			rd_log(st.tag, "final EAP success confirmed (EAP-Success, COMPLETED); starting KaY");
 			start_kay();
 		} else {
@@ -496,7 +496,7 @@ static void on_stdin(int sock, void *eloop_ctx, void *sock_ctx)
 		*nl = '\0';
 		os_strlcpy(cmd, buf, sizeof(cmd));
 		cmd[strcspn(cmd, "\r \t")] = '\0';
-		os_memmove(buf, nl + 1, used - line_len); /* includes NUL */
+		os_memmove(buf, nl + 1, used - line_len); /* 終端の NUL も含めて移動する */
 		used -= line_len + 1;
 		if (os_strcmp(cmd, "1") == 0) {
 			do_connect();
@@ -519,7 +519,7 @@ static void on_stdin(int sock, void *eloop_ctx, void *sock_ctx)
 		show_menu();
 	}
 	if (used == sizeof(buf) - 1)
-		used = 0; /* overlong line: discard */
+		used = 0; /* 長すぎる行は破棄する */
 }
 
 int main(int argc, char *argv[])
@@ -557,7 +557,7 @@ int main(int argc, char *argv[])
 		    log_dir, st.identity, stamp);
 
 	os_memset(&params, 0, sizeof(params));
-	params.wpa_debug_level = MSG_INFO; /* never MSG_DEBUG/-K: no key dumps */
+	params.wpa_debug_level = MSG_INFO; /* MSG_DEBUG や -K 相当は使わない: 鍵を出力しない */
 	params.wpa_debug_timestamp = 1;
 	params.wpa_debug_file_path = oss_log;
 	st.global = wpa_supplicant_init(&params);
@@ -573,7 +573,7 @@ int main(int argc, char *argv[])
 	eloop_register_timeout(0, 200000, tick, NULL, NULL);
 	show_menu();
 
-	ret = wpa_supplicant_run(st.global); /* SIGINT/SIGTERM end the loop */
+	ret = wpa_supplicant_run(st.global); /* SIGINT/SIGTERM でループを抜ける */
 	eloop_cancel_timeout(tick, NULL, NULL);
 	if (st.kay || st.auth)
 		do_disconnect(false);

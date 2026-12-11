@@ -1,8 +1,8 @@
-# Generated keys, certificates, CAK/CKN and RADIUS secrets. Never commit.
+# 生成した鍵・証明書・CAK/CKN・RADIUS 共有秘密。コミットしない。
 /secrets/
-# Rendered runtime configuration (may contain secrets) and pid/ctrl files.
+# 実行時ファイル（秘密を含みうる展開済み設定、pid など）。
 /run/
-# Logs, captures and test results.
+# ログ、パケット捕捉、試験結果。
 /logs/
-# OSS sources, objects and the rd-* executables (make).
+# OSS のソース、オブジェクト、rd-* 実行ファイル（make の生成物）。
 /build/

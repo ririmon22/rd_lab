@@ -1,8 +1,9 @@
-# rd-supplicant: wpa_supplicant 2.12 objects (built by its own Makefile, out
-# of tree, with supplicant/wpa_supplicant.config) linked with our main.
-# The upstream main is replaced the supported way (CONFIG_MAIN=main_none) and
-# left out of the link; our code is compiled with the same CFLAGS, so all
-# wpa_supplicant structures have the layout of the linked objects.
+# rd-supplicant: wpa_supplicant 2.12 のオブジェクト（上流の Makefile で
+# supplicant/wpa_supplicant.config を使い、ソースツリー外にビルドする）を
+# 自前の main とリンクする。上流の main は上流が用意した方法
+# （CONFIG_MAIN=main_none）で置き換え、リンクから外す。自前のコードも同じ
+# CFLAGS でコンパイルするので、wpa_supplicant の構造体レイアウトはリンクする
+# オブジェクトと一致する。
 include $(dir $(lastword $(MAKEFILE_LIST)))../common/oss.mk
 
 WPA_NAME := wpa_supplicant-2.12

@@ -1,8 +1,8 @@
 # rd_lab
 
-[基本設計書](docs/basic-design.md)と[テスト仕様書](docs/test-spec.md)に基づく、RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。この README は実装の構成、ビルド、起動・停止の手順だけを扱う。仕様と判定基準は上の2本を参照する。
+[基本設計書](docs/basic-design.md)と[テスト仕様書](docs/test-spec.md)に基づく、RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。この README は実装の構成、ビルド、起動・停止の手順だけを扱う。仕様と判定基準は上の2本を、関数・処理の流れ・秘密の扱い・試験との対応は[詳細設計書](docs/detailed-design.md)を参照する。
 
-- 文書基準: `docs-v0.1.0`（706088c）
+- 基準タグ: `baseline-v0.1.0`（C 実装・基本設計・詳細設計・テスト仕様）。以前に予定していた `docs-v0.1.0` は作成していない
 - 初版で確認する範囲: T01–T03
 - 範囲外: TEAP、独自鍵配送、アテステーション、VLAN/ACL
 

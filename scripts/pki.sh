@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Issue the lab CA, role certificates and pre-shared secrets on the Ubuntu 24.04
-# issuing host, then split them into per-role bundles for distribution.
+# 発行用の Ubuntu 24.04 ホストでラボ CA、役割別証明書、事前共有の秘密を発行し、
+# 配布用に役割別バンドルへ分ける。
 #
-#   scripts/pki.sh init [DIR]     DIR defaults to ./secrets (git-ignored)
+#   scripts/pki.sh init [DIR]     DIR の既定は ./secrets（git 管理外）
 #
-# Bundles (copy each only to its own role, keep mode 0700/0600):
-#   DIR/issuer/  CA key and CA certificate - stays on the issuing host
+# バンドル（それぞれ自分の役割にだけコピーし、モード 0700/0600 を保つ）:
+#   DIR/issuer/  CA 秘密鍵と CA 証明書 - 発行用ホストに残す
 #   DIR/radius/  ca.pem radius.pem radius.key radius.secret
-#   DIR/switch/  radius.secret            (Linux Switch; commercial: enter it on the NAS)
+#   DIR/switch/  radius.secret            （Linux Switch 用。商用機では NAS に入力する）
 #   DIR/a/ DIR/b/  ca.pem client.pem client.key mka.cak mka.ckn
-# Secret values are never printed. Names must match the role configs:
-# RADIUS_SERVER_NAME = radius_server_name (config/supplicant-*.conf) and the
-# A/B CNs = identity, accepted by config/radius/sites-enabled/rd_lab.
+# 秘密の値は表示しない。名前は各役割の設定と一致させる:
+# RADIUS_SERVER_NAME = radius_server_name（config/supplicant-*.conf）、A/B の
+# CN = identity（config/radius/sites-enabled/rd_lab で受け入れる）。
 set -euo pipefail
 umask 077
 die() { printf '%s: %s\n' "${0##*/}" "$*" >&2; exit 1; }
@@ -38,7 +38,7 @@ openssl req -new -x509 -key issuer/ca.key -days "$days" -subj "/CN=rd_lab Local 
     -addext "basicConstraints=critical,CA:TRUE" \
     -addext "keyUsage=critical,keyCertSign,cRLSign" -out issuer/ca.pem
 
-# issue KEYFILE CERTFILE CN EXTENSIONS
+# issue 鍵ファイル 証明書ファイル CN 拡張
 issue() {
     local keyfile=$1 cert=$2 cn=$3 ext=$4
     key "$keyfile"
@@ -61,10 +61,10 @@ extendedKeyUsage=clientAuth"
 done
 for role in radius a b; do cp issuer/ca.pem "$role/ca.pem"; done
 
-# RADIUS shared secret (NAS <-> RADIUS). Hex avoids quoting issues on NAS CLIs.
+# RADIUS 共有秘密（NAS <-> RADIUS）。NAS の CLI で引用符の問題が出ないよう hex にする。
 openssl rand -hex 16 > radius/radius.secret
 cp radius/radius.secret switch/radius.secret
-# One pre-shared CAK/CKN pair for the fixed A/B pair (256-bit CAK, 128-bit CKN).
+# 固定の A/B 組に1組の事前共有 CAK/CKN（CAK 256 bit、CKN 128 bit）。
 openssl rand -hex 32 > a/mka.cak
 openssl rand -hex 16 > a/mka.ckn
 cp a/mka.cak b/mka.cak

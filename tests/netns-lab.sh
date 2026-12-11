@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
-# PRELIMINARY check of T01-T03 with the Linux Switch in network namespaces
-# (profile B-L), using the C executables built by `make` (rd-radius,
-# rd-switch, rd-supplicant). Never a substitute for the commercial Switch
-# result (B-C).
+# ネットワーク名前空間と Linux Switch による T01〜T03 の予備確認（プロファイル
+# B-L）。`make` でビルドした C の実行ファイル（rd-radius、rd-switch、
+# rd-supplicant）を使う。商用 Switch の結果（B-C）の代わりにはならない。
 #
 #   sudo [RD_BIN=<dir>] tests/netns-lab.sh [OUT_DIR]
-#       RD_BIN   default: build/bin        OUT_DIR default: logs/netns-<timestamp>
+#       RD_BIN の既定: build/bin        OUT_DIR の既定: logs/netns-<時刻>
 #
-# Creates fresh test secrets in OUT_DIR/secrets (removed at the end), four
-# namespaces (rd-a, rd-b, rd-sw, rd-r) and removes them on exit. The terminal
-# menus of rd-supplicant A/B are operated through a FIFO as stdin, exactly as
-# a person would type the menu numbers. Writes OUT_DIR/results.md.
+# OUT_DIR/secrets に試験用の秘密を新しく作り（最後に削除する）、4つの名前空間
+# （rd-a、rd-b、rd-sw、rd-r）を作って終了時に削除する。rd-supplicant A/B の
+# 端末メニューは、人がメニュー番号を入力するのと同じく FIFO を標準入力にして
+# 操作する。OUT_DIR/results.md を書き出す。
 set -euo pipefail
 umask 077
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -46,10 +45,10 @@ wait_for() {
     until "$@" >/dev/null 2>&1; do (( SECONDS < deadline )) || return 1; sleep 0.2; done
 }
 in_ns() { ip netns exec "$@"; }
-# Background role processes are started with `ip netns exec` itself (it
-# execs), never through a shell function, so that $! is the role's own PID.
+# バックグラウンドの役割プロセスはシェル関数を通さず `ip netns exec` 自体で
+# 起動する（exec される）。こうすると $! が役割プロセス自身の PID になる。
 
-stop_pid() { # stop_pid PID: TERM, wait up to 5 s, then KILL
+stop_pid() { # stop_pid PID: TERM を送り、最大 5 秒待ってから KILL
     local p=$1 i
     [[ -n $p ]] && kill -0 "$p" 2>/dev/null || return 0
     kill -TERM "$p" 2>/dev/null || true
@@ -72,9 +71,9 @@ cleanup() {
     return 0
 }
 trap cleanup EXIT
-trap '' PIPE  # a menu FIFO whose terminal already quit must not kill us
+trap '' PIPE  # 端末が終了済みのメニュー FIFO への書き込みで自分が終了しないようにする
 
-# record ID CHECK VERDICT FACT
+# record ID 確認 判定 観測事実
 record() {
     case $3 in 不合格) fails=$((fails + 1)) ;; 観測不足) insufficient=$((insufficient + 1)) ;; esac
     printf '| %s | %s | %s | %s |\n' "$1" "$2" "$3" "$4" >> "$results"
@@ -82,9 +81,9 @@ record() {
 }
 pass_if() { local id=$1 what=$2 fact=$3; shift 3; if "$@"; then record "$id" "$what" 合格 "$fact"; else record "$id" "$what" 不合格 "$fact"; fi; }
 
-# ------------------------------------------------ terminal (menu over FIFO)
+# ------------------------------------------------ 端末（FIFO 経由のメニュー）
 console() { echo "$out/supplicant-$1.console"; }
-start_term() { # start_term a|b: the rd-supplicant process with its menu
+start_term() { # start_term a|b: メニュー付きの rd-supplicant プロセスを起動する
     local s=$1 fd
     mkfifo -m 0600 "$out/$s.menu"
     ip netns exec "rd-$s" "$BIN/rd-supplicant" "config/supplicant-$s.conf" \
@@ -94,7 +93,7 @@ start_term() { # start_term a|b: the rd-supplicant process with its menu
     tfd[$s]=$fd
     wait_for 10 grep -q 'embedded wpa_supplicant .* ready' "$(console "$s")" || die "supplicant $s did not start"
 }
-menu() { # menu a|b CHOICE -> prints the console line count before the choice
+menu() { # menu a|b 番号 -> 入力前のコンソール行数を出力する
     local n; n=$(wc -l < "$(console "$1")")
     printf '%s\n' "$2" >&"${tfd[$1]}"
     log "menu-$1" "choice $2" >&2
@@ -102,7 +101,7 @@ menu() { # menu a|b CHOICE -> prints the console line count before the choice
 }
 since() { tail -n +"$(( $2 + 1 ))" "$(console "$1")"; }
 seen_since() { since "$1" "$2" | grep -q -- "$3"; }
-term_status() { # the status block printed for menu choice 2
+term_status() { # メニュー 2 で表示される状態ブロック
     local s=$1 n
     n=$(menu "$s" 2)
     wait_for 5 seen_since "$s" "$n" '^  macsec_if=' || return 1
@@ -110,7 +109,7 @@ term_status() { # the status block printed for menu choice 2
 }
 term_state() { term_status "$1" | sed -n 's/^status: state=//p'; }
 state_is() { [[ $(term_state "$1") == "$2" ]]; }
-term_connect() { # menu 1; succeeds on the terminal's own final EAP success
+term_connect() { # メニュー 1。自端末の最終 EAP 成功で成功とする
     local n; n=$(menu "$1" 1)
     wait_for 35 seen_since "$1" "$n" 'final EAP success confirmed' && return 0
     return 1
@@ -118,7 +117,7 @@ term_connect() { # menu 1; succeeds on the terminal's own final EAP success
 term_disconnect() { local n; n=$(menu "$1" 3); wait_for 10 seen_since "$1" "$n" 'disconnect complete'; }
 both_sa_ready() { state_is a sa-ready && state_is b sa-ready; }
 
-# ------------------------------------------------ switch side
+# ------------------------------------------------ Switch 側
 ctr() { in_ns rd-sw nft list counter bridge rd_lab "$1" | awk '/packets/ {print $2}'; }
 reset_ctrs() { in_ns rd-sw nft reset counters table bridge rd_lab >/dev/null; }
 auth_set() { in_ns rd-sw nft list set bridge rd_lab auth_ports | tr -d '\n\t' | grep -o 'elements = {[^}]*}' | sed 's/ expires [0-9a-z]*//g' || echo 'elements = { }'; }
@@ -137,7 +136,7 @@ probes_both() {
     ping_ok a -I access0 "$PLAIN_B" && ping_ab=reached || ping_ab=blocked
     ping_ok b -I access0 "$PLAIN_A" && ping_ba=reached || ping_ba=blocked
 }
-# check_block ID SRC DST CLASS: Switch input seen and nothing forwarded.
+# check_block ID 送信元 宛先 種別: Switch 入力があり、何も転送されていないこと。
 check_block() {
     local id=$1 src=$2 dst=$3 cls=$4 i o
     i=$(ctr "in_${src}_${cls}") o=$(ctr "out_${dst}_${cls}")
@@ -146,7 +145,7 @@ check_block() {
     elif (( i == 0 )); then record "$id" "$what" 観測不足 "$fact (入力を確認できない)"
     else record "$id" "$what" 合格 "$fact"; fi
 }
-capture() { # capture NAME PORT DIRECTION
+capture() { # capture 名前 ポート 方向
     ip netns exec rd-sw tcpdump -Z root -U -n -i "$2" -Q "$3" -w "$out/$1.pcap" >/dev/null 2>&1 &
     captures+=("$!")
     sleep 0.5
@@ -159,7 +158,7 @@ stop_captures() {
 }
 pcap_count() { tcpdump -n -r "$out/$1.pcap" "$2" 2>/dev/null | wc -l; }
 
-# ---------------------------------------------------------------- setup
+# ---------------------------------------------------------------- 準備
 "$root/scripts/pki.sh" init "$SEC" >/dev/null
 for ns in rd-a rd-b rd-sw rd-r; do ip netns add "$ns"; in_ns "$ns" ip link set lo up; done
 ip link add access0 netns rd-a address "$MAC_A" type veth peer name "$PORT_A" netns rd-sw
@@ -171,7 +170,7 @@ in_ns rd-sw ip addr add "$NAS_ADDR/24" dev ctl-sw
 in_ns rd-r ip addr add "$RADIUS_ADDR/24" dev ctl-r
 for x in "rd-a access0" "rd-b access0" "rd-sw ctl-sw" "rd-r ctl-r"; do set -- $x; in_ns "$1" ip link set "$2" up; done
 
-# RADIUS and Switch: non-interactive, stdin closed.
+# RADIUS と Switch: 非対話。標準入力は閉じる。
 ip netns exec rd-r "$BIN/rd-radius" config/radius.conf "bundle=$SEC/radius" \
     "run_dir=$out/run/radius" "log_dir=$out" \
     "libdir=${RD_FR_PREFIX:-$root/build/freeradius}/lib" \
@@ -261,8 +260,8 @@ reset_ctrs
 marker=deadbeefcafef00d1122334455667788
 pass_if T02 "A→B MACsec IF 経由の試験データ" "ping $MSEC_B" ping_ok a -p "$marker" "$MSEC_B"
 pass_if T02 "B→A MACsec IF 経由の試験データ" "ping $MSEC_A" ping_ok b -p "$marker" "$MSEC_A"
-# The forwarded-output counters must see the permitted traffic, otherwise a
-# "転送出力 0" elsewhere would prove nothing.
+# 転送出力カウンタが許可された通信を数えることを確かめる。そうでなければ、
+# 他の箇所の「転送出力 0」は何の根拠にもならない。
 pass_if T02 "Switch観測点の有効性（認可時の転送出力計数）" "A→B 入力 MACsec $(ctr in_a_macsec) 出力 $(ctr out_b_macsec); B→A 入力 $(ctr in_b_macsec) 出力 $(ctr out_a_macsec)" \
     bash -c "(( $(ctr out_b_macsec) > 0 && $(ctr out_a_macsec) > 0 ))"
 ping_ok a -I access0 "$PLAIN_B" && ping_ab=reached || ping_ab=blocked
@@ -286,19 +285,19 @@ capture t03-out-lan-b "$PORT_B" out
 record T03 "切断前の状態（観測）" 記録 "$(auth_set); A=$(term_state a) B=$(term_state b); link lan-a $(link_state "$PORT_A") lan-b $(link_state "$PORT_B")"
 t_disc=$(now)
 term_disconnect a || true
-# (1) Terminal A itself: send stop and SA removal, seen on A.
+# (1) 端末A自身: 送信停止と SA 撤去を A 側で観測する。
 term_status a > "$out/t03-status-a.txt" || true
 in_ns rd-a ip -d link show type macsec > "$out/t03-kernel-macsec-a.txt" 2>&1 || true
 pass_if T03 "端末A: 送信停止・SA撤去（端末側の観測）" "$(tr '\n' ' ' < "$out/t03-status-a.txt") kernel macsec links: $(grep -c macsec "$out/t03-kernel-macsec-a.txt" || true)" \
     bash -c "grep -qx 'status: state=disconnected' '$out/t03-status-a.txt' && grep -qx '  kay: stopped' '$out/t03-status-a.txt' && grep -qx '  macsec_if=none' '$out/t03-status-a.txt' && ! grep -q macsec '$out/t03-kernel-macsec-a.txt'"
-# (2) Switch: authorization of A removed, B unchanged.
+# (2) Switch: A の認可が解除され、B は変わらないこと。
 t0=$SECONDS
 wait_for 10 port_closed "$PORT_A" || true
 pass_if T03 "Switch: Aポートの認可解除" "切断 $t_disc から約 $((SECONDS - t0))s 以内; $(auth_set); $(sw_events "$PORT_A")" port_closed "$PORT_A"
 pass_if T03 "Switch: Bポートの認可維持" "$(auth_set)" port_open "$PORT_B"
 record T03 "物理リンク（観測）" 記録 "lan-a $(link_state "$PORT_A"), lan-b $(link_state "$PORT_B")"
 
-# (3) Terminal-only window: what reaches the Switch when nobody injects.
+# (3) 端末送信のみの窓: 注入しないときに Switch へ届くもの。
 reset_ctrs
 ping_ok b "$MSEC_A" && natural_ba=reached || natural_ba=blocked
 sleep 3
@@ -308,7 +307,7 @@ record T03 "端末送信のみの窓（観測）" 記録 "B→A 入力 MACsec $(
 check_block T03 b a macsec
 record T03 "A→B（端末送信のみの窓）" 記録 "端末Aは送信停止のため Switch入力なし。Switch遮断はこの窓では観測不足、下の注入で判定"
 
-# (4) Switch forwarding stop, with injected probes at the access ports.
+# (4) Switch の転送停止: アクセスポートで試験フレームを注入して確かめる。
 reset_ctrs
 probe a "$MAC_B" macsec 10; probe a "$MAC_B" mka 5; probe a "$MAC_B" plain 10
 probe b "$MAC_A" macsec 10; probe b "$MAC_A" plain 10
@@ -324,7 +323,7 @@ stop_captures
 logoff=$(pcap_count t03-in-lan-a 'ether proto 0x888e and ether[15] = 2')
 record T03 "EAPOL-Logoff（観測）" 記録 "lan-a 入力 Logoff $logoff フレーム (t03-in-lan-a.pcap)"
 
-# Recovery: re-authentication through the authentication EAPOL (menu 1).
+# 復帰: 認証 EAPOL による再認証（メニュー 1）。
 t0=$SECONDS
 term_connect a && a_ok=1 || a_ok=0
 wait_for 5 port_open "$PORT_A" || true
@@ -334,7 +333,7 @@ ping_ok b "$MSEC_A" && r_ba=reached || r_ba=blocked
 pass_if T03 "再認証からの復帰（メニュー1）" "A最終EAP成功=$a_ok, $(auth_set), A=$(term_state a) B=$(term_state b), MACsec ping A→B $r_ab B→A $r_ba, $((SECONDS - t0))s" \
     test "$a_ok$r_ab$r_ba" = 1reachedreached
 
-# Menu 4 (reconnect) on B: logoff, then a new EAP-TLS and MKA.
+# B でメニュー 4（再接続）: Logoff の後、新しい EAP-TLS と MKA。
 t0=$SECONDS
 n=$(menu b 4)
 wait_for 35 seen_since b "$n" 'final EAP success confirmed' && b_ok=1 || b_ok=0
@@ -343,9 +342,9 @@ ping_ok a "$MSEC_B" && r_ab=reached || r_ab=blocked
 pass_if T03 "再接続（メニュー4, B）" "B: logoff $(since b "$n" | grep -c 'EAPOL-Logoff sent'), 最終EAP成功=$b_ok, B=$(term_state b), MACsec ping A→B $r_ab, $((SECONDS - t0))s" \
     test "$b_ok$r_ab" = 1reached
 
-# ---------------------------------------------------------------- extra
-# Fail-closed of the Linux Switch: rd-switch killed without cleanup; the
-# port leases must run out on their own.
+# ---------------------------------------------------------------- 追加確認
+# Linux Switch の fail-closed: 後始末なしで rd-switch を強制終了し、ポートの
+# リースが自然に切れることを確かめる。
 kill -KILL "$swpid"; wait "$swpid" 2>/dev/null || true; swpid=''
 t0=$SECONDS
 wait_for $((LEASE + 5)) bash -c "! ip netns exec rd-sw nft list set bridge rd_lab auth_ports | grep -q lan-" || true
@@ -354,7 +353,7 @@ ping_ok a "$MSEC_B" && k_ab=reached || k_ab=blocked
 pass_if 追加 "Linux Switch 異常終了時の閉鎖（リース ${LEASE}s）" "SIGKILL 後 約 $((SECONDS - t0))s で $(auth_set); MACsec ping A→B $k_ab, lan-b 転送出力 MACsec $(ctr out_b_macsec)" \
     test "$k_ab" = blocked
 
-# Terminals: menu 0 (quit).
+# 端末: メニュー 0（終了）。
 for s in a b; do
     n=$(menu "$s" 0)
     wait_for 10 bash -c "! kill -0 ${tpid[$s]} 2>/dev/null" || true
@@ -362,10 +361,10 @@ for s in a b; do
         bash -c "! kill -0 ${tpid[$s]} 2>/dev/null"
 done
 
-# ---------------------------------------------------------------- summary
+# ---------------------------------------------------------------- まとめ
 trap - EXIT
 cleanup
-rm -f -- "$out"/*.menu  # FIFOs: not evidence, and grep would block on them
+rm -f -- "$out"/*.menu  # FIFO は証跡ではなく、grep がそこで止まるため消す
 evidence=()
 while IFS= read -r -d '' f; do evidence+=("$f"); done < <(find "$out" -mindepth 1 -maxdepth 1 ! -name secrets -print0)
 if "$root/tests/check-secrets.sh" "$SEC" "${evidence[@]}" >> "$results.secrets" 2>&1; then
@@ -374,7 +373,7 @@ else
     record 共通 "ログ・捕捉への秘密混入なし" 不合格 "$(cat "$results.secrets")"
 fi
 rm -f -- "$results.secrets"
-# Test secrets were generated for this run only.
+# 試験用の秘密はこの実行のためだけに作ったもの。
 rm -rf -- "$SEC"
 for id in T01 T02 T03; do
     if grep -q "^| $id | .* | 不合格 |" "$results"; then v=不合格

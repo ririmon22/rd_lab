@@ -1,5 +1,5 @@
-# EAP-TLS only, TLS 1.3 only, no session resumption (each start/reauth is a
-# full certificate authentication).
+# EAP-TLS のみ、TLS 1.3 のみ、セッション再開なし（開始・再認証のたびに完全な
+# 証明書認証を行う）。
 eap {
     default_eap_type = tls
     timer_expire = 60
@@ -19,7 +19,7 @@ eap {
 
     tls {
         tls = rd_lab
-        # Authorize on the verified client certificate (see sites-enabled/rd_lab).
+        # 検証済みのクライアント証明書で認可する（sites-enabled/rd_lab を参照）。
         virtual_server = check-eap-tls
     }
 }
