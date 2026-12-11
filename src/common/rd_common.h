@@ -13,8 +13,27 @@ int rd_conf_load(const char *path, int argc, char **argv);
 const char *rd_conf(const char *key, const char *def);
 const char *rd_conf_req(const char *key);
 int rd_conf_int(const char *key, int def);
-/* 設定されたパスの絶対パス（相対パスは作業ディレクトリ基準）。 */
+/*
+ * 設定されたパスの絶対パス。相対パスの基準は、設定ファイルの行ならその
+ * ファイルのディレクトリ、起動引数なら作業ディレクトリ。未設定なら DEF
+ * （絶対パス。NULL なら必須項目として終了する）。
+ */
 const char *rd_conf_path(const char *key, const char *def);
+
+/*
+ * 配備先の基準ディレクトリ <prefix>（実行ファイルが <prefix>/bin/ にある前提）
+ * と、その下のパス。ビルド機のパスやソースツリーには依存しない。
+ */
+const char *rd_prefix(void);
+const char *rd_prefix_path(const char *rel);
+
+/*
+ * ネットワーク（IPv4）。rd_route_source: 宛先 DST_IP:PORT へ送るときの送信元
+ * アドレスを、カーネルの経路表から得る（パケットは送らない）。
+ */
+int rd_route_source(const char *dst_ip, int port, char *src, size_t len);
+/* IFNAME（NULL なら任意の IF）に IPv4 アドレス IP があれば 1、なければ 0。 */
+int rd_if_has_addr(const char *ifname, const char *ip);
 
 /*
  * ログ。rd_log_tee(): プロセス全体の標準出力と標準エラー（OSS の出力を含む）

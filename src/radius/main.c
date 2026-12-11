@@ -4,7 +4,9 @@
  * FreeRADIUS 3.2.11 のサーバーをこのプロセスに組み込む。上流の radiusd
  * ターゲットのオブジェクトから radiusd.o を除いたものをこのファイルとリンク
  * し、libfreeradius-{server,radius,eap} と rlm_* モジュール（dlopen）は同じ
- * FreeRADIUS ビルドのものを使う（radius/build.mk を参照）。この main は、
+ * FreeRADIUS ビルドのものを使う（src/radius/Makefile を参照）。配布物では、
+ * 実行ファイルが <prefix>/bin に、ライブラリとモジュールが <prefix>/lib に、
+ * 辞書が <prefix>/share/freeradius にあり、既定値は <prefix> から求める。この main は、
  * radiusd を "-f -l stdout -n radiusd -d RADDB" で起動したときの固定の起動
  * 手順を行う: tls_global_init、main_config_init、radius_event_init、
  * modules_init、radius_event_start の後、SIGTERM/SIGINT まで
@@ -12,7 +14,7 @@
  * FreeRADIUS/OpenSSL が行う。
  *
  * 秘密とサイト固有の値は、ここで設定する $ENV{RD_...} としてだけ静的な raddb
- * （config/radius）へ渡す。共有秘密は設定の解析が終わりしだい環境変数から
+ * （配布物の raddb/）へ渡す。共有秘密は設定の解析が終わりしだい環境変数から
  * 消す。
  *
  * 使い方: rd-radius CONFIG [KEY=VALUE...]
@@ -58,7 +60,8 @@ int main(int argc, char *argv[])
 	TALLOC_CTX *autofree;
 	fr_state_t *state;
 	char secret[256];
-	char const *raddb, *run_dir, *log_dir, *bundle;
+	char const *raddb, *run_dir, *log_dir, *bundle, *libdir, *dictdir;
+	char const *listen_addr, *listen_if;
 	int status, rcode = EXIT_SUCCESS;
 	bool spawn_flag = true;
 
@@ -68,16 +71,35 @@ int main(int argc, char *argv[])
 	}
 	if (rd_conf_load(argv[1], argc - 2, argv + 2) < 0)
 		return 2;
-	raddb = rd_conf_path("raddb", "config/radius");
-	run_dir = rd_conf_path("run_dir", "run/radius");
-	log_dir = rd_conf_path("log_dir", "logs");
-	bundle = rd_conf_path("bundle", "secrets/radius");
+	raddb = rd_conf_path("raddb", rd_prefix_path("raddb"));
+	run_dir = rd_conf_path("run_dir", rd_prefix_path("var/run"));
+	log_dir = rd_conf_path("log_dir", rd_prefix_path("var/log"));
+	bundle = rd_conf_path("bundle", NULL);
+	libdir = rd_conf_path("libdir", rd_prefix_path("lib"));
+	dictdir = rd_conf_path("dictdir", rd_prefix_path("share/freeradius"));
 	if (rd_mkdir_private(run_dir) < 0) {
 		fprintf(stderr, "cannot create %s\n", run_dir);
 		return 1;
 	}
 	if (rd_log_tee(log_dir, "radius") < 0)
 		return 1;
+
+	/*
+	 * rlm_* は配布物の libdir からだけ読む。FreeRADIUS は FR_LIBRARY_PATH を
+	 * libdir より優先するので、外から渡された値は消しておく。
+	 */
+	unsetenv("FR_LIBRARY_PATH");
+	listen_addr = rd_conf_req("listen_addr");
+	listen_if = rd_conf("listen_if", NULL);
+	if (listen_if && *listen_if &&
+	    rd_if_has_addr(listen_if, listen_addr) != 1) {
+		rd_log("radius", "listen_addr %s is not assigned to listen_if %s",
+		       listen_addr, listen_if);
+		return 1;
+	}
+	rd_log("radius", "listen %s%s%s; NAS %s; libdir %s; dictdir %s; raddb %s",
+	       listen_addr, listen_if ? " on " : "", listen_if ? listen_if : "",
+	       rd_conf_req("nas_addr"), libdir, dictdir, raddb);
 
 	/* 静的な raddb 用のサイト固有値（$ENV{...}）。 */
 	{
@@ -90,8 +112,8 @@ int main(int argc, char *argv[])
 	set_env("RD_RADDB", raddb);
 	set_env("RD_RUN_DIR", run_dir);
 	set_env("RD_RADIUS_BUNDLE", bundle);
-	set_env("RD_RADIUS_LIBDIR", rd_conf_path("libdir", NULL));
-	set_env("RD_RADIUS_LISTEN_ADDR", rd_conf_req("listen_addr"));
+	set_env("RD_RADIUS_LIBDIR", libdir);
+	set_env("RD_RADIUS_LISTEN_ADDR", listen_addr);
 	set_env("RD_RADIUS_PORT", rd_conf("port", "1812"));
 	set_env("RD_NAS_ADDR", rd_conf_req("nas_addr"));
 	set_env("RD_RADIUS_SECRET", secret);
@@ -105,8 +127,7 @@ int main(int argc, char *argv[])
 	main_config.myip.af = AF_UNSPEC;
 	main_config.name = "radiusd";
 	main_config.daemonize = false;
-	main_config.dictionary_dir = talloc_typed_strdup(autofree,
-		rd_conf_path("dictdir", NULL));
+	main_config.dictionary_dir = talloc_typed_strdup(autofree, dictdir);
 	fr_log_fp = stdout; /* stdout はプロセス内の tee: 端末とファイルへ出る */
 	default_log.dst = L_DST_STDOUT;
 	default_log.fd = STDOUT_FILENO;

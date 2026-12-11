@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # ネットワーク名前空間と Linux Switch による T01〜T03 の予備確認（プロファイル
-# B-L）。`make` でビルドした C の実行ファイル（rd-radius、rd-switch、
-# rd-supplicant）を使う。商用 Switch の結果（B-C）の代わりにはならない。
+# B-L）。役割別の配布物（rd-radius、rd-switch、rd-supplicant）を展開した
+# ディレクトリから実行ファイルと設定例を使う。実機の物理配線による試験の代わり
+# にも、商用 Switch の結果（B-C）の代わりにもならない。
 #
-#   sudo [RD_BIN=<dir>] tests/netns-lab.sh [OUT_DIR]
-#       RD_BIN の既定: build/bin        OUT_DIR の既定: logs/netns-<時刻>
+#   sudo [RD_DIST=<dir>] tests/netns-lab.sh [OUT_DIR]
+#       RD_DIST: rd-radius/、rd-switch/、rd-supplicant/ を含むディレクトリ
+#                （既定: build/dist。tar を別の場所に展開したものでもよい）
+#       OUT_DIR の既定: logs/netns-<時刻>
 #
+# 各役割は、配布物の etc/*.conf.example を設定ファイルとし、NIC 名・アドレス・
+# 秘密・ログの場所を KEY=VALUE で名前空間の値に上書きして起動する。
 # OUT_DIR/secrets に試験用の秘密を新しく作り（最後に削除する）、4つの名前空間
 # （rd-a、rd-b、rd-sw、rd-r）を作って終了時に削除する。rd-supplicant A/B の
 # 端末メニューは、人がメニュー番号を入力するのと同じく FIFO を標準入力にして
@@ -13,12 +18,13 @@
 set -euo pipefail
 umask 077
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-BIN=$(cd -- "${RD_BIN:-$root/build/bin}" && pwd)
+DIST=$(cd -- "${RD_DIST:-$root/build/dist}" && pwd)
+SUP=$DIST/rd-supplicant SW=$DIST/rd-switch RAD=$DIST/rd-radius
 out=${1:-$root/logs/netns-$(date +%Y%m%dT%H%M%S)}
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 [[ ! -e $out ]] || { echo "exists: $out" >&2; exit 1; }
 for c in ip nft tcpdump ping python3 bridge; do command -v "$c" >/dev/null || { echo "missing $c" >&2; exit 1; }; done
-for b in rd-radius rd-switch rd-supplicant; do [[ -x $BIN/$b ]] || { echo "missing $BIN/$b (run make)" >&2; exit 1; }; done
+for b in rd-radius rd-switch rd-supplicant; do [[ -x $DIST/$b/bin/$b ]] || { echo "missing $DIST/$b/bin/$b (run make)" >&2; exit 1; }; done
 install -d -m 0700 -- "$out"
 out=$(cd -- "$out" && pwd)
 SEC=$out/secrets
@@ -86,8 +92,8 @@ console() { echo "$out/supplicant-$1.console"; }
 start_term() { # start_term a|b: メニュー付きの rd-supplicant プロセスを起動する
     local s=$1 fd
     mkfifo -m 0600 "$out/$s.menu"
-    ip netns exec "rd-$s" "$BIN/rd-supplicant" "config/supplicant-$s.conf" \
-        "bundle=$SEC/$s" "log_dir=$out" < "$out/$s.menu" > "$(console "$s")" 2>&1 &
+    ip netns exec "rd-$s" "$SUP/bin/rd-supplicant" "$SUP/etc/terminal-$s.conf.example" \
+        access_if=access0 "bundle=$SEC/$s" "log_dir=$out" < "$out/$s.menu" > "$(console "$s")" 2>&1 &
     tpid[$s]=$!
     exec {fd}>"$out/$s.menu"
     tfd[$s]=$fd
@@ -171,15 +177,16 @@ in_ns rd-r ip addr add "$RADIUS_ADDR/24" dev ctl-r
 for x in "rd-a access0" "rd-b access0" "rd-sw ctl-sw" "rd-r ctl-r"; do set -- $x; in_ns "$1" ip link set "$2" up; done
 
 # RADIUS と Switch: 非対話。標準入力は閉じる。
-ip netns exec rd-r "$BIN/rd-radius" config/radius.conf "bundle=$SEC/radius" \
+# libdir、dictdir、raddb は指定せず、配布物の中の既定値を使う。
+ip netns exec rd-r env FR_LIBRARY_PATH=/nonexistent "$RAD/bin/rd-radius" "$RAD/etc/radius.conf.example" \
+    listen_if=ctl-r "listen_addr=$RADIUS_ADDR" "nas_addr=$NAS_ADDR" "bundle=$SEC/radius" \
     "run_dir=$out/run/radius" "log_dir=$out" \
-    "libdir=${RD_FR_PREFIX:-$root/build/freeradius}/lib" \
-    "dictdir=${RD_FR_PREFIX:-$root/build/freeradius}/share/freeradius" \
     < /dev/null > "$out/radius.console" 2>&1 &
 rpid=$!
 wait_for 20 grep -q 'Ready to process requests' "$out/radius.console" || { cat "$out/radius.console"; die "RADIUS did not start"; }
-ip netns exec rd-sw "$BIN/rd-switch" config/switch.conf "secret_file=$SEC/switch/radius.secret" \
-    "log_dir=$out" "lease=$LEASE" < /dev/null > "$out/switch.console" 2>&1 &
+ip netns exec rd-sw "$SW/bin/rd-switch" "$SW/etc/switch.conf.example" \
+    "port_a=$PORT_A" "port_b=$PORT_B" radius_if=ctl-sw "nas_addr=$NAS_ADDR" "radius_addr=$RADIUS_ADDR" \
+    "secret_file=$SEC/switch/radius.secret" "log_dir=$out" "lease=$LEASE" < /dev/null > "$out/switch.console" 2>&1 &
 swpid=$!
 wait_for 20 grep -q 'ready: embedded hostapd' "$out/switch.console" || { cat "$out/switch.console"; die "Switch did not start"; }
 for p in "$PORT_A" "$PORT_B"; do
@@ -191,10 +198,10 @@ log setup "rd-radius and rd-switch running; bridge ports forwarding"
     echo "# netns 予備確認（Linux Switch, B-L, C 実装）"
     echo
     echo "- 実施: $(date -Is)"
-    echo "- 実装: $(git -C "$root" rev-parse --short HEAD 2>/dev/null || cat "$root/.source-commit" 2>/dev/null || echo unknown)（未コミットの作業ツリー）"
-    echo "- 文書基準: 706088c（docs-v0.1.0 予定）"
+    echo "- 配布物: $(cat "$SUP/VERSION"); $(cat "$SW/VERSION"); $(cat "$RAD/VERSION")（$DIST）"
+    echo "- 試験スクリプト: $(git -C "$root" describe --tags --always --dirty 2>/dev/null || cat "$root/.source-commit" 2>/dev/null || echo unknown)"
     echo "- OS/カーネル: $(. /etc/os-release; echo "$PRETTY_NAME") / $(uname -r)"
-    echo "- 実行ファイル: $BIN/rd-radius, rd-switch, rd-supplicant"
+    echo "- 実行ファイル: $RAD/bin/rd-radius, $SW/bin/rd-switch, $SUP/bin/rd-supplicant"
     echo "- 組み込みOSS: $(grep -o 'FreeRADIUS Version [0-9.]*' "$out/radius.console" | head -1); $(grep -o 'embedded hostapd [^ ]*' "$out/switch.console" | head -1)"
     echo "- 注記: Linux Switch による予備確認。商用Switchの合格には転記しない。"
     echo
@@ -309,12 +316,21 @@ record T03 "A→B（端末送信のみの窓）" 記録 "端末Aは送信停止�
 
 # (4) Switch の転送停止: アクセスポートで試験フレームを注入して確かめる。
 reset_ctrs
-probe a "$MAC_B" macsec 10; probe a "$MAC_B" mka 5; probe a "$MAC_B" plain 10
+# 配布物の観測スクリプト（実機の構成 B で使うもの）でも同じ窓を記録し、直接読んだカウンタと突き合わせる。
+in_ns rd-sw sh "$SW/tools/switch-observe.sh" snap "$out/t03-observe.base" > /dev/null
+# MKA は実際の宛先（PAE グループアドレス）へ送る（テスト仕様書の注入手順と同じ）。
+probe a "$MAC_B" macsec 10; probe a 01:80:c2:00:00:03 mka 5; probe a "$MAC_B" plain 10
 probe b "$MAC_A" macsec 10; probe b "$MAC_A" plain 10
 ping_ok b "$MSEC_A" || true
 ping_ok a -I access0 "$PLAIN_B" && ping_ab=reached || ping_ab=blocked
 ping_ok b -I access0 "$PLAIN_A" && ping_ba=reached || ping_ba=blocked
 sleep 3
+in_ns rd-sw sh "$SW/tools/switch-observe.sh" diff "$out/t03-observe.base" > "$out/t03-switch-observe.txt"
+obs() { awk -v p="$1" -v c="$2" -v col="$3" '$1 == p && $2 == c { print (col == "in" ? $3 : $4) }' "$out/t03-switch-observe.txt"; }
+obs_fact="a/mka in $(obs a mka in) out $(obs a mka out), b/mka out $(obs b mka out), a/macsec in $(obs a macsec in), b/macsec out $(obs b macsec out), b/plain in $(obs b plain in), a/plain out $(obs a plain out)"
+pass_if T03 "観測スクリプト（tools/switch-observe.sh）の差分とカウンタの一致" "$obs_fact" \
+    test "$(obs a mka in)/$(obs b mka out)/$(obs a macsec in)/$(obs b macsec out)/$(obs b plain in)/$(obs a plain out)" = \
+    "$(ctr in_a_mka)/$(ctr out_b_mka)/$(ctr in_a_macsec)/$(ctr out_b_macsec)/$(ctr in_b_plain)/$(ctr out_a_plain)"
 for c in macsec plain; do check_block T03 a b "$c"; check_block T03 b a "$c"; done
 check_block T03 a b mka
 pass_if T03 "切断後の平文ping" "A→B $ping_ab, B→A $ping_ba" test "$ping_ab$ping_ba" = blockedblocked

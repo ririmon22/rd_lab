@@ -8,13 +8,19 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <libgen.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ifaddrs.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
@@ -22,21 +28,37 @@
 
 #define RD_CONF_MAX 64
 
+/*
+ * 設定項目。base は相対パスの基準ディレクトリ: 設定ファイルの行ならその
+ * ファイルのディレクトリ、起動引数の KEY=VALUE なら作業ディレクトリ。
+ */
 static struct {
 	char *key;
 	char *value;
+	char *base;
 } conf[RD_CONF_MAX];
 static size_t conf_n;
 
-static int conf_set(const char *key, size_t klen, const char *value)
+static int conf_set(const char *key, size_t klen, const char *value,
+		    const char *base)
 {
 	size_t i;
 
 	for (i = 0; i < conf_n; i++) {
 		if (strlen(conf[i].key) == klen &&
 		    strncmp(conf[i].key, key, klen) == 0) {
+			/* value や base が既存の値を指すことがあるので、先に複製する。 */
+			char *nv = strdup(value), *nb = strdup(base);
+
+			if (!nv || !nb) {
+				free(nv);
+				free(nb);
+				return -1;
+			}
 			free(conf[i].value);
-			conf[i].value = strdup(value);
+			free(conf[i].base);
+			conf[i].value = nv;
+			conf[i].base = nb;
 			return 0;
 		}
 	}
@@ -44,11 +66,12 @@ static int conf_set(const char *key, size_t klen, const char *value)
 		return -1;
 	conf[conf_n].key = strndup(key, klen);
 	conf[conf_n].value = strdup(value);
+	conf[conf_n].base = strdup(base);
 	conf_n++;
 	return 0;
 }
 
-static int conf_line(char *line, const char *where)
+static int conf_line(char *line, const char *where, const char *base)
 {
 	char *eq, *end, *k = line;
 
@@ -64,24 +87,30 @@ static int conf_line(char *line, const char *where)
 		fprintf(stderr, "%s: expected KEY=VALUE\n", where);
 		return -1;
 	}
-	return conf_set(k, (size_t) (eq - k), eq + 1);
+	return conf_set(k, (size_t) (eq - k), eq + 1, base);
 }
 
 int rd_conf_load(const char *path, int argc, char **argv)
 {
 	FILE *f;
-	char line[1024], where[PATH_MAX + 32];
+	char line[1024], where[PATH_MAX + 32], real[PATH_MAX], cwd[PATH_MAX];
+	char *file_dir;
 	int i, n = 0;
 
-	f = fopen(path, "r");
+	if (!realpath(path, real) || !getcwd(cwd, sizeof(cwd))) {
+		fprintf(stderr, "cannot open %s: %s\n", path, strerror(errno));
+		return -1;
+	}
+	f = fopen(real, "r");
 	if (!f) {
 		fprintf(stderr, "cannot open %s: %s\n", path, strerror(errno));
 		return -1;
 	}
+	file_dir = dirname(real); /* real を書き換える。以後 real は使わない */
 	while (fgets(line, sizeof(line), f)) {
 		n++;
 		snprintf(where, sizeof(where), "%s:%d", path, n);
-		if (conf_line(line, where) < 0) {
+		if (conf_line(line, where, file_dir) < 0) {
 			fclose(f);
 			return -1;
 		}
@@ -89,7 +118,7 @@ int rd_conf_load(const char *path, int argc, char **argv)
 	fclose(f);
 	for (i = 0; i < argc; i++) {
 		snprintf(where, sizeof(where), "argument '%s'", argv[i]);
-		if (conf_line(argv[i], where) < 0)
+		if (conf_line(argv[i], where, cwd) < 0)
 			return -1;
 	}
 	return 0;
@@ -134,22 +163,71 @@ int rd_conf_int(const char *key, int def)
 
 const char *rd_conf_path(const char *key, const char *def)
 {
-	const char *v = rd_conf(key, def);
-	char cwd[PATH_MAX], buf[PATH_MAX * 2];
+	const char *v = NULL, *base = NULL;
+	char buf[PATH_MAX * 2];
+	size_t i;
 
+	for (i = 0; i < conf_n; i++) {
+		if (strcmp(conf[i].key, key) == 0) {
+			v = conf[i].value;
+			base = conf[i].base;
+			break;
+		}
+	}
 	if (!v || !*v) {
-		fprintf(stderr, "missing configuration key: %s\n", key);
-		exit(2);
+		/* 既定値は呼び出し側が絶対パス（rd_prefix_path）で渡す。 */
+		if (!def || !*def) {
+			fprintf(stderr, "missing configuration key: %s\n", key);
+			exit(2);
+		}
+		if (def[0] != '/') {
+			fprintf(stderr, "internal: relative default for %s\n", key);
+			exit(2);
+		}
+		return def;
 	}
 	if (v[0] == '/')
 		return v;
-	if (!getcwd(cwd, sizeof(cwd))) {
-		perror("getcwd");
+	snprintf(buf, sizeof(buf), "%s/%s", base, v);
+	if (conf_set(key, strlen(key), buf, base) < 0) {
+		perror("conf_set");
 		exit(2);
 	}
-	snprintf(buf, sizeof(buf), "%s/%s", cwd, v);
-	conf_set(key, strlen(key), buf);
 	return rd_conf(key, NULL);
+}
+
+/* ------------------------------------------------------------ 配備先の基準 */
+
+const char *rd_prefix(void)
+{
+	static char prefix[PATH_MAX];
+	char exe[PATH_MAX], *d;
+
+	if (prefix[0])
+		return prefix;
+	if (!realpath("/proc/self/exe", exe)) {
+		perror("realpath /proc/self/exe");
+		exit(2);
+	}
+	/* <prefix>/bin/<実行ファイル> の <prefix> */
+	d = dirname(exe);
+	d = dirname(d);
+	snprintf(prefix, sizeof(prefix), "%s", d);
+	return prefix;
+}
+
+const char *rd_prefix_path(const char *rel)
+{
+	char buf[PATH_MAX * 2];
+	char *p;
+
+	snprintf(buf, sizeof(buf), "%s/%s", rd_prefix(), rel);
+	p = strdup(buf);
+	if (!p) {
+		perror("strdup");
+		exit(2);
+	}
+	return p; /* プロセス終了まで保持する */
 }
 
 /* ------------------------------------------------------------ ログ */
@@ -379,6 +457,54 @@ void rd_log(const char *tag, const char *fmt, ...)
 	if (log_file)
 		fputs(line, log_file);
 	pthread_mutex_unlock(&log_lock);
+}
+
+/* ------------------------------------------------------------ ネットワーク */
+
+int rd_if_has_addr(const char *ifname, const char *ip)
+{
+	struct ifaddrs *list, *a;
+	struct in_addr want;
+	int found = 0;
+
+	if (inet_pton(AF_INET, ip, &want) != 1 || getifaddrs(&list) < 0)
+		return -1;
+	for (a = list; a; a = a->ifa_next) {
+		if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET)
+			continue;
+		if (ifname && strcmp(a->ifa_name, ifname) != 0)
+			continue;
+		if (((struct sockaddr_in *) a->ifa_addr)->sin_addr.s_addr ==
+		    want.s_addr) {
+			found = 1;
+			break;
+		}
+	}
+	freeifaddrs(list);
+	return found;
+}
+
+int rd_route_source(const char *dst_ip, int port, char *src, size_t len)
+{
+	struct sockaddr_in d, l;
+	socklen_t sl = sizeof(l);
+	int s, ret = -1;
+
+	memset(&d, 0, sizeof(d));
+	d.sin_family = AF_INET;
+	d.sin_port = htons((unsigned short) port);
+	if (inet_pton(AF_INET, dst_ip, &d.sin_addr) != 1)
+		return -1;
+	s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (s < 0)
+		return -1;
+	/* UDP の connect は経路を選ぶだけで、パケットは送らない。 */
+	if (connect(s, (struct sockaddr *) &d, sizeof(d)) == 0 &&
+	    getsockname(s, (struct sockaddr *) &l, &sl) == 0 &&
+	    inet_ntop(AF_INET, &l.sin_addr, src, (socklen_t) len))
+		ret = 0;
+	close(s);
+	return ret;
 }
 
 /* ------------------------------------------------------------ 秘密 */

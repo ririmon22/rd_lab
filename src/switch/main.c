@@ -4,7 +4,7 @@
  * ならない。
  *
  * hostapd 2.12.1 を組み込む（hostapd/main.o を除いたオブジェクトをリンクする。
- * switch/build.mk を参照）。アクセスポートごとに有線 802.1X Authenticator /
+ * src/switch/Makefile を参照）。アクセスポートごとに有線 802.1X Authenticator /
  * RADIUS NAS を1つ置き、このプロセスの eloop で動かす。ポートの認可は hostapd
  * の sta_authorized_cb から受け、転送ポリシーが drop のブリッジへ libnftables
  * で反映する。メニュー、標準入力、外部コマンドは使わない。
@@ -12,6 +12,10 @@
  * fail-closed: ポートは閉じた状態で始まる。開いたポートはリース付きの set
  * 要素で、このプロセスが更新し続ける。プロセスが異常終了・停止するとリース
  * 切れでポートが閉じる。終了時は全ポートを閉じる。
+ *
+ * NIC の役割は設定で明示する: A/B 側のアクセス NIC（port_a、port_b）はブリッジ
+ * に入れ、RADIUS への NIC（radius_if）はブリッジに入れない。RADIUS 宛ての送信
+ * 元は nas_addr とし、起動時にその経路をカーネルの経路表で確認する。
  *
  * 使い方: rd-switch CONFIG [KEY=VALUE...]
  */
@@ -377,6 +381,7 @@ static struct hostapd_iface * port_iface(struct port *p, const char *tdir,
 		{ "RADIUS_ADDR", rd_conf_req("radius_addr") },
 		{ "RADIUS_PORT", rd_conf("radius_port", "1812") },
 		{ "RADIUS_SECRET", secret },
+		{ "RADIUS_IF", rd_conf_req("radius_if") },
 	};
 	char tpath[512], cpath[64], *text;
 	struct hostapd_iface *iface;
@@ -399,6 +404,60 @@ static struct hostapd_iface * port_iface(struct port *p, const char *tdir,
 	iface->bss[0]->sta_authorized_cb = on_sta_authorized;
 	iface->bss[0]->sta_authorized_cb_ctx = p;
 	return iface;
+}
+
+/*
+ * NIC と RADIUS への経路を起動前に確かめる。アクセス NIC と RADIUS 側 NIC の
+ * 取り違えや、別の NIC から RADIUS へ出る経路を、ポートを開く前に検出する。
+ */
+static int check_topology(void)
+{
+	const char *radius_if = rd_conf_req("radius_if");
+	const char *nas = rd_conf_req("nas_addr");
+	const char *radius = rd_conf_req("radius_addr");
+	char src[INET_ADDRSTRLEN];
+	int i, r;
+
+	if (strcmp(sw.port[0].name, sw.port[1].name) == 0) {
+		rd_log("switch", "port_a and port_b must differ (%s)",
+		       sw.port[0].name);
+		return -1;
+	}
+	for (i = 0; i < NPORTS; i++) {
+		if (!if_nametoindex(sw.port[i].name)) {
+			rd_log("switch", "access NIC %s not found", sw.port[i].name);
+			return -1;
+		}
+		if (strcmp(sw.port[i].name, radius_if) == 0 ||
+		    strcmp(sw.port[i].name, sw.bridge) == 0) {
+			rd_log("switch", "access NIC %s must not be radius_if or the bridge",
+			       sw.port[i].name);
+			return -1;
+		}
+	}
+	if (strcmp(radius_if, sw.bridge) == 0 || !if_nametoindex(radius_if)) {
+		rd_log("switch", "radius_if %s not found or is the bridge", radius_if);
+		return -1;
+	}
+	r = rd_if_has_addr(radius_if, nas);
+	if (r != 1) {
+		rd_log("switch", "nas_addr %s is not assigned to radius_if %s",
+		       nas, radius_if);
+		return -1;
+	}
+	if (rd_route_source(radius, rd_conf_int("radius_port", 1812), src,
+			    sizeof(src)) < 0) {
+		rd_log("switch", "no route to RADIUS %s", radius);
+		return -1;
+	}
+	if (strcmp(src, nas) != 0) {
+		rd_log("switch", "route to RADIUS %s uses source %s, not nas_addr %s",
+		       radius, src, nas);
+		return -1;
+	}
+	rd_log("switch", "access NICs A=%s B=%s; RADIUS %s via %s from %s",
+	       sw.port[0].name, sw.port[1].name, radius, radius_if, nas);
+	return 0;
 }
 
 static void handle_term(int sig, void *signal_ctx)
@@ -428,9 +487,11 @@ int main(int argc, char *argv[])
 	sw.lease = rd_conf_int("lease", 10);
 	if (sw.lease < 3)
 		sw.lease = 3;
-	tdir = rd_conf_path("template_dir", "config/switch-linux");
-	log_dir = rd_conf_path("log_dir", "logs");
+	tdir = rd_conf_path("template_dir", rd_prefix_path("templates"));
+	log_dir = rd_conf_path("log_dir", rd_prefix_path("var/log"));
 	if (rd_log_tee(log_dir, "switch") < 0)
+		return 1;
+	if (check_topology() < 0)
 		return 1;
 	if (os_program_init())
 		return 1;

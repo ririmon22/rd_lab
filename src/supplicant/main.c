@@ -2,7 +2,7 @@
  * rd-supplicant: rd_lab の端末 A/B。
  *
  * wpa_supplicant 2.12 をこのプロセスに組み込む（main.o を除いたオブジェクト
- * をリンクする。supplicant/build.mk を参照）。2つの wpa_supplicant
+ * をリンクする。src/supplicant/Makefile を参照）。2つの wpa_supplicant
  * インターフェースが1つの wpa_global と1つの eloop を共有する:
  *   - "auth": wired ドライバ。アクセスポート上の IEEE 802.1X EAP-TLS（TLS 1.3）
  *   - "kay":  macsec_linux ドライバ。事前共有 CAK/CKN による標準 MKA。
@@ -12,6 +12,9 @@
  *
  * 操作者向けのインターフェースは対話メニュー（標準入力）だけ:
  *   1 接続、2 状態、3 切断（EAPOL-Logoff）、4 再接続、0 終了
+ *
+ * 端末 A と B は同じ実行ファイルで、機体ごとの設定（identity、access_if、
+ * macsec_addr、bundle）と証明書・秘密鍵・CAK/CKN で役割が決まる。
  *
  * 使い方: rd-supplicant CONFIG [KEY=VALUE...]
  */
@@ -540,18 +543,24 @@ int main(int argc, char *argv[])
 	st.macsec_addr = rd_conf_req("macsec_addr");
 	st.server_name = rd_conf_req("radius_server_name");
 	st.bundle = rd_conf_path("bundle", NULL);
-	st.template_dir = rd_conf_path("template_dir", "config/supplicant");
+	st.template_dir = rd_conf_path("template_dir", rd_prefix_path("templates"));
 	st.auth_timeout = rd_conf_int("auth_timeout", 30);
 	st.start_period = rd_conf_int("eapol_start_period", 5);
 	if (st.start_period < 1)
 		st.start_period = 1;
-	log_dir = rd_conf_path("log_dir", "logs");
+	log_dir = rd_conf_path("log_dir", rd_prefix_path("var/log"));
 	os_strlcpy(st.state, "disconnected", sizeof(st.state));
 	os_snprintf(st.tag, sizeof(st.tag), "supplicant %s", st.identity);
 
 	os_snprintf(name, sizeof(name), "supplicant-%s", st.identity);
 	if (rd_log_dual(log_dir, name) < 0)
 		return 1;
+	/* 物理 NIC の名前の誤りを、接続操作の前に知らせる。 */
+	if (!if_nametoindex(st.ifname)) {
+		rd_log(st.tag, "access_if %s not found", st.ifname);
+		rd_log_close();
+		return 1;
+	}
 	rd_stamp(stamp, sizeof(stamp));
 	os_snprintf(oss_log, sizeof(oss_log), "%s/supplicant-%s-wpa-%s.log",
 		    log_dir, st.identity, stamp);

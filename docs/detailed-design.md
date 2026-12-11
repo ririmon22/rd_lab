@@ -2,21 +2,21 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | `baseline-v0.1.0` |
+| 版 | `baseline-v0.2.0`（物理機配備版。`baseline-v0.1.0` の後継） |
 | 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[テスト仕様書](test-spec.md)（T01〜T03 の判定基準） |
-| 対象 | `common/`、`supplicant/`、`switch/`、`radius/` の C ソースと各 `build.mk`、`Makefile`、`config/`、`scripts/pki.sh`、`tests/` |
+| 対象 | `src/common/`、`src/supplicant/`、`src/switch/`、`src/radius/` の C ソース、Makefile、設定例・テンプレート・raddb、`src/common/mkdist.sh`、ルートの `Makefile`、`scripts/pki.sh`、`tests/` |
 
-この文書は、基本設計の振る舞いを内部でどう実現するかを、現行コードを追える粒度で書く。対象はモジュール分割、主要関数、データ、処理の流れ、異常時の処理、資源と秘密の扱い。処理の根拠には `ファイル: 関数名` の形でソースを示す。OSS の関数は、採用版のソースで確認した名前を書く。
+この文書は、基本設計の振る舞いを内部でどう実現するかを、現行コードを追える粒度で書く。対象はモジュール分割、主要関数、データ、処理の流れ、異常時の処理、資源と秘密の扱い、ビルド成果物と実機に配備したときのパス解決。処理の根拠には `ファイル: 関数名` の形でソースを示す。OSS の関数は、採用版のソースで確認した名前を書く。
 
 ## 1. モジュール構成
 
 ```mermaid
 flowchart TB
     subgraph own["自作（C）"]
-        C["common/rd_common.c<br/>設定・ログ・秘密・テンプレート・memfd"]
-        SU["supplicant/rd_supplicant.c<br/>main・メニュー・状態判定"]
-        SW["switch/rd_switch.c<br/>main・ブリッジ・nft・認可反映"]
-        RA["radius/rd_radius.c<br/>main・起動手順・シグナル"]
+        C["src/common/rd_common.c<br/>設定・配備先・ログ・経路確認・秘密・テンプレート・memfd"]
+        SU["src/supplicant/main.c<br/>main・メニュー・状態判定"]
+        SW["src/switch/main.c<br/>main・NIC/経路確認・ブリッジ・nft・認可反映"]
+        RA["src/radius/main.c<br/>main・起動手順・シグナル"]
     end
     subgraph oss["組み込む OSS（同じプロセス内）"]
         W["wpa_supplicant 2.12 のオブジェクト<br/>（main_none.o を除く）"]
@@ -43,24 +43,26 @@ flowchart TB
 
 | ディレクトリ | ファイル | 内容 |
 | --- | --- | --- |
-| 最上位 | `Makefile` | 役割別ターゲット `supplicant`、`switch`、`radius`、`all`、`clean` |
-| `common/` | `rd_common.h`、`rd_common.c` | 3 役割が共有する関数（OSS のヘッダに依存しない） |
-| `common/` | `oss.mk`、`print.mk` | OSS の tar の照合・展開。上流 Makefile の変数の読み出し |
-| `supplicant/` | `rd_supplicant.c`、`build.mk`、`wpa_supplicant.config` | 端末 A/B |
-| `switch/` | `rd_switch.c`、`build.mk`、`hostapd.config` | Linux 補助 Switch |
-| `radius/` | `rd_radius.c`、`build.mk`、`fr-sources.mk` | RADIUS |
-| `config/` | `*.conf`、`supplicant/`、`switch-linux/`、`radius/` | 役割の設定（秘密なし）、OSS のテンプレートと静的設定 |
-| `scripts/` | `pki.sh` | 証明書と秘密の発行 |
-| `tests/` | `netns-lab.sh`、`send-frames.py`、`check-secrets.sh` | VM での T01〜T03 予備確認、試験フレーム注入、秘密混入検査 |
+| 最上位 | `Makefile` | `make -C src/<役割>` を呼ぶだけ（`supplicant`、`switch`、`radius`、`all`、`clean`） |
+| `src/common/` | `rd_common.h`、`rd_common.c` | 3 役割が共有する関数（OSS のヘッダに依存しない） |
+| `src/common/` | `oss.mk`、`print.mk`、`mkdist.sh` | OSS の tar の照合・展開、上流 Makefile の変数の読み出し、配布物の検査と tar 化 |
+| `src/supplicant/` | `main.c`、`Makefile`、`wpa_supplicant.config`、`templates/`（auth.conf、kay.conf）、`etc/terminal-{a,b}.conf.example`、`runtime.md` | 端末 A/B |
+| `src/switch/` | `main.c`、`Makefile`、`hostapd.config`、`templates/`（hostapd.conf、port.nft）、`etc/switch.conf.example`、`runtime.md` | Linux Switch |
+| `src/radius/` | `main.c`、`Makefile`、`fr-sources.mk`、`raddb/`、`etc/radius.conf.example`、`runtime.md` | RADIUS |
+| `scripts/` | `pki.sh` | 証明書と秘密の発行（役割別バンドル） |
+| `tests/` | `netns-lab.sh`、`send-frames.py`、`switch-observe.sh`、`check-secrets.sh` | netns 予備確認、試験フレーム注入、Linux Switch の観測、秘密混入検査。`send-frames.py` と `switch-observe.sh` は配布物の `tools/` にも入る |
 
 各役割の実行ファイルは単一プロセス・単一スレッドのイベントループ（OSS の `eloop`）で動く。例外は `rd-switch` と `rd-radius` のログ用 tee スレッドと、FreeRADIUS が内部で使うスレッドプール。自作コードは外部コマンドを起動しない。OSS の制御インターフェース（wpa_ctrl、hostapd_cli）も使わない。
 
 ## 2. ビルドと組み込み方
 
-### 2.1 共通（`Makefile`、`common/oss.mk`、`common/print.mk`）
+### 2.1 共通（`Makefile`、`src/common/oss.mk`、`src/common/print.mk`）
 
-- `Makefile`: `make -f <役割>/build.mk` を呼ぶ。`BUILD`（既定 `build/`）と `OSS_SOURCES`（tar の置き場所）を下位に渡す。
-- `common/oss.mk`: `$(OSS)/<名前>/.extracted` ルールで、tar の SHA-256 を照合してから `build/oss/` に展開する。
+- ビルドは役割ごとに `make -C src/<役割> OSS_SOURCES=<dir>` で行う。ルートの `Makefile` は、`BUILD`（既定 `<リポジトリ>/build`。絶対パスにする）と `OSS_SOURCES` を渡して、それを呼ぶだけ。
+- `src/common/oss.mk`: 各役割の Makefile が include する。
+  - `ROOT`（リポジトリ）、`BUILD`、`OSS`、`DIST`（`$(BUILD)/dist`）を決める。
+  - `VERSION`（既定 `git describe --tags --always --dirty`）と `ARCH`（`dpkg --print-architecture`）を決める。
+  - `$(OSS)/<名前>/.extracted` ルールで、tar の SHA-256 を照合してから `$(BUILD)/oss/` に展開する。
 
   | OSS | 採用版 | SHA-256 |
   | --- | --- | --- |
@@ -68,26 +70,66 @@ flowchart TB
   | hostapd | 2.12.1 | `994bfae6b4277401eb34a605c8183505408ee85eda4d9648366a4300aa04931c` |
   | FreeRADIUS | 3.2.11 | `6cc6be535ca33ad13080b7d4114b75f810a946f11ae0788f54557a271066b114` |
 
-- `common/print.mk`: 上流 Makefile に `-f` で追加し、`rd-print-<変数>` で上流が計算した `OBJS`、`CFLAGS`、`LIBS` などを表示する。結果は `build/obj/<役割>-vars.mk` に保存して `include` する。上流のファイルは変更せず、パッチも当てない。
+- `src/common/print.mk`: 上流 Makefile に `-f` で追加し、`rd-print-<変数>` で上流が計算した `OBJS`、`CFLAGS`、`LIBS` などを表示する。結果は `build/obj/<役割>-vars.mk` に保存して `include` する。上流のファイルは変更せず、パッチも当てない。
 - 自作のソースは、組み込む OSS と同じ `CFLAGS` でコンパイルする。そのため、参照する OSS の構造体のレイアウトはリンクするオブジェクトと一致する。
 
 ### 2.2 役割別
 
 | 役割 | ビルド設定 | リンク方法 | 主な依存ライブラリ |
 | --- | --- | --- | --- |
-| `rd-supplicant` | `supplicant/wpa_supplicant.config`（wired、macsec_linux、MACsec、EAP-TLS、TLS 1.3、OpenSSL、libnl。制御インターフェースなし） | 上流の `CONFIG_MAIN=main_none` でオブジェクトを `build/obj/wpa` に作り、`main_none.o` を除いた `OBJS` を `rd_supplicant.o`、`rd_common.o` とリンクする（`supplicant/build.mk`） | libnl-3、libnl-genl-3、libnl-route-3、libssl、libcrypto |
-| `rd-switch` | `switch/hostapd.config`（wired ドライバ、OpenSSL、`CONFIG_NO_CTRL_IFACE`、`CONFIG_NO_VLAN`） | 上流のオブジェクトを `build/obj/hostapd` に作り、`hostapd/main.o` を除いた `OBJS` を自作オブジェクトと libnftables にリンクする（`switch/build.mk`） | libcrypto、libnftables |
-| `rd-radius` | `configure --prefix=build/freeradius --without-rlm_sql --without-pcre` の後に `make` と `make install` | `radius/fr-sources.mk` が上流の `src/main/radiusd.mk` の `SOURCES` から `radiusd.c` を除いて表示する。対応する `build/objs/src/main/*.o` を自作オブジェクトとリンクする。`-lfreeradius-server -lfreeradius-radius -lfreeradius-eap`、`-Wl,-export-dynamic`（dlopen する rlm_* のため）、`-Wl,-rpath,build/freeradius/lib` を付ける（`radius/build.mk`） | libfreeradius-*、libssl、libcrypto、libtalloc、libcrypt |
+| `rd-supplicant` | `src/supplicant/wpa_supplicant.config`（wired、macsec_linux、MACsec、EAP-TLS、TLS 1.3、OpenSSL、libnl。制御インターフェースなし） | 上流の `CONFIG_MAIN=main_none` でオブジェクトを `build/obj/wpa` に作り、`main_none.o` を除いた `OBJS` を `main.o`、`rd_common.o` とリンクする（`src/supplicant/Makefile`） | libnl-3、libnl-genl-3、libnl-route-3、libssl、libcrypto |
+| `rd-switch` | `src/switch/hostapd.config`（wired ドライバ、OpenSSL、`CONFIG_NO_CTRL_IFACE`、`CONFIG_NO_VLAN`） | 上流のオブジェクトを `build/obj/hostapd` に作り、`hostapd/main.o` を除いた `OBJS` を自作オブジェクトと libnftables にリンクする（`src/switch/Makefile`） | libcrypto、libnftables |
+| `rd-radius` | `configure --prefix=build/freeradius --without-rlm_sql --without-pcre` の後に `make` と `make install` | `src/radius/fr-sources.mk` が上流の `src/main/radiusd.mk` の `SOURCES` から `radiusd.c` を除いて表示する。対応する `build/objs/src/main/*.o` を自作オブジェクトとリンクする。`-lfreeradius-server -lfreeradius-radius -lfreeradius-eap`、`-Wl,-export-dynamic`（dlopen する rlm_* のため）、`-Wl,-rpath,'$ORIGIN/../lib'` を付ける（`src/radius/Makefile`） | libfreeradius-*、libssl、libcrypto、libtalloc、libcrypt |
 
-## 3. common（`common/rd_common.h`、`common/rd_common.c`）
+### 2.3 配布物と実機でのパス解決
+
+各役割の `dist` ターゲット（既定のターゲット `all` が呼ぶ）は、`$(BUILD)/dist/<役割>/` に配布物の中身を置き、`src/common/mkdist.sh` で検査して tar にまとめる。
+
+| 配布物 | 中身（`<prefix>` は展開先。例 `/opt/rd-radius`） |
+| --- | --- |
+| `rd-supplicant-<版>-<arch>.tar.gz` | `bin/rd-supplicant`、`templates/auth.conf`、`templates/kay.conf`、`etc/terminal-{a,b}.conf.example`、`tools/send-frames.py` |
+| `rd-switch-<版>-<arch>.tar.gz` | `bin/rd-switch`、`templates/hostapd.conf`、`templates/port.nft`、`etc/switch.conf.example`、`tools/switch-observe.sh` |
+| `rd-radius-<版>-<arch>.tar.gz` | `bin/rd-radius`、`lib/`（libfreeradius-eap/radius/server.so、rlm_eap.so、rlm_eap_tls.so、rlm_linelog.so）、`share/freeradius/`（辞書）、`raddb/`、`etc/radius.conf.example` |
+| 共通 | `DEPENDS.txt`（`runtime.md` と、`ldd`・`dpkg` で求めた OS パッケージ）、`VERSION`、`MANIFEST.sha256` |
+
+`rd-radius` の同梱ライブラリは、`src/radius/Makefile` の `dist` が次のように集める。
+
+1. `FR_MODULES`（`rlm_eap rlm_eap_tls rlm_linelog`。raddb が読み込むモジュール）を `lib/` に置く。
+2. 置いたものと `rd-radius` の `NEEDED` のうち、`$(BUILD)/freeradius/lib` にあるものを推移的に `lib/` へ加える。
+3. `patchelf --set-rpath '$ORIGIN'` で、同梱ライブラリの RUNPATH を書き換える（上流の libtool はビルド機の絶対パスを入れるため）。
+
+`mkdist.sh` は次を検査し、外れれば失敗する。
+
+- ELF の RPATH/RUNPATH が `$ORIGIN` 相対だけであること。
+- 同梱しない共有ライブラリが、すべて `ldd` で解決でき、dpkg のパッケージが持つものであること。
+- ELF の動的セクションとテキストファイルに、`$(BUILD)` とリポジトリの絶対パスが残っていないこと。
+- tar は所有者 0:0、group/other の書き込み権なし、時刻 0 で作る。
+
+実機での解決（`src/common/rd_common.c`）:
+
+| 解決するもの | 方法 | 根拠 |
+| --- | --- | --- |
+| `<prefix>` | `realpath("/proc/self/exe")` の 2 つ上のディレクトリ（`<prefix>/bin/<実行ファイル>`） | `rd_prefix` |
+| 既定のテンプレート・raddb・ライブラリ・辞書・ログ | `<prefix>/templates`、`<prefix>/raddb`、`<prefix>/lib`、`<prefix>/share/freeradius`、`<prefix>/var/log`（設定で上書きしなかった場合） | `rd_prefix_path`。呼び出しは各 `main` |
+| 設定ファイル中の相対パス | その設定ファイルのあるディレクトリ基準。起動引数 `KEY=VALUE` の相対パスは作業ディレクトリ基準 | `rd_conf_load`（項目ごとに基準を保存）、`rd_conf_path` |
+| `rd-radius` が読む共有ライブラリ | 実行ファイルの RUNPATH `$ORIGIN/../lib`。同梱ライブラリどうしは RUNPATH `$ORIGIN` | `src/radius/Makefile` |
+| rlm_* モジュール | `libdir`（既定 `<prefix>/lib`）を raddb の `libdir = $ENV{RD_RADIUS_LIBDIR}` で渡す。FreeRADIUS の `fr_dlopenext` は `FR_LIBRARY_PATH` を `libdir` より優先するので、`rd-radius` は起動時に `unsetenv("FR_LIBRARY_PATH")` を呼ぶ | `src/radius/main.c: main` |
+| 辞書 | `main_config.dictionary_dir` に `dictdir`（既定 `<prefix>/share/freeradius`） | `src/radius/main.c: main` |
+
+ビルド機のパスやソースツリーには依存しない。VM での確認結果は 11 章に書く。
+
+## 3. common（`src/common/rd_common.h`、`src/common/rd_common.c`）
 
 ### 3.1 関数
 
 | 区分 | 関数 | 入力 | 出力・作用 |
 | --- | --- | --- | --- |
-| 設定 | `rd_conf_load` | 設定ファイルのパス、`KEY=VALUE` 引数 | ファイルの `key=value` 行（`#` で始まる行と空行は無視）を読み、引数で上書きする。最大 64 キー。形式誤りは `-1` |
+| 設定 | `rd_conf_load` | 設定ファイルのパス、`KEY=VALUE` 引数 | ファイルの `key=value` 行（`#` で始まる行と空行は無視）を読み、引数で上書きする。最大 64 キー。項目ごとに相対パスの基準（ファイルのディレクトリ、または作業ディレクトリ）を保存する。形式誤りは `-1` |
 | 設定 | `rd_conf`、`rd_conf_req`、`rd_conf_int` | キー、既定値 | 値を返す。`rd_conf_req` は未設定、`rd_conf_int` は数値でない・負の値のとき、メッセージを出して `exit(2)` |
-| 設定 | `rd_conf_path` | キー、既定値 | 相対パスを作業ディレクトリ基準の絶対パスに変換し、設定値を置き換えて返す |
+| 設定 | `rd_conf_path` | キー、既定値（絶対パス） | 相対パスを、その項目の基準ディレクトリで絶対パスに変換して返す。未設定なら既定値（NULL なら必須として `exit(2)`） |
+| 配備 | `rd_prefix`、`rd_prefix_path` | —、`<prefix>` からの相対パス | 実行ファイルの位置から `<prefix>` を求め、その下のパスを返す（2.3） |
+| ネットワーク | `rd_if_has_addr` | IF 名、IPv4 アドレス | `getifaddrs` で、その IF にアドレスがあるかを返す |
+| ネットワーク | `rd_route_source` | 宛先 IPv4、ポート | UDP ソケットを `connect` し（パケットは送らない）、`getsockname` で、カーネルが選ぶ送信元アドレスを返す |
 | ログ | `rd_log_tee` | ディレクトリ、名前 | stdout/stderr をパイプに付け替え、tee スレッド（`tee_main`）が端末と `<dir>/<name>-<時刻>.log`（0600）へ写す。OSS の出力も含む。`rd-switch` と `rd-radius` が使う |
 | ログ | `rd_log_dual` | ディレクトリ、名前 | ログファイルだけを開く。`rd_log` の行を端末とファイルへ書く。`rd-supplicant` が使う（OSS のログは別ファイル） |
 | ログ | `rd_log` | タグ、書式 | `YYYY-mm-ddTHH:MM:SS.uuuuuu [タグ] 本文` の1行を書く |
@@ -105,7 +147,7 @@ flowchart TB
 - `tee_main` は `poll` で、データ用パイプ（`tee_pipe[0]`）と停止用パイプ（`tee_stop[0]`）を待つ。停止要求を受けると、読み取り側を非ブロックにしてバッファ済みの分だけを写して終わる。組み込みライブラリが書き込み側の複製を持ち続けても終了できるようにするため。
 - FreeRADIUS は起動時に、デバッガの有無を調べるため子プロセスを fork する（`fr_store_debug_state`）。その子が `exit()` しても、`rd_log_close` は `tee_pid` を見て親の tee を止めない。
 
-## 4. supplicant（`supplicant/rd_supplicant.c`）
+## 4. supplicant（`src/supplicant/main.c`）
 
 ### 4.1 データと設定
 
@@ -120,23 +162,23 @@ flowchart TB
 | `connect_time` | 接続開始の時刻（認証タイムアウトの起点） |
 | `state` | 直近に表示した状態の文字列 |
 
-| 設定キー（`config/supplicant-{a,b}.conf`） | 既定値 | 用途 |
+| 設定キー（`src/supplicant/etc/terminal-{a,b}.conf.example`） | 既定値 | 用途 |
 | --- | --- | --- |
 | `identity` | 必須 | EAP Identity。証明書の CN と一致させる（A/B） |
-| `access_if` | 必須 | アクセス IF（例 `access0`） |
+| `access_if` | 必須 | Switch につないだ物理 NIC（例 `enp1s0`）。起動時に存在を確かめる |
 | `macsec_addr` | 必須 | MACsec IF に付ける IPv4 アドレス/プレフィックス長 |
 | `radius_server_name` | 必須 | サーバー証明書の照合名（`domain_match`） |
 | `bundle` | 必須 | 自端末の秘密バンドルのディレクトリ |
-| `template_dir` | `config/supplicant` | `auth.conf`、`kay.conf` の場所 |
+| `template_dir` | `<prefix>/templates` | `auth.conf`、`kay.conf` の場所 |
 | `auth_timeout` | 30 | 接続から最終 EAP 成功までの上限（秒） |
 | `eapol_start_period` | 5 | 未認証の間に EAPOL-Start を再送する間隔（秒、最小 1） |
-| `log_dir` | `logs` | ログの出力先 |
+| `log_dir` | `<prefix>/var/log`（例の設定では `/var/log/rd_lab`） | ログの出力先 |
 
 ### 4.2 主要関数
 
 | 関数 | 処理 | 呼び出す OSS・OS の機能 |
 | --- | --- | --- |
-| `main` | 設定読み込み → `rd_log_dual` → wpa_supplicant の初期化 → メッセージコールバックと標準入力の登録 → 200 ms 周期の `tick` を登録 → メニュー表示 → イベントループ → 後始末 | `wpa_supplicant_init`、`wpa_msg_register_cb`、`eloop_register_read_sock`、`eloop_register_timeout`、`wpa_supplicant_run`、`wpa_supplicant_deinit` |
+| `main` | 設定読み込み → `rd_log_dual` → `access_if` の存在確認（`if_nametoindex`。なければ `access_if ... not found` で終了）→ wpa_supplicant の初期化 → メッセージコールバックと標準入力の登録 → 200 ms 周期の `tick` を登録 → メニュー表示 → イベントループ → 後始末 | `wpa_supplicant_init`、`wpa_msg_register_cb`、`eloop_register_read_sock`、`eloop_register_timeout`、`wpa_supplicant_run`、`wpa_supplicant_deinit` |
 | `add_iface` | テンプレートを展開し、memfd 経由で wpa_supplicant にインターフェースを追加する。展開した文字列は消去し、fd は追加後に閉じる | `rd_render_file`、`rd_memfd`、`wpa_supplicant_add_iface` |
 | `do_connect` | 認証用インターフェース（driver `wired`、`auth.conf`）を追加し、EAPOL-Start の再送を設定する | `if_up`（`SIOCSIFFLAGS`）、`eapol_sm_configure` |
 | `start_kay` | `mka.cak`、`mka.ckn` を読んで検査し、KaY 用インターフェース（driver `macsec_linux`、`kay.conf`）を追加する。CAK のバッファは消去する | `rd_read_secret`、`rd_is_hex`、`wpa_supplicant_add_iface`（内部で `ieee802_1x_create_preshared_mka`） |
@@ -158,7 +200,7 @@ flowchart TB
 ```mermaid
 sequenceDiagram
     participant U as 操作者
-    participant M as rd_supplicant.c
+    participant M as src/supplicant/main.c
     participant W as 組み込み wpa_supplicant
     participant K as Linux カーネル
     M->>W: wpa_supplicant_init（INFO、ログファイル）
@@ -188,7 +230,7 @@ sequenceDiagram
 
 ### 4.4 切断・再接続・終了
 
-| 操作・事象 | 処理（`rd_supplicant.c`） | Logoff |
+| 操作・事象 | 処理（`src/supplicant/main.c`） | Logoff |
 | --- | --- | --- |
 | 3) 切断 | `do_disconnect(true)`: `eapol_sm_notify_logoff(auth->eapol, true)` → `remove_iface(&st.kay)`（MACsec IF と SA はドライバが削除する） → MACsec IF が残っていないかログに出す → `remove_iface(&st.auth)` | 送る |
 | 4) 再接続 | `do_disconnect(true)` の後に `do_connect()` | 送る |
@@ -221,35 +263,42 @@ status: state=<disconnected|authenticating|authenticated-waiting-mka|sa-ready>
 
 認証を止めているときは `auth: stopped`、KaY を止めているときは `kay: stopped` を表示し、`kay policy` 行は出さない。
 
-## 5. switch（`switch/rd_switch.c`）
+## 5. switch（`src/switch/main.c`）
 
-予備確認（B-L）専用。商用 Switch は製品の標準機能を使い、このプログラムは使わない。
+構成 B（Linux 4 台、予備確認 B-L）専用。構成 A の商用 Switch は製品の標準機能を使い、このプログラムは使わない。
 
 ### 5.1 設定
 
-| 設定キー（`config/switch.conf`） | 既定値 | 用途 |
+| 設定キー（`src/switch/etc/switch.conf.example`） | 既定値 | 用途 |
 | --- | --- | --- |
-| `port_a`、`port_b` | 必須 | アクセスポートの IF 名（例 `lan-a`、`lan-b`） |
+| `port_a`、`port_b` | 必須 | 端末 A、端末 B をつなぐアクセス NIC（例 `enp1s0`、`enp2s0`）。IP は付けない |
 | `bridge` | `br0` | 作成または利用するブリッジ |
-| `nas_addr` | 必須 | NAS の送信元 IP（`own_ip_addr`） |
+| `radius_if` | 必須 | RADIUS への NIC（例 `enp3s0`）。ブリッジに入れない。hostapd の `radius_client_dev` |
+| `nas_addr` | 必須 | `radius_if` に OS で付けた NAS のアドレス。`own_ip_addr` と `radius_client_addr`（RADIUS の送信元） |
 | `radius_addr`、`radius_port` | 必須、1812 | RADIUS サーバー |
 | `secret_file` | 必須 | RADIUS 共有秘密のファイル |
 | `lease` | 10（最小 3） | 開いたポートのリース秒数 |
-| `template_dir` | `config/switch-linux` | `hostapd.conf`、`port.nft` の場所 |
-| `log_dir` | `logs` | ログの出力先 |
+| `template_dir` | `<prefix>/templates` | `hostapd.conf`、`port.nft` の場所 |
+| `log_dir` | `<prefix>/var/log`（例の設定では `/var/log/rd_lab`） | ログの出力先 |
 
 ポートごとの状態は `struct port`（`name`、カウンタ名用の `label`、`iface`、認可済み端末数 `authorized`、開閉 `open`）に持つ。
 
 ### 5.2 初期化の順序（`main`）
 
+0. **NIC と経路の確認**（`check_topology`）。次のどれかを満たさなければ、nft にもブリッジにも触れずに終了コード 1 で終わる。
+   - `port_a`・`port_b`・`radius_if` が存在し（`if_nametoindex`）、互いに異なり、ブリッジ名とも異なること。
+   - `rd_if_has_addr(radius_if, nas_addr)` が真であること。
+   - `rd_route_source(radius_addr)` が `nas_addr` と一致すること。
+
+   満たせば、`access NICs A=... B=...; RADIUS ... via ... from ...` をログに出す。
 1. **ポートを閉じる**: `build_ruleset` が `port.nft` に、カウンタ定義と観測用ルールを差し込む。`nft_run`（`nft_run_cmd_from_buffer`）で、テーブル `bridge rd_lab` を一括で作り直す。`auth_ports` は空で、`forward` チェーンの policy は drop。どのポートもブリッジに入れる前に、この状態にする。
 2. **ブリッジ**（`setup_bridge`）: `SIOCBRADDBR` で作成し、`group_fwd_mask=8`（PAE グループアドレスを転送対象にし、可否は nft で決める）、`stp_state=0`、IPv6 無効を設定する。`SIOCBRADDIF` で2ポートを加え、`SIOCSIFFLAGS` で up にする。
 3. **hostapd**: `hostapd_logger_register_cb(on_logger)`、`eap_server_register_methods`、`eloop_init`、`random_init`、`eloop_register_signal_terminate(handle_term)` を呼ぶ。`struct hapd_interfaces` に `hostapd_config_read`、`hostapd_reload_config`、`hostapd_for_each_interface`、自作の `driver_init` を設定する。
-4. **ポートごとの NAS**（`port_iface`）: `hostapd.conf` を展開する（`PORT`、`NAS_ADDR`、`RADIUS_ADDR`、`RADIUS_PORT`、`RADIUS_SECRET`）。memfd で `hostapd_init` に渡し、`bss[0]->sta_authorized_cb = on_sta_authorized` を設定する。展開した文字列と秘密のバッファは消去する。
+4. **ポートごとの NAS**（`port_iface`）: `hostapd.conf` を展開する（`PORT`、`NAS_ADDR`、`RADIUS_ADDR`、`RADIUS_PORT`、`RADIUS_SECRET`、`RADIUS_IF`）。テンプレートの `radius_client_addr` と `radius_client_dev` により、hostapd の RADIUS ソケットは `nas_addr` に bind され、`radius_if` に `SO_BINDTODEVICE` される（上流 `src/radius/radius_client.c`）。memfd で `hostapd_init` に渡し、`bss[0]->sta_authorized_cb = on_sta_authorized` を設定する。展開した文字列と秘密のバッファは消去する。
 5. **ドライバと起動**: `driver_init` が wired ドライバの `hapd_init`（`use_pae_group_addr`、IF 名、自 MAC）と `get_capa` を呼ぶ。これは hostapd main.c の static な `hostapd_driver_init` のうち、MLD を使わない有線ポートに当てはまる部分。その後、`hostapd_setup_interface` を呼ぶ。
 6. リース更新タイマー（`lease_refresh`、`lease/3` 秒ごと）を登録して `ready: embedded hostapd ...` を出し、`eloop_run` に入る。
 
-### 5.3 nftables のルール（`config/switch-linux/port.nft` と `build_ruleset`）
+### 5.3 nftables のルール（`src/switch/templates/port.nft` と `build_ruleset`）
 
 | チェーン | フック・優先度 | 内容 |
 | --- | --- | --- |
@@ -267,7 +316,7 @@ status: state=<disconnected|authenticating|authenticated-waiting-mka|sa-ready>
 sequenceDiagram
     participant T as 端末
     participant H as 組み込み hostapd（ポートX）
-    participant M as rd_switch.c
+    participant M as src/switch/main.c
     participant N as nftables
     T->>H: EAP（RADIUS 中継）→ Access-Accept
     H->>M: sta_authorized_cb(authorized=1)<br/>（ap_sta_set_authorized_event から）
@@ -293,24 +342,25 @@ sequenceDiagram
 3. 各 IF について `hostapd_interface_deinit_free`。
 4. ドライバの `global_deinit`、`random_deinit`、`eloop_destroy`、`eap_server_unregister_methods`、`nft_ctx_free`、`os_program_deinit`。
 
-起動途中の失敗（ルールの読み込み、ブリッジ、秘密、hostapd の設定や起動）でも、ポートを閉じてから終了コード 1 で終わる。
+起動途中の失敗（ルールの読み込み、ブリッジ、秘密、hostapd の設定や起動）でも、ポートを閉じてから終了コード 1 で終わる。`check_topology` の失敗は、ルールを読み込む前なので nft に触れない。
 
-## 6. radius（`radius/rd_radius.c`）
+## 6. radius（`src/radius/main.c`）
 
 ### 6.1 設定と raddb
 
-| 設定キー（`config/radius.conf`） | 既定値 | raddb への渡し方 |
+| 設定キー（`src/radius/etc/radius.conf.example`） | 既定値 | raddb への渡し方 |
 | --- | --- | --- |
-| `raddb` | `config/radius` | `set_radius_dir` と `$ENV{RD_RADDB}` |
-| `bundle` | `secrets/radius` | `$ENV{RD_RADIUS_BUNDLE}`（サーバー証明書・鍵・CA） |
+| `raddb` | `<prefix>/raddb` | `set_radius_dir` と `$ENV{RD_RADDB}` |
+| `bundle` | 必須 | `$ENV{RD_RADIUS_BUNDLE}`（サーバー証明書・鍵・CA） |
+| `listen_if` | 任意 | 指定すると、`listen_addr` がその NIC にあることを起動時に確かめる（`rd_if_has_addr`） |
 | `listen_addr`、`port` | 必須、1812 | `$ENV{RD_RADIUS_LISTEN_ADDR}`、`$ENV{RD_RADIUS_PORT}` |
 | `nas_addr` | 必須 | `$ENV{RD_NAS_ADDR}`（唯一のクライアント） |
-| `run_dir` | `run/radius` | `$ENV{RD_RUN_DIR}`（pid、`decisions.log`） |
-| `log_dir` | `logs` | tee のログファイル |
-| `libdir`、`dictdir` | 必須 | `$ENV{RD_RADIUS_LIBDIR}`、`main_config.dictionary_dir` |
+| `run_dir` | `<prefix>/var/run` | `$ENV{RD_RUN_DIR}`（pid、`decisions.log`） |
+| `log_dir` | `<prefix>/var/log` | tee のログファイル |
+| `libdir`、`dictdir` | `<prefix>/lib`、`<prefix>/share/freeradius` | `$ENV{RD_RADIUS_LIBDIR}`、`main_config.dictionary_dir` |
 | （`bundle/radius.secret`） | — | `$ENV{RD_RADIUS_SECRET}`（解析後に削除する） |
 
-raddb（`config/radius/`）は静的ファイルで、次のように構成する。
+raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的ファイルで、次のように構成する。
 
 - `clients.conf`: NAS は1台。`require_message_authenticator = yes`。
 - `mods-enabled/eap`: EAP-TLS のみ、TLS 1.3 のみ、セッションキャッシュなし。証明書の検証後に `check-eap-tls` を呼ぶ。
@@ -323,7 +373,7 @@ raddb（`config/radius/`）は静的ファイルで、次のように構成す�
 
 `radiusd -f -l stdout -n radiusd -d RADDB` と同じ初期化を、固定の順序で行う。上流の `src/main/radiusd.c` の `main` に対応する。
 
-1. 設定を読み、`run_dir` を作り、`rd_log_tee` を開始する。秘密を読み、`RD_*` の環境変数を設定してから、秘密のバッファを消去する。
+1. 設定を読み、`run_dir` を作り、`rd_log_tee` を開始する。`unsetenv("FR_LIBRARY_PATH")` を呼び、`listen_if` を指定していれば `listen_addr` を確かめる。`listen ...; NAS ...; libdir ...; dictdir ...; raddb ...` をログに出す。秘密を読み、`RD_*` の環境変数を設定してから、秘密のバッファを消去する。
 2. `talloc_init`、`set_radius_dir`、`main_config` の初期値を設定する（デーモン化なし、辞書のディレクトリ）。`fr_log_fp = stdout` と `default_log` を stdout に向ける。
 3. `fr_check_lib_magic`、`rad_check_lib_magic`、`ssl_check_consistency` を呼ぶ。続いて `talloc_disable_null_tracking`、`fr_store_debug_state`、`tls_global_init`。
 4. `main_config_init` で raddb を解析した直後に、`unsetenv("RD_RADIUS_SECRET")` を呼ぶ（失敗時も同じ）。
@@ -331,7 +381,7 @@ raddb（`config/radius/`）は静的ファイルで、次のように構成す�
 6. `fr_set_signal(SIGTERM/SIGINT, sig_fatal)` を設定し、SIGHUP と SIGPIPE は無視する。続いて `radius_stats_init`、`fr_state_init`。
 7. `radius_event_process` を回す。戻り値 `0x80`（HUP）は無視して続ける。
 
-`sig_fatal` は、自プロセスなら `radius_signal_self(RADIUS_SIGNAL_SELF_TERM)` でイベントループを止める。子プロセスなら `_exit` で終わる。上流の radiusd 本体が定義するグローバル変数（`radacct_dir`、`radlog_dir`、`log_stripped_names`、`radiusd_version`）は `rd_radius.c` で定義する。
+`sig_fatal` は、自プロセスなら `radius_signal_self(RADIUS_SIGNAL_SELF_TERM)` でイベントループを止める。子プロセスなら `_exit` で終わる。上流の radiusd 本体が定義するグローバル変数（`radacct_dir`、`radlog_dir`、`log_stripped_names`、`radiusd_version`）は `src/radius/main.c` で定義する。
 
 ### 6.3 終了と資源の解放
 
@@ -345,15 +395,16 @@ raddb（`config/radius/`）は静的ファイルで、次のように構成す�
 
 ## 7. 鍵と秘密の扱い
 
-| 秘密 | 置き場所 | 読む役割 | OSS への渡し方 | メモリ上の後始末 |
+| 秘密 | 発行時の置き場所 → 配布先 | 読む役割 | OSS への渡し方 | メモリ上の後始末 |
 | --- | --- | --- | --- | --- |
-| 端末の秘密鍵 `client.key` | `secrets/<a|b>/` | supplicant | `auth.conf` の `private_key` にパスだけを書く。鍵は OpenSSL が読む | OSS が保持 |
-| CAK `mka.cak`、CKN `mka.ckn` | `secrets/<a|b>/` | supplicant | `kay.conf` を展開し、memfd（`/proc/self/fd/N`）で渡す | 展開した文字列と CAK のバッファを `rd_wipe`。memfd は解析後に閉じる |
-| RADIUS 共有秘密 `radius.secret` | `secrets/switch/`、`secrets/radius/` | switch、radius | switch: `hostapd.conf` を展開して memfd で渡す。radius: 環境変数 `RD_RADIUS_SECRET` | switch: 展開した文字列と秘密のバッファを `rd_wipe`。radius: 秘密のバッファを `rd_wipe`、解析後に `unsetenv` |
-| RADIUS サーバーの秘密鍵 `radius.key` | `secrets/radius/` | radius | `mods-enabled/eap` の `private_key_file` にパスを書く | OSS が保持 |
-| CA の秘密鍵 | `secrets/issuer/` | どの実行ファイルも読まない | — | 発行用ホストに残す |
+| 端末の秘密鍵 `client.key` | `secrets/<a|b>/` → 端末 A/B の `bundle`（例 `/etc/rd_lab/secrets/a`） | supplicant | `auth.conf` の `private_key` にパスだけを書く。鍵は OpenSSL が読む | OSS が保持 |
+| CAK `mka.cak`、CKN `mka.ckn` | `secrets/<a|b>/` → 同上 | supplicant | `kay.conf` を展開し、memfd（`/proc/self/fd/N`）で渡す | 展開した文字列と CAK のバッファを `rd_wipe`。memfd は解析後に閉じる |
+| RADIUS 共有秘密 `radius.secret` | `secrets/switch/` → Linux Switch の `secret_file`（構成 A では商用 Switch に手で設定）。`secrets/radius/` → RADIUS の `bundle` | switch、radius | switch: `hostapd.conf` を展開して memfd で渡す。radius: 環境変数 `RD_RADIUS_SECRET` | switch: 展開した文字列と秘密のバッファを `rd_wipe`。radius: 秘密のバッファを `rd_wipe`、解析後に `unsetenv` |
+| RADIUS サーバーの秘密鍵 `radius.key` | `secrets/radius/` → RADIUS の `bundle` | radius | `mods-enabled/eap` の `private_key_file` にパスを書く | OSS が保持 |
+| CA の秘密鍵 | `secrets/issuer/`（配布しない） | どの実行ファイルも読まない | — | 発行用ホストに残す |
 
 - 発行: `scripts/pki.sh init` は、EC P-256 の鍵、有効期間 `PKI_DAYS`（既定 90 日）、RADIUS 共有秘密（128 bit の hex）、CAK（256 bit）、CKN（128 bit）を作る。`umask 077` と `chmod -R go-rwx` で保護し、値は表示しない。
+- 配布: 秘密は配布物（tar）に入れない。秘密バンドルは役割ごとに別にコピーする（README 2 章）。設定例（`etc/*.conf.example`）には秘密のパスだけを書く。`mkdist.sh` は配布物の中身を固定のファイル一覧から作り、`secrets/` を参照しない。
 - 読み込み: `rd_read_secret` は、group/world の権限があるファイルを拒否する。
 - ログ: wpa_supplicant と hostapd のログ水準は `MSG_INFO` に固定し、`-K` 相当の鍵の出力はしない。FreeRADIUS は `rad_debug_lvl = 0` にする。
 - 検査: `tests/check-secrets.sh` が、証跡ファイルと git の全履歴に、共有秘密、CAK、秘密鍵の base64 行がないことを調べる。
@@ -363,20 +414,25 @@ raddb（`config/radius/`）は静的ファイルで、次のように構成す�
 
 | 項目 | 値 | 根拠 |
 | --- | --- | --- |
-| 端末の認証上限 | `auth_timeout`（30 秒） | `rd_supplicant.c: tick` |
-| EAPOL-Start の再送 | `eapol_start_period`（5 秒）、回数 `auth_timeout/period + 1` | `rd_supplicant.c: do_connect` |
-| 端末の周期処理 | 200 ms | `rd_supplicant.c: tick` |
-| Switch のリース | `lease`（10 秒、最小 3）、更新は `lease/3` 秒ごと | `rd_switch.c: port_open`、`lease_refresh` |
-| hostapd の再認証 | なし（`eap_reauth_period=0`） | `config/switch-linux/hostapd.conf` |
-| RADIUS の要求処理上限 | `max_request_time = 30` | `config/radius/radiusd.conf` |
-| EAP セッションの保持 | `timer_expire = 60` | `config/radius/mods-enabled/eap` |
+| 端末の認証上限 | `auth_timeout`（30 秒） | `src/supplicant/main.c: tick` |
+| EAPOL-Start の再送 | `eapol_start_period`（5 秒）、回数 `auth_timeout/period + 1` | `src/supplicant/main.c: do_connect` |
+| 端末の周期処理 | 200 ms | `src/supplicant/main.c: tick` |
+| Switch のリース | `lease`（10 秒、最小 3）、更新は `lease/3` 秒ごと | `src/switch/main.c: port_open`、`lease_refresh` |
+| hostapd の再認証 | なし（`eap_reauth_period=0`） | `src/switch/templates/hostapd.conf` |
+| RADIUS の要求処理上限 | `max_request_time = 30` | `src/radius/raddb/radiusd.conf` |
+| EAP セッションの保持 | `timer_expire = 60` | `src/radius/raddb/mods-enabled/eap` |
 | 試験の待ち上限 | 認証 35 秒、認可反映 5 秒、両端 SA 60 秒、切断後の認可解除 10 秒、リース切れ `lease+5` 秒 | `tests/netns-lab.sh` |
 
-## 9. 試験の実施方法（`tests/netns-lab.sh`）
+## 9. 試験の実施方法
+
+実機（構成 A・B）の手順は[テスト仕様書](test-spec.md#実施手順構成-b-のコマンド例構成-a-は観測コマンドを製品の手段に読み替える)に書く。実機では、配布物の `tools/send-frames.py`（端末）で試験フレームを注入し、`tools/switch-observe.sh`（Linux Switch）で `auth_ports` とカウンタの差分を読む。以下は、ビルド後の予備確認に使う `tests/netns-lab.sh` の流れ。
 
 1. `scripts/pki.sh` で、試験専用の秘密を `OUT_DIR/secrets` に作る（終了時に削除する）。
-2. 名前空間 `rd-a`、`rd-b`、`rd-sw`、`rd-r` と veth を作り、基本設計 3.2 のアドレスを付ける。
-3. `rd-radius` と `rd-switch` を `ip netns exec` で直接起動する（stdin は `/dev/null`）。`Ready to process requests` と `ready: embedded hostapd` の出力を待つ。
+2. 名前空間 `rd-a`、`rd-b`、`rd-sw`、`rd-r` と veth を作り、構成 B の配線を模擬する（端末 `access0`、Switch `lan-a`/`lan-b`/`ctl-sw`、RADIUS `ctl-r`。アドレスは基本設計 3.2 の表と同じ）。
+3. 配布物のディレクトリ `RD_DIST`（既定 `build/dist`。tar を別の場所に展開したものでもよい）から、`rd-radius` と `rd-switch` を `ip netns exec` で直接起動する（stdin は `/dev/null`）。
+   - 設定は配布物の `etc/*.conf.example` を使う。NIC 名、アドレス、秘密、ログ先は `KEY=VALUE` で上書きする（`radius_if=ctl-sw`、`listen_if=ctl-r` など）。
+   - `rd-radius` は `FR_LIBRARY_PATH=/nonexistent` を付けて起動し、その値に影響されないことを確かめる。
+   - `Ready to process requests` と `ready: embedded hostapd` の出力を待つ。
 4. 端末は、FIFO を標準入力にした `rd-supplicant` に、メニュー番号を書き込んで操作する。
    - `term_connect`: 1 を書き、`final EAP success confirmed` を待つ。
    - `term_status`: 2 を書き、状態ブロックを読む。
@@ -388,13 +444,15 @@ raddb（`config/radius/`）は静的ファイルで、次のように構成す�
 
 ## 10. 試験との対応
 
+実機での観測場所は、テスト仕様書の「観測点」の表に従う。構成 B の Switch 側は、netns と同じ nft カウンタ（`switch-observe.sh`）と、アクセス NIC での tcpdump を使う。構成 A の Switch 側は、製品の手段（ミラー、セッション表、カウンタ）を使う。端末側の観測は、どの構成でも同じ（メニュー「2) 状態」、`ip macsec show`、アクセス NIC での捕捉）。
+
 | ID | 確認する実装 | 観測（`tests/netns-lab.sh` の確認名） |
 | --- | --- | --- |
 | T01 | Switch: 起動時の閉鎖（5.2）、`forward` の drop と両ポート認可条件（5.3）、`on_sta_authorized` のポート単位の反映（5.4）、`eapol_local` による認証 EAPOL の受け入れ。端末: `do_connect`、`auth_authorized`（他端末を待たない） | 「両側未認可: 認可状態」「Aのみ認証（B未起動）: A最終EAP成功・待ち合わせなし」「Aのみ認可: 変化はAポートだけ」「未認可ポートで認証EAPOLが利用可能」「Bのみ認可: 変化はBポートだけ」、各状態での `check_block`（MACsec・平文、双方向）と平文 ping |
 | T02 | 端末: `start_kay`、`sa_view`、`ensure_macsec_addr`、`kay.conf` のポリシー。Switch: 両ポート認可時の MKA・MACsec 転送 | 「両ポート認可」「A/B 送受信SA成立（端末状態）」「A/B カーネルMACsec: 暗号化/strict検証」（`ip macsec show`）「MACsec IF 経由の試験データ」（双方向）「Switch観測点の有効性（認可時の転送出力計数）」「平文迂回（access0 直接）の不達」「lan-a/lan-b 転送出力フレームの保護」（捕捉中の MACsec 以外 0、平文マーカー 0） |
-| T03 | 端末: `do_disconnect(true)`（Logoff、KaY 撤去）。Switch: `sta_authorized_cb(0)` → `port_close`、他ポートの維持、`forward` による転送停止。復帰: `do_connect`、メニュー 4 と `eapol_sm_configure` | (1)「端末A: 送信停止・SA撤去（端末側の観測）」、(2)「Switch: Aポートの認可解除」「Switch: Bポートの認可維持」、(3)「端末Aの送信停止（Switch入力で観測）」（注入なしの 3 秒間）、(4) 注入フレームによる各方向・種別の `check_block`（MKA を含む）と「切断後の平文ping」、「EAPOL-Logoff（観測）」「再認証からの復帰（メニュー1）」「再接続（メニュー4, B）」 |
+| T03 | 端末: `do_disconnect(true)`（Logoff、KaY 撤去）。Switch: `sta_authorized_cb(0)` → `port_close`、他ポートの維持、`forward` による転送停止。復帰: `do_connect`、メニュー 4 と `eapol_sm_configure` | (1)「端末A: 送信停止・SA撤去（端末側の観測）」、(2)「Switch: Aポートの認可解除」「Switch: Bポートの認可維持」、(3)「端末Aの送信停止（Switch入力で観測）」（注入なしの 3 秒間）、(4) 注入フレームによる各方向・種別の `check_block`（MKA は宛先 01:80:C2:00:00:03 で注入）と「切断後の平文ping」、「観測スクリプト（tools/switch-observe.sh）の差分とカウンタの一致」（実機の構成 B で使う観測スクリプトの確認）、「EAPOL-Logoff（観測）」「再認証からの復帰（メニュー1）」「再接続（メニュー4, B）」 |
 | 追加 | `lease_refresh` とリース切れ。端末のメニュー 0 | 「Linux Switch 異常終了時の閉鎖」（SIGKILL）、「端末A/B メニュー0で終了」 |
-| 共通 | `rd_log_*`、秘密の扱い（7 章） | 「RADIUS/Switch 非対話起動」「ログ・捕捉への秘密混入なし」 |
+| 共通 | `rd_log_*`、秘密の扱い（7 章）、配布物からの起動（2.3） | 「RADIUS/Switch 非対話起動」「ログ・捕捉への秘密混入なし」。`results.md` の冒頭に、使った配布物の `VERSION` と展開先を記録する |
 
 T03 では、次の3つを別々の確認として判定する: 端末自身の送信停止・SA 撤去（(1)、(3)）、Switch の認可解除（(2)）、Switch の転送停止（(4)）。端末 A が送信を止めた A→B 方向は、注入なしの時間帯では Switch の入力がない。そのため、その時間帯は観測不足として記録し、注入フレームで判定する（[テスト仕様書](test-spec.md#結果の記録)）。
 
@@ -402,30 +460,51 @@ T03 では、次の3つを別々の確認として判定する: 端末自身の�
 
 | 対象 | 状態 | 内容 |
 | --- | --- | --- |
-| 商用 Switch（B-C） | 未実施 | 機種未選定。T01〜T03 とも未実施 |
-| Linux 補助 Switch（B-L）、VM | 実施 | 下表。予備確認であり、商用機の合格には転記しない |
+| 構成 A（商用 Switch、B-C） | 未実施 | 機種未選定。T01〜T03 とも未実施 |
+| 構成 B（Linux 4 台、物理 NIC とケーブル） | 未実施 | 物理機を使える環境がなかった。手順はテスト仕様書と README まで整えた |
+| 配布物の作成と再配置での起動（VM） | 実施 | 下の「配布物の確認」 |
+| netns 予備確認（VM、配布物から起動） | 実施 | 下の「netns 予備確認」。予備確認であり、構成 A・B の結果には転記しない |
 
-VM 予備確認（2026-12-11 実施。時刻は UTC）:
+### 配布物の確認（2026-12-11 UTC、VM: Ubuntu 24.04.5 LTS、カーネル 6.8.0-155-generic、gcc 13.3.0、amd64）
 
-| 項目 | 1回目 | 2回目 |
+最終のソースで、空の `BUILD` から次を一続きに実行した（VM 上の `~/final.sh`。出力は `logs/vm-physdeploy-final-build-and-reloc.log`）。
+
+| 項目 | 結果 |
+| --- | --- |
+| 役割別ビルド | `make -C src/supplicant`（36 秒）、`make -C src/switch`（25 秒）、`make -C src/radius`（3 分 4 秒）を順に実行し、すべて終了コード 0、警告 0 件。`VERSION=0.2.0-dev` を指定した（VM のコピーには `.git` がないため）。`baseline-v0.2.0` のコミットからビルドすると、既定の `VERSION` は `git describe` により `baseline-v0.2.0` になる |
+| 配布物 | `rd-supplicant-0.2.0-dev-amd64.tar.gz`（1,736,394 バイト）、`rd-switch-…`（1,386,977 バイト）、`rd-radius-…`（2,013,945 バイト）。`mkdist.sh` の検査は 3 つとも通過 |
+| RPATH/RUNPATH | `rd-radius` は `$ORIGIN/../lib`、同梱の `lib/*.so` 6 個は `$ORIGIN`。`rd-supplicant` と `rd-switch` にはない |
+| OS パッケージ（`DEPENDS.txt`） | rd-supplicant: libnl-3-200、libnl-genl-3-200、libnl-route-3-200、libssl3t64。rd-radius: libcrypt1、libssl3t64、libtalloc2。rd-switch: libnftables1、libssl3t64 と、libnftables が使う libgmp10、libjansson4、libmnl0、libnftnl11、libxtables12 |
+| 秘密の混入 | 展開した 3 つの配布物に、秘密の名前のファイル（`*.key`、`*.secret`、`mka.*`、`*.pem`）はない。PEM 見出しに一致したのは `bin/rd-supplicant` の中の定数文字列 `-----BEGIN TSS2 PRIVATE KEY-----`（wpa_supplicant の書式定義）だけで、鍵の値ではない |
+| 別の絶対パスへの展開 | 3 つの tar を `/srv/rd-reloc-<時刻>/deploy/` に展開し、`MANIFEST.sha256` の照合が通った。そのうえで、ビルド出力（`~/rd-build-v020`、旧 `~/rd-build-v010`）とソースツリー（`~/rd_lab`）の名前を変えて、参照できない状態にした |
+| `rd-radius` の探索 | 上の状態で `FR_LIBRARY_PATH=/nonexistent` を付けて起動し、`Ready to process requests` に達した。SIGTERM で `stopped (status 0)` になった。strace で開いた `.so` は、展開先の `lib/` の libfreeradius-* 3 個と rlm_eap、rlm_eap_tls、rlm_linelog、および OS の libc、libcrypt、libcrypto、libssl、libtalloc、OpenSSL の `ossl-modules/legacy.so`。辞書は展開先の `share/freeradius/` から開いた。ビルド出力・ソースツリーへのパスを開こうとした記録は 0 件 |
+| 相対パスの設定 | `bundle=../secrets/radius`、`run_dir=../run2`、`log_dir=../log2` と書いた設定ファイルを、作業ディレクトリ `/` から渡した。`rd-radius` は設定ファイルのディレクトリ基準で解決して起動し、ログはその隣の `log2/` に出た |
+| `rd-supplicant` | 同じ状態で、ダミー NIC を `access_if` にして起動し、メニューと「2) 状態」を表示して「0) 終了」で終了コード 0。存在しない NIC 名では `access_if nosuch0 not found` で終了した |
+| `rd-switch` | 設定例のまま（存在しない NIC 名 `enp1s0`）で起動すると、`access NIC enp1s0 not found` を出し、nft とブリッジに触れずに終了コード 1 で終わった |
+| `ldd` | 展開先の 3 つの実行ファイルと同梱ライブラリに `not found` はなく、ビルド出力・ソースツリーへの解決もなかった |
+
+### netns 予備確認（2026-12-11 UTC）
+
+上の展開先（`RD_DIST=/srv/rd-reloc-<時刻>/deploy`）から起動した。ビルド出力は名前を変えて参照できない状態にした。ソースツリーは試験スクリプト（`tests/`、`scripts/pki.sh`）を使うため残した。
+
+| 項目 | 1 回目 | 2 回目 |
 | --- | --- | --- |
-| 開始 | 14:00:06 | 14:01:29 |
-| 対象のソース | `baseline-v0.1.0` と同じ内容（`docs/` と `README.md` を除く 32 ファイルの SHA-256 が一致） | 同左 |
-| 環境 | Ubuntu 24.04.5 LTS、カーネル 6.8.0-155-generic、gcc 13.3.0 | 同左 |
-| ビルド | 空の `BUILD` から `make all`（OSS の照合・展開から）。警告・エラーとも 0 件、所要 約 4 分 | 1回目の実行ファイルを使用 |
-| 判定 | T01 合格、T02 合格、T03 合格。不合格 0、観測不足 0、合格行 51 | 同左（合格行 51） |
-| T01 | A だけの最終 EAP 成功まで 2 秒。ポート A だけが開いた。未認可の方向は MACsec・平文とも、Switch 入力ありで転送出力 0 | 同左（2 秒） |
-| T02 | 両端の送受信 SA 成立まで 3 秒。カーネル設定は GCM-AES-128、encrypt on、validate strict。出力カウンタの有効性: A→B 入力 7・出力 7、B→A 入力 7・出力 7。転送出力の捕捉で、MACsec 以外 0、平文マーカー 0 | 同左（SA 3 秒。有効性: A→B 8/8、B→A 7/7） |
-| T03 (1)(3) 端末 | 切断後の A の状態は `disconnected`、KaY 停止、MACsec IF なし。注入なしの 3 秒間、lan-a の入力は MACsec 0、MKA 0 | 同左 |
-| T03 (2)(4) Switch | 切断から 1 秒以内にポート A の認可を解除し、ポート B は維持した。注入した MACsec・MKA・平文は、各方向とも Switch 入力ありで転送出力 0 | 同左 |
-| T03 復帰 | メニュー 1 で再認証から双方向の MACsec 疎通まで 10 秒。メニュー 4（B）で 13 秒 | 同左（11 秒、13 秒） |
-| 追加 | `rd-switch` を SIGKILL した後、約 10 秒でリースが切れて両ポートが閉じた | 同左 |
+| 開始 | 15:08:08 | 15:09:30 |
+| 判定 | T01 合格、T02 合格、T03 合格。不合格 0、観測不足 0、合格行 52 | 同左（合格行 52） |
+| 起動時の確認 | `rd-switch`: `access NICs A=lan-a B=lan-b; RADIUS 192.0.2.1 via ctl-sw from 192.0.2.2`。`rd-radius`: libdir・dictdir が展開先を指した | 同左 |
+| T01 | A だけの最終 EAP 成功まで 2 秒。ポート A だけが開いた。未認可の方向は MACsec・平文とも、Switch 入力ありで転送出力 0 | 同左 |
+| T02 | 両端の送受信 SA 成立まで 3 秒。GCM-AES-128、encrypt on、validate strict。出力カウンタの有効性: A→B 7/7、B→A 7/7。転送出力の捕捉で、MACsec 以外 0、平文マーカー 0 | 同左 |
+| T03 (1)(3) 端末 | 切断後の A は `disconnected`、KaY 停止、MACsec IF なし。注入なしの 3 秒間、lan-a の入力は MACsec 0、MKA 0 | 同左 |
+| T03 (2)(4) Switch | 切断から 1 秒以内にポート A の認可を解除し、ポート B を維持した。注入した MACsec・MKA（宛先 01:80:C2:00:00:03）・平文は、各方向とも Switch 入力ありで転送出力 0 | 同左 |
+| T03 観測スクリプト | 配布物の `tools/switch-observe.sh` の差分（a/mka 入力 5・b/mka 出力 0、a/macsec 入力 10・b/macsec 出力 0、b/plain 入力 13・a/plain 出力 0）が、直接読んだカウンタと一致した | 同左 |
+| T03 復帰 | メニュー 1 で再認証から双方向の MACsec 疎通まで 10 秒。メニュー 4（B）で 13 秒 | 同左 |
+| 追加 | `rd-switch` を SIGKILL した後、約 9 秒でリースが切れて両ポートが閉じた | 同左（約 10 秒） |
 | 秘密混入 | なし（`check-secrets.sh`） | なし |
+| 後片付け | 2 回の後、役割のプロセス・tcpdump・名前空間は残っていない | — |
 
+証跡（`results.md`、各ログ、パケット捕捉、ビルドと再配置確認の出力）は `logs/vm-physdeploy-final-*` に置き、git の管理外とする。表の値は、それらからの転記である。
 
-証跡（`results.md`、各ログ、パケット捕捉）は `logs/` に置き、git の管理外とする。表の値は `results.md` と試験ログからの転記である。`results.md` の「文書基準」行は、`tests/netns-lab.sh` が固定文字列「706088c（docs-v0.1.0 予定）」を出力したもの。実際の文書基準は `baseline-v0.1.0` である（12 章）。
-
-この版より前に、未コミットの作業ツリーで同じ VM 試験を2回実施しており、結果はどちらも合格だった。さらにその前の、シェルスクリプトと Ubuntu パッケージの OSS による試験では、Switch の転送出力カウンタがブリッジの postrouting に置かれていて、計数されていなかった。そのため、そのときの「転送出力 0」は遮断の根拠にならない。上表の結果はどれにも当たらず、この版のソースで取り直したものである。
+この最終確認の前にも、同じ手順の途中版で 4 回の netns 予備確認を行い、すべて合格した。その後、`rd_conf_path` から呼ぶ `conf_set` の解放順序の誤り（相対パスの設定を解決するときに、解放済みの基準パスを複製する）を直した。上表は修正後のソースによる結果である。`baseline-v0.1.0` の時点の VM 予備確認は旧配置（`build/bin/`、`config/`）によるもので、このタグのコミットに記録がある。物理 NIC、ケーブル、NIC ドライバ、リンクの上げ下げに関わる挙動は、netns では確認していない。
 
 ## 12. 既知の制約と、OSS の版を上げるときの確認点
 
@@ -433,13 +512,17 @@ VM 予備確認（2026-12-11 実施。時刻は UTC）:
 | --- | --- |
 | KaY の内部構造体 | `sa_view` と `do_status` は `pae/ieee802_1x_kay_i.h` の内部構造体（参加者、SC、SA、`macsec_*` の各値）を直接読む。wpa_supplicant の版を上げるときは、メンバー名と意味を確認する |
 | hostapd main.c の再現 | `driver_init` と `struct hapd_interfaces` の初期化は、上流 `hostapd/main.c`（static 関数）の該当部分を再現したもの。版を上げるときは差分を確認する |
-| radiusd.c の再現 | `rd_radius.c: main` の起動と終了の手順は、上流 `src/main/radiusd.c` の `main` を固定の引数で再現したもの。版を上げるときは差分を確認する |
+| radiusd.c の再現 | `src/radius/main.c: main` の起動と終了の手順は、上流 `src/main/radiusd.c` の `main` を固定の引数で再現したもの。版を上げるときは差分を確認する |
 | 設定の再読み込み | `rd-radius` は SIGHUP を無視する。`rd-switch` と `rd-supplicant` にも再読み込みはなく、設定変更は再起動で行う |
 | 端末の識別名 | A/B は `sites-enabled/rd_lab` の条件に固定で書く。`scripts/pki.sh` の CN と合わせる |
 | Logoff 後の再接続 | Authenticator の後処理による EAPOL-Start の取りこぼしを、再送で吸収する（4.4）。商用 Switch での挙動は未確認 |
 | MKA の対向待ち | KaY 起動後に対向が現れない場合、タイムアウトは設けず、`authenticated-waiting-mka` のまま待つ |
 | リースの間隔 | `rd-switch` の異常終了から、ポートが閉じるまでに最大 `lease` 秒かかる |
 | 秘密の残留 | 7 章の制限のとおり |
-| 試験結果の文書基準の表示 | `tests/netns-lab.sh` は `results.md` に「文書基準: 706088c（docs-v0.1.0 予定）」を固定で書く。`docs-v0.1.0` タグは存在せず、基準は `baseline-v0.1.0`。今回はコメント以外を変えない方針のため、出力文字列は変えていない |
+| 配布物の対象 | ビルド機と同じ CPU アーキテクチャと Ubuntu 24.04。OpenSSL、libnl、libnftables、libtalloc は実機の OS パッケージを使う。`DEPENDS.txt` の版はビルド機のもので、実機の版との差は確認しない |
+| `rd-radius` の同梱モジュール | `FR_MODULES` に挙げた 3 つだけ。raddb で別のモジュールを使う場合は `src/radius/Makefile` の `FR_MODULES` に加える |
+| ビルド機の追加依存 | RUNPATH の書き換えに `patchelf` を使う（実機では不要） |
+| 物理 NIC の扱い | 試験用 NIC の NetworkManager 管理外し、IPv6 の自動送信、オフロードは OS 側の設定。`rd-supplicant` と `rd-switch` は NIC の存在だけを確かめる |
+| リンクダウン時の認可 | ケーブルを抜いたときのポートの認可は、組み込み hostapd（wired ドライバ）のリンク状態の扱いによる。netns では試験しておらず、物理機での観測項目とする |
 
 [基本設計書](basic-design.md) · [テスト仕様書](test-spec.md) · [README](../README.md)

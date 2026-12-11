@@ -1,0 +1,14 @@
+# rd-radius の設定（秘密を含まない）。機体にコピーしてアドレスを直す。相対パス
+# は、このファイルのあるディレクトリ基準。起動時に KEY=VALUE で上書きできる。
+# RADIUS 側 NIC と、その NIC に OS で設定した待ち受けアドレス。
+listen_if=enp1s0
+listen_addr=192.0.2.1
+port=1812
+# 唯一の RADIUS クライアント（NAS）の送信元アドレス。構成 A は商用 Switch の
+# 管理アドレス、構成 B は Linux Switch の nas_addr。
+nas_addr=192.0.2.2
+# RADIUS サーバー用の秘密（radius.pem、radius.key、ca.pem、radius.secret）。
+bundle=/etc/rd_lab/secrets/radius
+run_dir=/run/rd_lab/radius
+log_dir=/var/log/rd_lab
+# raddb、libdir、dictdir は省略時、配布物の raddb/、lib/、share/freeradius/。

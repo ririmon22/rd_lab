@@ -10,8 +10,8 @@
 #   DIR/switch/  radius.secret            （Linux Switch 用。商用機では NAS に入力する）
 #   DIR/a/ DIR/b/  ca.pem client.pem client.key mka.cak mka.ckn
 # 秘密の値は表示しない。名前は各役割の設定と一致させる:
-# RADIUS_SERVER_NAME = radius_server_name（config/supplicant-*.conf）、A/B の
-# CN = identity（config/radius/sites-enabled/rd_lab で受け入れる）。
+# RADIUS_SERVER_NAME = radius_server_name（src/supplicant/etc/terminal-*.conf.example）、A/B の
+# CN = identity（src/radius/raddb/sites-enabled/rd_lab で受け入れる）。
 set -euo pipefail
 umask 077
 die() { printf '%s: %s\n' "${0##*/}" "$*" >&2; exit 1; }

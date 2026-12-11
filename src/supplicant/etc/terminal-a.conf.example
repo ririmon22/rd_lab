@@ -1,0 +1,17 @@
+# rd-supplicant 端末 A の設定（秘密を含まない）。機体ごとにコピーして値を直す:
+#   cp etc/terminal-a.conf.example etc/terminal.conf
+# 相対パスは、このファイルのあるディレクトリ基準。起動時に KEY=VALUE で上書きできる。
+identity=A
+# Switch のポート A につないだ物理 NIC（ip link で確認した名前）。
+access_if=enp1s0
+# MACsec IF（rd-supplicant が作る）に付ける試験用アドレス。
+macsec_addr=198.18.30.11/24
+# RADIUS サーバー証明書の照合名（scripts/pki.sh の RADIUS_SERVER_NAME）。
+radius_server_name=radius.rd-lab.test
+# この端末用の秘密（client.pem、client.key、ca.pem、mka.cak、mka.ckn）。
+bundle=/etc/rd_lab/secrets/a
+log_dir=/var/log/rd_lab
+# template_dir は省略時、配布物の templates/。
+auth_timeout=30
+# 未認証の間に EAPOL-Start を再送する間隔（秒）。
+eapol_start_period=5

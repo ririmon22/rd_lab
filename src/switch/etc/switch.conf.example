@@ -1,0 +1,19 @@
+# rd-switch の設定（Linux Switch、予備確認専用。秘密を含まない）。機体に
+# コピーして NIC 名とアドレスを直す。相対パスは、このファイルのあるディレクトリ
+# 基準。起動時に KEY=VALUE で上書きできる。
+# 端末 A をつなぐアクセス NIC と、端末 B をつなぐアクセス NIC（IP は付けない）。
+port_a=enp1s0
+port_b=enp2s0
+# A/B のアクセス NIC をまとめるブリッジ（rd-switch が作る）。
+bridge=br0
+# RADIUS への NIC と、その NIC に OS で設定した NAS のアドレス。RADIUS への経路
+# がこの NIC とアドレスを使うことを起動時に確かめる。
+radius_if=enp3s0
+nas_addr=192.0.2.2
+radius_addr=192.0.2.1
+radius_port=1812
+secret_file=/etc/rd_lab/secrets/switch/radius.secret
+# 開いたポートが更新なしで開いたままでいる秒数（異常終了時の fail-closed）。
+lease=10
+log_dir=/var/log/rd_lab
+# template_dir は省略時、配布物の templates/。

@@ -1,10 +1,19 @@
-# 共通ルール: 固定版 OSS のリリース tar を照合して展開する。
-ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
+# 共通ルール: 固定版 OSS のリリース tar を照合して展開する。各役割の Makefile
+# （src/<役割>/Makefile）が include する。BUILD は絶対パスで渡す。
+ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
+SRC := $(ROOT)/src
+COMMON := $(SRC)/common
 BUILD ?= $(ROOT)/build
+override BUILD := $(abspath $(BUILD))
 OSS := $(BUILD)/oss
-BIN := $(BUILD)/bin
-PRINT_MK := $(ROOT)/common/print.mk
+DIST := $(BUILD)/dist
+PRINT_MK := $(COMMON)/print.mk
+MKDIST := $(COMMON)/mkdist.sh
 CC ?= gcc
+
+# 配布物の名前に付ける版と CPU アーキテクチャ（Debian の名前）。
+VERSION ?= $(shell git -C $(ROOT) describe --tags --always --dirty 2>/dev/null || echo unknown)
+ARCH ?= $(shell dpkg --print-architecture 2>/dev/null || uname -m)
 
 # 採用版（ノーマルラボの基準と同じ SHA-256）。
 SHA256_wpa_supplicant-2.12 := 08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6
