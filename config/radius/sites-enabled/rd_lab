@@ -1,0 +1,52 @@
+server rd_lab {
+    listen {
+        type = auth
+        ipaddr = $ENV{RD_RADIUS_LISTEN_ADDR}
+        port = $ENV{RD_RADIUS_PORT}
+    }
+    authorize {
+        # ok: EAP start, updated: continuing EAP session.
+        eap {
+            ok = return
+            updated = return
+        }
+        # Anything that is not EAP is rejected.
+        update control {
+            &Auth-Type := Reject
+        }
+    }
+    authenticate {
+        eap
+    }
+    post-auth {
+        rd_lab_accept
+        Post-Auth-Type REJECT {
+            rd_lab_reject
+        }
+    }
+}
+
+# Called by the EAP-TLS module after chain validation against the lab CA.
+# A terminal is authorized only by its own verified certificate: CN must be a
+# known terminal (A or B, the CNs issued by scripts/pki.sh) and equal the EAP
+# identity it presented. Each request is
+# decided independently; nothing waits for the other terminal.
+server check-eap-tls {
+    authorize {
+        if (&TLS-Client-Cert-Common-Name && &User-Name && \
+            &TLS-Client-Cert-Common-Name == &User-Name && \
+            (&User-Name == "A" || &User-Name == "B")) {
+            update config {
+                &Auth-Type := Accept
+            }
+        }
+        else {
+            update config {
+                &Auth-Type := Reject
+            }
+            update reply {
+                &Reply-Message := "client certificate not authorized"
+            }
+        }
+    }
+}

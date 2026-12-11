@@ -1,0 +1,8 @@
+# Generated keys, certificates, CAK/CKN and RADIUS secrets. Never commit.
+/secrets/
+# Rendered runtime configuration (may contain secrets) and pid/ctrl files.
+/run/
+# Logs, captures and test results.
+/logs/
+# OSS sources, objects and the rd-* executables (make).
+/build/

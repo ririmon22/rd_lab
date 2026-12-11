@@ -1,0 +1,11 @@
+# One decision line per final result, for correlating with Switch/terminal logs.
+linelog rd_lab_accept {
+    filename = $ENV{RD_RUN_DIR}/decisions.log
+    permissions = 0600
+    format = "%S accept user=%{User-Name} nas=%{NAS-Identifier} nas_ip=%{NAS-IP-Address} nas_port_id=%{NAS-Port-Id} calling=%{Calling-Station-Id}"
+}
+linelog rd_lab_reject {
+    filename = $ENV{RD_RUN_DIR}/decisions.log
+    permissions = 0600
+    format = "%S reject user=%{User-Name} nas=%{NAS-Identifier} nas_ip=%{NAS-IP-Address} nas_port_id=%{NAS-Port-Id} calling=%{Calling-Station-Id}"
+}

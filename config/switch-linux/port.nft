@@ -1,0 +1,50 @@
+# Linux Switch preliminary profile: per-port authorization on a Linux bridge.
+# Loaded atomically by rd-switch (libnftables). Ports start unauthorized.
+table bridge rd_lab
+delete table bridge rd_lab
+table bridge rd_lab {
+    # Authorized access ports. Changed only by hostapd authorization events
+    # in rd-switch; each element is a lease that rd-switch keeps renewing.
+    set auth_ports {
+        type ifname
+        flags timeout
+    }
+
+    # Observation: per-port input (prerouting) and forwarded output (forward,
+    # after the policy chain),
+    # per class: auth EAPOL (0x888e, type != 5), MKA (0x888e, type 5),
+    # MACsec (0x88e5) and every other ethertype ("plain").
+@COUNTERS@
+
+    # Authentication EAPOL (type != 5) goes to the port itself, where the
+    # per-port hostapd receives it; it is never bridged. MKA (type 5) stays
+    # on the bridge path and is decided by the forward chain.
+    chain eapol_local {
+        type filter hook prerouting priority -300; policy accept;
+        iifname { "@PORT_A@", "@PORT_B@" } ether type 0x888e @ll,120,8 != 5 meta broute set 1
+    }
+
+    # Counted before eapol_local so brouted authentication EAPOL is included.
+    chain obs_in {
+        type filter hook prerouting priority -350; policy accept;
+@OBS_IN@
+    }
+
+    # Runs after "forward" (priority 0): only frames that chain accepted reach
+    # it, i.e. frames actually forwarded to the output port. (Bridge
+    # postrouting has no input device, so it cannot tell forwarded frames
+    # from the bridge's own.)
+    chain obs_out {
+        type filter hook forward priority 100; policy accept;
+@OBS_OUT@
+    }
+
+    # Forwarding between access ports: only MKA and MACsec, and only when both
+    # ports are authorized. Plain data never bypasses MACsec. Authentication
+    # EAPOL is not forwarded; the per-port hostapd receives it directly.
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+        iifname @auth_ports oifname @auth_ports ether type 0x88e5 accept
+        iifname @auth_ports oifname @auth_ports ether type 0x888e @ll,120,8 5 accept
+    }
+}

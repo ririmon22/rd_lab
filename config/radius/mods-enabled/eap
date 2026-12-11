@@ -1,0 +1,25 @@
+# EAP-TLS only, TLS 1.3 only, no session resumption (each start/reauth is a
+# full certificate authentication).
+eap {
+    default_eap_type = tls
+    timer_expire = 60
+    ignore_unknown_eap_types = no
+    max_sessions = 64
+
+    tls-config rd_lab {
+        private_key_file = $ENV{RD_RADIUS_BUNDLE}/radius.key
+        certificate_file = $ENV{RD_RADIUS_BUNDLE}/radius.pem
+        ca_file = $ENV{RD_RADIUS_BUNDLE}/ca.pem
+        tls_min_version = "1.3"
+        tls_max_version = "1.3"
+        cache {
+            enable = no
+        }
+    }
+
+    tls {
+        tls = rd_lab
+        # Authorize on the verified client certificate (see sites-enabled/rd_lab).
+        virtual_server = check-eap-tls
+    }
+}
