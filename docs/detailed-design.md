@@ -2,8 +2,8 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | `baseline-v0.2.0`（物理機配備版。`baseline-v0.1.0` の後継） |
-| 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[テスト仕様書](test-spec.md)（T01〜T03 の判定基準） |
+| 版 | `baseline-v0.2.1`（`baseline-v0.2.0` に試験判定用の事象ログを足した版。認証・認可・鍵処理の方針は同じ） |
+| 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[テスト仕様書](test-spec.md)（T01〜T07 の判定基準）、[検査結果](test-results.md) |
 | 対象 | `src/common/`、`src/supplicant/`、`src/switch/`、`src/radius/` の C ソース、Makefile、設定例・テンプレート・raddb、`src/common/mkdist.sh`、ルートの `Makefile`、`scripts/pki.sh`、`tests/` |
 
 この文書は、基本設計の振る舞いを内部でどう実現するかを、現行コードを追える粒度で書く。対象はモジュール分割、主要関数、データ、処理の流れ、異常時の処理、資源と秘密の扱い、ビルド成果物と実機に配備したときのパス解決。処理の根拠には `ファイル: 関数名` の形でソースを示す。OSS の関数は、採用版のソースで確認した名前を書く。
@@ -50,7 +50,7 @@ flowchart TB
 | `src/switch/` | `main.c`、`Makefile`、`hostapd.config`、`templates/`（hostapd.conf、port.nft）、`etc/switch.conf.example`、`runtime.md` | Linux Switch |
 | `src/radius/` | `main.c`、`Makefile`、`fr-sources.mk`、`raddb/`、`etc/radius.conf.example`、`runtime.md` | RADIUS |
 | `scripts/` | `pki.sh` | 証明書と秘密の発行（役割別バンドル） |
-| `tests/` | `netns-lab.sh`、`send-frames.py`、`switch-observe.sh`、`check-secrets.sh` | netns 予備確認、試験フレーム注入、Linux Switch の観測、秘密混入検査。`send-frames.py` と `switch-observe.sh` は配布物の `tools/` にも入る |
+| `tests/` | `netns-lab.sh`、`send-frames.py`、`switch-observe.sh`、`check-secrets.sh`、`qemu4/` | netns 予備確認、試験フレーム注入、Linux Switch の観測、秘密混入検査、QEMU 4 台による T01〜T07 の予備確認。`send-frames.py` と `switch-observe.sh` は配布物の `tools/` にも入る |
 
 各役割の実行ファイルは単一プロセス・単一スレッドのイベントループ（OSS の `eloop`）で動く。例外は `rd-switch` と `rd-radius` のログ用 tee スレッドと、FreeRADIUS が内部で使うスレッドプール。自作コードは外部コマンドを起動しない。OSS の制御インターフェース（wpa_ctrl、hostapd_cli）も使わない。
 
@@ -133,6 +133,7 @@ flowchart TB
 | ログ | `rd_log_tee` | ディレクトリ、名前 | stdout/stderr をパイプに付け替え、tee スレッド（`tee_main`）が端末と `<dir>/<name>-<時刻>.log`（0600）へ写す。OSS の出力も含む。`rd-switch` と `rd-radius` が使う |
 | ログ | `rd_log_dual` | ディレクトリ、名前 | ログファイルだけを開く。`rd_log` の行を端末とファイルへ書く。`rd-supplicant` が使う（OSS のログは別ファイル） |
 | ログ | `rd_log` | タグ、書式 | `YYYY-mm-ddTHH:MM:SS.uuuuuu [タグ] 本文` の1行を書く |
+| ログ | `rd_event` | タグ、段階、対象、結果、理由の書式 | 判定用の事象ログを、`rd_log` の1行として `事象 段階=… 対象=… 結果=… 理由=…` の形で書く（3.3） |
 | ログ | `rd_log_close` | — | tee を止めて（`tee_stop` パイプに1バイト書き、スレッドを join）、ログファイルを閉じる。`atexit` でも呼ばれる。fork した子プロセス（`tee_pid` と異なる PID）では何もしない |
 | 秘密 | `rd_read_secret` | パス、バッファ | ファイルを読み、末尾の改行を除く。group/world の権限があるファイルや空のファイルは拒否する |
 | 秘密 | `rd_wipe` | ポインタ、長さ | `volatile` 経由で 0 を書き、最適化で消されないようにする |
@@ -146,6 +147,60 @@ flowchart TB
 - tee スレッドとメインスレッドは、ログファイルへの書き込みを `log_lock`（pthread mutex）で排他する。
 - `tee_main` は `poll` で、データ用パイプ（`tee_pipe[0]`）と停止用パイプ（`tee_stop[0]`）を待つ。停止要求を受けると、読み取り側を非ブロックにしてバッファ済みの分だけを写して終わる。組み込みライブラリが書き込み側の複製を持ち続けても終了できるようにするため。
 - FreeRADIUS は起動時に、デバッガの有無を調べるため子プロセスを fork する（`fr_store_debug_state`）。その子が `exit()` しても、`rd_log_close` は `tee_pid` を見て親の tee を止めない。
+
+### 3.3 事象ログ（試験の判定用）
+
+既存の英語のログ行（試験スクリプトが参照する `final EAP success confirmed`、`disconnect complete`、`port X authorized (station …) -> open` など）は変えず、判定に使う状態の変化だけを日本語の事象ログとして足す。フレームごとの記録は出さない。秘密の値（秘密鍵、CAK、CKN、SAK、RADIUS 共有秘密）は渡さない。
+
+```
+<時刻> [<タグ>] 事象 段階=<処理段階> 対象=<端末またはポート>/<端末 MAC> 結果=<結果> 理由=<取得できた理由、または観測できた事実>
+```
+
+同じ接続は、時刻と端末のアクセス NIC の MAC で突き合わせる（端末: `対象=A/52:54:…`、Switch: `対象=<ポート>/52:54:…`、RADIUS: `calling=52-54-…`）。
+
+| 役割 | 段階 | 出す契機と、理由に入れるもの |
+| --- | --- | --- |
+| 端末 | 接続、EAP | 接続の開始（Identity、期待するサーバー名、期限）。Authenticator からの EAP 要求（回数） |
+| 端末 | EAP-TLS サーバー証明書検証 | wpa_supplicant の `CTRL-EVENT-EAP-STATUS`（remote certificate verification）と `CTRL-EVENT-EAP-TLS-CERT-ERROR`（reason、depth、subject、err）。成功時は確認した内容 |
+| 端末 | EAP-TLS | 成功（EAP-Success）。失敗（端末が拒否した理由、送受信した TLS アラート。理由を取れない場合は「TLS 交換の後に EAP-Failure」という事実）。タイムアウト（EAP 開始・EAP-Failure の回数、サーバー証明書の検証の到達、wpa_state、最後の理由） |
+| 端末 | ポート認可（端末側）、MKA | 最終 EAP 成功の確認、KaY の起動・起動失敗 |
+| 端末 | MKA/SA | live/potential peer 数、Key Server、送受信 SA 数が変わったとき（200 ms ごとの `tick` で比べる）。KaY 起動から 60 秒たっても送受信 SA がそろわないとき 1 回だけ「タイムアウト」（動作は変えない。OSS ログ中の ICV 不一致の件数を添える） |
+| 端末 | 切断 | Logoff 送信・停止の別、契機（メニュー、認証タイムアウト、シグナル）、直前の状態と SA 数 |
+| Switch | 802.1X、802.1X 認証 | hostapd のログ通知（`hostapd_logger` のコールバック）から分類する。EAPOL-Logoff の受信、認証の成功・失敗と、その認証での RADIUS 要求・応答・再送の件数 |
+| Switch | ポート認可 | 認可（開）・解除（閉）と契機（802.1X 認証成功、EAPOL-Logoff、hostapd による削除、リース更新の失敗） |
+| Switch | RADIUS 要求 | 再送（応答待ち）ごとと、`No response from Authentication server` のとき。応答が届く間は出さない |
+| RADIUS | RADIUS 稼働 | 待ち受けの開始と停止（rd-radius） |
+| RADIUS | 認可（証明書の CN）、認証・認可 | `decisions.log` の `authz` 行（証明書の検証を通った後の認可判定と理由、証明書の CN・発行者・有効期限・シリアル）と、`accept`・`reject` 行の末尾（拒否は `Module-Failure-Message` の先頭） |
+
+ポート・種別ごとの入出力は、常時のログには出さず、試験の前後に `switch-observe.sh snap/diff` で集計する。
+
+1 つの接続で追える項目:
+
+| 項目 | 端末 | Switch | RADIUS |
+| --- | --- | --- | --- |
+| 時刻 | 行頭（マイクロ秒、ISO 8601） | 行頭（同左） | `decisions.log` の行頭（秒） |
+| 端末・ポート | `対象=<ID>/<アクセス NIC の MAC>` | `対象=<ポートの NIC>/<端末 MAC>` | `user=<EAP Identity>`、`calling=<端末 MAC（ハイフン区切り、大文字）>`、`nas=<ポートの NIC>` |
+| 処理段階 | 接続、EAP、EAP-TLS サーバー証明書検証、EAP-TLS、ポート認可（端末側）、MKA、MKA/SA、切断 | 802.1X、802.1X 認証、RADIUS 要求、ポート認可 | 認可（証明書の CN）、認証・認可、RADIUS 稼働 |
+| 結果 | 開始、成功、失敗、タイムアウト、TLSアラート送信/受信、Authorized、送受信SA有効、対向確認済み・SA待ち、対向喪失、対向未確認、停止 など | 成功、失敗、再送（応答待ち）、応答なし、EAPOL-Logoff受信、認可（開）、解除（閉）、開けない | 許可、拒否、受理、待受開始、停止 |
+| 理由 | 端末が取得できた理由（証明書検証のエラー、TLS アラート）。取れない場合は観測した事実（「TLS 交換の後に EAP-Failure を受信」、EAP 開始・失敗の回数、wpa_state、ICV 不一致の件数） | 契機（認証成功、Logoff、hostapd による削除）、RADIUS の要求・応答・再送の件数 | `Module-Failure-Message` の先頭、CN の認可の理由、証明書の CN・発行者・有効期限・シリアル |
+
+例（QEMU 4 台の T06 R1 の準備で、端末 A が接続したとき。行の一部を省いた）:
+
+```
+2026-12-12T05:46:54.946562 [supplicant A] 事象 段階=接続 対象=A/52:54:00:a0:00:01 結果=開始 理由=EAP-TLS を開始（Identity=A、期待するサーバー名=radius.rd-lab.test、期限 30 秒）
+2026-12-12T05:46:56.972557 [supplicant A] 事象 段階=EAP-TLS サーバー証明書検証 対象=A/52:54:00:a0:00:01 結果=成功 理由=CA への連鎖・有効期限・サーバー名（radius.rd-lab.test）を確認
+2026-12-12 05:46:56 authz user=A calling=52-54-00-A0-00-01 事象 段階=認可（証明書の CN） 結果=許可 理由=CN が既知の端末で、EAP Identity と一致 証明書CN=A 発行者=/CN=rd_lab Local CA …
+2026-12-12 05:46:56 accept user=A nas=ens4 nas_ip=192.0.2.2 nas_port_id= calling=52-54-00-A0-00-01 事象 段階=認証・認可 結果=受理 理由=EAP-TLS 成功と認可
+2026-12-12T05:46:56.978143 [switch] 事象 段階=ポート認可 対象=ens4/52:54:00:a0:00:01 結果=認可（開） 理由=契機=802.1X 認証成功（RADIUS Access-Accept）
+2026-12-12T05:46:56.978164 [switch] 事象 段階=802.1X 認証 対象=ens4/52:54:00:a0:00:01 結果=成功 理由=RADIUS Access-Accept。要求 6 件、応答 6 件、再送 0 件
+2026-12-12T05:46:56.978462 [supplicant A] 事象 段階=EAP-TLS 対象=A/52:54:00:a0:00:01 結果=成功 理由=EAP-Success を受信（サーバー証明書の検証=成功）
+2026-12-12T05:46:56.983683 [supplicant A] 事象 段階=MKA 対象=A/52:54:00:a0:00:01 結果=開始 理由=自端末の最終 EAP 成功の後に KaY を起動（事前共有 CAK/CKN。値は出力しない）
+2026-12-12T05:47:04.404929 [supplicant A] 事象 段階=MKA/SA 対象=A/52:54:00:a0:00:01 結果=送受信SA有効 理由=live=1 potential=0 key_server=yes tx_sa=1 rx_sa=1（前: live=1 tx_sa=0 rx_sa=0）
+```
+
+既知の集計不具合: Switch の「802.1X 認証」の RADIUS 要求・応答・再送の件数（`struct port` の `rad_sent`、`rad_recv`、`rad_resent`）は、認証の成功・失敗の事象を出したときにだけ 0 に戻す。RADIUS の応答がないまま端末側がタイムアウトした試行の件数は、そのポートの次の認証の行に足される（QEMU 4 台の T06 復帰時に `要求 7 件、応答 6 件、再送 3 件` などを観測）。判定には使っておらず、未修正。直すときは、Authenticator が新しい認証を始めた時点（EAP-Request/Identity の送信、または `deauthenticated` の事象）で 0 に戻す。
+
+`decisions.log` の行頭（`<時刻> accept|reject user=… nas=… nas_ip=… nas_port_id=… calling=…`）は変えていない。認可の理由の分類は `check-eap-tls` の中で `control:Tmp-String-0/1` に入れるだけで、判定の条件は変えていない。
 
 ## 4. supplicant（`src/supplicant/main.c`）
 
@@ -425,7 +480,7 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 
 ## 9. 試験の実施方法
 
-実機（構成 A・B）の手順は[テスト仕様書](test-spec.md#実施手順構成-b-のコマンド例構成-a-は観測コマンドを製品の手段に読み替える)に書く。実機では、配布物の `tools/send-frames.py`（端末）で試験フレームを注入し、`tools/switch-observe.sh`（Linux Switch）で `auth_ports` とカウンタの差分を読む。以下は、ビルド後の予備確認に使う `tests/netns-lab.sh` の流れ。
+実機（構成 A・B）の手順は[テスト仕様書](test-spec.md#実施手順構成-b-のコマンド例構成-a-は観測コマンドを製品の手段に読み替える)に書く。実機では、配布物の `tools/send-frames.py`（端末）で試験フレームを注入し、`tools/switch-observe.sh`（Linux Switch）で `auth_ports` とカウンタの差分を読む。QEMU 4 台による予備確認（T01〜T07）は `tests/qemu4/`（[README](../tests/qemu4/README.md)）で行い、判定は各役割の事象ログ（3.3）、`decisions.log`、`switch-observe.sh` の差分、各機での捕捉による。以下は、ビルド後の予備確認に使う `tests/netns-lab.sh` の流れ。
 
 1. `scripts/pki.sh` で、試験専用の秘密を `OUT_DIR/secrets` に作る（終了時に削除する）。
 2. 名前空間 `rd-a`、`rd-b`、`rd-sw`、`rd-r` と veth を作り、構成 B の配線を模擬する（端末 `access0`、Switch `lan-a`/`lan-b`/`ctl-sw`、RADIUS `ctl-r`。アドレスは基本設計 3.2 の表と同じ）。
@@ -462,6 +517,7 @@ T03 では、次の3つを別々の確認として判定する: 端末自身の�
 | --- | --- | --- |
 | 構成 A（商用 Switch、B-C） | 未実施 | 機種未選定。T01〜T03 とも未実施 |
 | 構成 B（Linux 4 台、物理 NIC とケーブル） | 未実施 | 物理機を使える環境がなかった。手順はテスト仕様書と README まで整えた |
+| QEMU 4 台の予備確認（`baseline-v0.2.1` の配布物） | 実施 | T01〜T07。[検査結果](test-results.md)。予備確認であり、構成 A・B の結果には転記しない |
 | 配布物の作成と再配置での起動（VM） | 実施 | 下の「配布物の確認」 |
 | netns 予備確認（VM、配布物から起動） | 実施 | 下の「netns 予備確認」。予備確認であり、構成 A・B の結果には転記しない |
 

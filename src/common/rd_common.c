@@ -433,6 +433,19 @@ const char *rd_log_path(void)
 	return log_path;
 }
 
+void rd_event(const char *tag, const char *stage, const char *target,
+	      const char *result, const char *fmt, ...)
+{
+	char why[1024];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(why, sizeof(why), fmt, ap);
+	va_end(ap);
+	rd_log(tag, "事象 段階=%s 対象=%s 結果=%s 理由=%s", stage, target,
+	       result, why[0] ? why : "-");
+}
+
 void rd_log(const char *tag, const char *fmt, ...)
 {
 	char line[2048], now[40];

@@ -2,9 +2,9 @@
 
 RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。複数の物理 Linux 機に役割別の配布物を置き、有線 LAN で試験する。この README は、ビルド、配布、各機での設定・起動・停止の手順を扱う。
 
-- 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[テスト仕様書](docs/test-spec.md)（T01〜T03 の操作・観測・判定）
-- 基準タグ: `baseline-v0.2.0`（Ubuntu 24.04 での役割別ビルド、実機への配布、有線試験手順）。前の基本形 `baseline-v0.1.0`（単一機の netns 予備確認まで）は固定のまま残す
-- 範囲: T01〜T03。範囲外: TEAP、独自鍵配送、アテステーション、VLAN/ACL の動的割り当て
+- 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[テスト仕様書](docs/test-spec.md)（T01〜T07 の操作・観測・判定）、[検査結果](docs/test-results.md)（QEMU 4 台の予備確認）
+- 基準タグ: `baseline-v0.2.1`（`baseline-v0.2.0` に試験判定用の事象ログと QEMU 4 台の試験・検査結果を足した版。方針は同じ）。`baseline-v0.2.0`（Ubuntu 24.04 での役割別ビルド、実機への配布、有線試験手順）は固定のまま残す。前の基本形 `baseline-v0.1.0`（単一機の netns 予備確認まで）は固定のまま残す
+- 範囲: T01〜T07（T04〜T07 は性質と限界を確かめる追加試験）。範囲外: TEAP、独自鍵配送、アテステーション、VLAN/ACL の動的割り当て
 
 ## 構成
 
@@ -205,6 +205,10 @@ tests/check-secrets.sh SECRETS_DIR LOG_DIR... # ログ・捕捉・git 履歴へ�
 - `rd-radius` は `FR_LIBRARY_PATH` に存在しないパスを入れて起動する。配布物の `lib/` だけからモジュールを読むことを確かめるため。
 - 試験用の秘密はその場で作り、終了時に削除する。
 
+### QEMU 4 台による予備確認
+
+独立した仮想機 4 台（端末 A・B、Linux Switch、RADIUS）に配布物を展開し、T01〜T07 を行う。手順は [tests/qemu4/README.md](tests/qemu4/README.md)、結果は[検査結果](docs/test-results.md)。物理 NIC・ケーブル・商用 Switch の試験の代わりにはならない。
+
 ## 7. 結果の記録
 
 [テスト仕様書の「結果の記録」](docs/test-spec.md#結果の記録)に従う。主な記録項目は次のとおり。
@@ -213,6 +217,7 @@ tests/check-secrets.sh SECRETS_DIR LOG_DIR... # ログ・捕捉・git 履歴へ�
 - 機器・NIC・ケーブルの対応
 - OS とカーネルの版
 - 商用 Switch の機種・FW・設定
-- ID ごとの判定と観測事実
+- ID ごとの判定と観測事実（EAP-TLS、ポート認可、MKA/SA、実通信を分ける）
+- 各役割の事象ログ（`事象 段階=…`）と `decisions.log`。時刻と端末 MAC で同じ接続を突き合わせる
 
-構成 B（Linux Switch）と netns の結果は予備確認として、構成 A（商用 Switch）とは分けて記録する。
+構成 B（Linux Switch）、netns、QEMU 4 台の結果は予備確認として、構成 A（商用 Switch）とは分けて記録する。

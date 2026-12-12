@@ -48,6 +48,10 @@ struct port {
 	struct hostapd_iface *iface;
 	unsigned int authorized;  /* このポートで認可済みの端末数 */
 	bool open;
+	/* 事象ログ（rd_event）用: 直近の契機と、今回の認証での RADIUS 要求の集計。 */
+	char trigger[160];
+	char sta[18];
+	unsigned int rad_sent, rad_recv, rad_resent;
 };
 
 static struct {
@@ -256,10 +260,18 @@ static int setup_bridge(void)
 
 /* ------------------------------------------------------------ hostapd */
 
+/* 事象ログの対象 "<ポート>/<端末 MAC>"。 */
+static const char * port_target(struct port *p, char *buf, size_t len)
+{
+	os_snprintf(buf, len, "%s/%s", p->name, p->sta[0] ? p->sta : "-");
+	return buf;
+}
+
 static void on_sta_authorized(void *ctx, const u8 *addr, int authorized,
 			      const u8 *p2p_dev_addr, const u8 *ip)
 {
 	struct port *p = ctx;
+	char tg[64];
 
 	(void) p2p_dev_addr;
 	(void) ip;
@@ -270,9 +282,16 @@ static void on_sta_authorized(void *ctx, const u8 *addr, int authorized,
 			rd_log("switch", "port %s authorized (station " MACSTR
 			       ") -> open, lease %ds", p->name, MAC2STR(addr),
 			       sw.lease);
+			os_snprintf(p->sta, sizeof(p->sta), MACSTR, MAC2STR(addr));
+			/* 認可の通知は 802.1X の認証成功（Access-Accept）でだけ来る。 */
+			rd_event("switch", "ポート認可", port_target(p, tg, sizeof(tg)),
+				 "認可（開）", "契機=802.1X 認証成功（RADIUS Access-Accept）");
+			p->trigger[0] = '\0';
 		} else if (!p->open) {
 			rd_log("switch", "port %s authorized but could not be opened",
 			       p->name);
+			rd_event("switch", "ポート認可", port_target(p, tg, sizeof(tg)),
+				 "開けない", "nftables の更新に失敗（閉じたまま）");
 		}
 	} else {
 		if (p->authorized > 0)
@@ -281,6 +300,10 @@ static void on_sta_authorized(void *ctx, const u8 *addr, int authorized,
 			port_close(p);
 			rd_log("switch", "port %s unauthorized (station " MACSTR
 			       ") -> closed", p->name, MAC2STR(addr));
+			os_snprintf(p->sta, sizeof(p->sta), MACSTR, MAC2STR(addr));
+			rd_event("switch", "ポート認可", port_target(p, tg, sizeof(tg)),
+				 "解除（閉）", "契機=%s",
+				 p->trigger[0] ? p->trigger : "不明（直前に hostapd の事象なし）");
 		}
 	}
 }
@@ -296,19 +319,93 @@ static void lease_refresh(void *eloop_ctx, void *user_ctx)
 			port_close(&sw.port[i]);
 			rd_log("switch", "lease refresh failed: %s closed",
 			       sw.port[i].name);
+			rd_event("switch", "ポート認可", sw.port[i].name,
+				 "解除（閉）", "契機=リースの更新に失敗");
 		}
 	}
 	eloop_register_timeout(sw.lease / 3 > 0 ? sw.lease / 3 : 1, 0,
 			       lease_refresh, NULL, NULL);
 }
 
+static struct port * port_of(struct hostapd_data *hapd)
+{
+	int i;
+
+	if (!hapd || !hapd->conf)
+		return NULL;
+	for (i = 0; i < NPORTS; i++)
+		if (os_strcmp(sw.port[i].name, hapd->conf->iface) == 0)
+			return &sw.port[i];
+	return NULL;
+}
+
+/*
+ * hostapd のログから、ポートの状態変化の契機と RADIUS の応答待ちだけを
+ * 事象ログにする。EAP の往復ごとの記録は出さず、認証の終わりに集計を出す。
+ */
+static void classify(struct port *p, const u8 *addr, unsigned int module,
+		     const char *txt)
+{
+	char tg[64];
+
+	if (addr)
+		os_snprintf(p->sta, sizeof(p->sta), MACSTR, MAC2STR(addr));
+	if (module == HOSTAPD_MODULE_RADIUS) {
+		if (os_strncmp(txt, "Sending RADIUS message to authentication", 40) == 0) {
+			p->rad_sent++;
+		} else if (os_strncmp(txt, "Received RADIUS packet matched", 30) == 0) {
+			p->rad_recv++;
+		} else if (os_strncmp(txt, "Resending RADIUS message", 24) == 0) {
+			p->rad_resent++;
+			rd_event("switch", "RADIUS 要求", port_target(p, tg, sizeof(tg)),
+				 "再送（応答待ち）",
+				 "今回の認証で 要求 %u 件、応答 %u 件、再送 %u 件",
+				 p->rad_sent, p->rad_recv, p->rad_resent);
+		} else if (os_strncmp(txt, "No response from Authentication server", 38) == 0) {
+			rd_event("switch", "RADIUS 要求", port_target(p, tg, sizeof(tg)),
+				 "応答なし", "%s。今回の認証で 要求 %u 件、応答 %u 件、再送 %u 件",
+				 txt, p->rad_sent, p->rad_recv, p->rad_resent);
+		}
+		return;
+	}
+	if (os_strcmp(txt, "received EAPOL-Logoff from STA") == 0) {
+		os_strlcpy(p->trigger, "端末からの EAPOL-Logoff", sizeof(p->trigger));
+		rd_event("switch", "802.1X", port_target(p, tg, sizeof(tg)),
+			 "EAPOL-Logoff受信", "端末が切断を通知");
+	} else if (os_strncmp(txt, "authenticated - EAP type", 24) == 0) {
+		rd_event("switch", "802.1X 認証", port_target(p, tg, sizeof(tg)),
+			 "成功", "RADIUS Access-Accept。要求 %u 件、応答 %u 件、再送 %u 件",
+			 p->rad_sent, p->rad_recv, p->rad_resent);
+		p->rad_sent = p->rad_recv = p->rad_resent = 0;
+	} else if (os_strncmp(txt, "authentication failed - EAP type", 32) == 0) {
+		os_strlcpy(p->trigger, "認証の失敗", sizeof(p->trigger));
+		rd_event("switch", "802.1X 認証", port_target(p, tg, sizeof(tg)),
+			 "失敗", "%s。要求 %u 件、応答 %u 件、再送 %u 件（拒否の理由は RADIUS の decisions.log）",
+			 p->rad_recv ? "RADIUS が拒否（Access-Reject）" :
+			 "RADIUS の応答なし", p->rad_sent, p->rad_recv,
+			 p->rad_resent);
+		p->rad_sent = p->rad_recv = p->rad_resent = 0;
+	} else if (os_strncmp(txt, "deauthenticated due to ", 23) == 0) {
+		/* Logoff による削除なら、Logoff を契機として残す。 */
+		if (os_strstr(p->trigger, "EAPOL-Logoff") &&
+		    !os_strstr(p->trigger, "hostapd:"))
+			os_snprintf(p->trigger + os_strlen(p->trigger),
+				    sizeof(p->trigger) - os_strlen(p->trigger),
+				    "（hostapd: %s）", txt);
+		else
+			os_snprintf(p->trigger, sizeof(p->trigger), "hostapd: %s", txt);
+	}
+}
+
 static void on_logger(void *ctx, const u8 *addr, unsigned int module,
 		      int level, const char *txt, size_t len)
 {
 	struct hostapd_data *hapd = ctx;
+	struct port *p = port_of(hapd);
 
-	(void) module;
 	(void) len;
+	if (p)
+		classify(p, addr, module, txt);
 	if (level < HOSTAPD_LEVEL_INFO)
 		return;
 	if (addr)

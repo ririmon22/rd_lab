@@ -20,9 +20,11 @@ counters() {
 	awk '/counter [io][nu]t*_/ { name = $2 } /packets/ { print name, $2 }'
 }
 auth() {
-	printf '%s auth_ports: ' "$(date -Is)"
-	nft list set bridge rd_lab auth_ports | tr -d '\n\t' |
-	grep -o 'elements = {[^}]*}' | sed 's/ expires [0-9a-z]*//g' || echo 'elements = { }'
+	# 空の集合では nft が elements 行を出さない。そのときも 1 行で終える。
+	e=$(nft list set bridge rd_lab auth_ports | tr -d '\n\t' |
+	    grep -o 'elements = {[^}]*}' | sed 's/ expires [0-9a-z]*//g') || true
+	[ -n "$e" ] || e='elements = { }'
+	printf '%s auth_ports: %s\n' "$(date -Is)" "$e"
 }
 
 case ${1:-show} in

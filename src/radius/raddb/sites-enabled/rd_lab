@@ -38,6 +38,10 @@ server check-eap-tls {
             update config {
                 &Auth-Type := Accept
             }
+            update control {
+                &Tmp-String-0 := "許可"
+                &Tmp-String-1 := "CN が既知の端末で、EAP Identity と一致"
+            }
         }
         else {
             update config {
@@ -46,6 +50,28 @@ server check-eap-tls {
             update reply {
                 &Reply-Message := "client certificate not authorized"
             }
+            # 判定は上の条件だけで決まる。以下はログに残す理由の分類だけ。
+            if (!&TLS-Client-Cert-Common-Name) {
+                update control {
+                    &Tmp-String-1 := "証明書に CN がない"
+                }
+            }
+            elsif (&TLS-Client-Cert-Common-Name != "A" && \
+                   &TLS-Client-Cert-Common-Name != "B") {
+                update control {
+                    &Tmp-String-1 := "CN が登録外の端末"
+                }
+            }
+            else {
+                update control {
+                    &Tmp-String-1 := "CN と EAP Identity が不一致"
+                }
+            }
+            update control {
+                &Tmp-String-0 := "拒否"
+            }
         }
+        # 証明書の検証（ラボ CA への連鎖・有効期限）を通った後の認可判定を残す。
+        rd_lab_authz
     }
 }

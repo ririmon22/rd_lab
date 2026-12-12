@@ -185,6 +185,8 @@ int main(int argc, char *argv[])
 #endif
 	fr_strerror();
 	state = fr_state_init(NULL);
+	rd_event("radius", "RADIUS 稼働", listen_addr, "待受開始",
+		 "判定は %s/decisions.log に 1 行ずつ残す", run_dir);
 
 	while ((status = radius_event_process()) == 0x80) {
 		/* HUP は無視する。再読み込みするものはない。 */
@@ -206,6 +208,9 @@ int main(int argc, char *argv[])
 #endif
 	talloc_free(autofree);
 	rd_log("radius", "stopped (status %d)", rcode);
+	rd_event("radius", "RADIUS 稼働", listen_addr, "停止",
+		 "終了コード %d。停止中の新規認証は Switch の再送と端末のタイムアウトで記録される",
+		 rcode);
 	rd_log_close();
 	return rcode;
 }

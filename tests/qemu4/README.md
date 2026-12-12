@@ -1,0 +1,48 @@
+# QEMU 4 台による T01〜T07
+
+構成 B（Linux 4 台）を QEMU/KVM の仮想機 4 台で模して、[テスト仕様書](../../docs/test-spec.md)の T01〜T07 を行うスクリプト。結果は[検査結果](../../docs/test-results.md)にまとめた。物理 NIC・LAN ケーブル・商用 Switch の試験の代わりにはならない。
+
+| 機体 | 試験用 NIC | 役割 |
+| --- | --- | --- |
+| `rd-sw` | `ens4`（ポート A）、`ens5`（ポート B）、`ens6`（RADIUS 側、192.0.2.2/24） | `rd-switch` |
+| `rd-a` | `ens4`（198.18.40.11/24） | `rd-supplicant`（端末 A） |
+| `rd-b` | `ens4`（198.18.40.12/24） | `rd-supplicant`（端末 B） |
+| `rd-r` | `ens4`（192.0.2.1/24） | `rd-radius` |
+
+試験用のリンクは QEMU の socket ネットワーク（点対点の L2）で、ケーブル1〜3 に当たる。管理 NIC（`ens3`）は機体ごとに独立した user ネットワークで、機体どうしは届かない。ホストからは ssh の転送ポート（22241〜22244）で操作する。
+
+## 準備
+
+```sh
+export RD_VM_DIR=$HOME/.local/share/rd-lab-vm/guests   # 既定値。ディスク、ssh 鍵、配布物、秘密を置く（git 管理外）
+tests/qemu4/mkguests.sh <noble-server-cloudimg-amd64.img>
+# ビルド機（Ubuntu 24.04）で: make -C src/<役割>（3 役割）と、
+#   tests/qemu4/mkvariants.sh（正規の PKI と変種 C1〜C6・K1・K2。値は表示しない）
+# 配布物を $RD_VM_DIR/dist/ に、秘密を $RD_VM_DIR/sec/sec と $RD_VM_DIR/sec/sec-test にコピーする
+tests/qemu4/lab.sh up                                   # 4 台を起動（MEM=700 が既定）
+tests/qemu4/deploy.sh $RD_VM_DIR/dist $RD_VM_DIR/sec/sec   # 展開、MANIFEST の確認、設定、秘密の配置
+```
+
+変種のバンドルは、端末 A に C1・C2・C4・C6、端末 B に K1・K2 を `/etc/rd_lab/secrets-test/<変種>` へ置く（ディレクトリ 0700、ファイル 0600、所有者 root）。`deploy.sh` はこれを行わないので、たとえば次のように置く:
+
+```sh
+(cd $RD_VM_DIR/sec/sec-test && tar -cf - c1 c2 c4 c6)       | $RD_VM_DIR/ssh-a "sudo mkdir -p -m 0700 /etc/rd_lab/secrets-test && sudo tar -C /etc/rd_lab/secrets-test --no-same-owner -xf - && sudo chmod -R go-rwx /etc/rd_lab/secrets-test"
+(cd $RD_VM_DIR/sec/sec-test && tar -cf - k1 k2)             | $RD_VM_DIR/ssh-b "sudo mkdir -p -m 0700 /etc/rd_lab/secrets-test && sudo tar -C /etc/rd_lab/secrets-test --no-same-owner -xf - && sudo chmod -R go-rwx /etc/rd_lab/secrets-test"
+```
+
+C3・C5 は正規のバンドルに起動時の上書き（`identity=B`、`radius_server_name=other.rd-lab.test`）を付けるので、バンドルは作らない。試験後は `/etc/rd_lab/secrets-test` を消す。
+
+## 実行
+
+```sh
+export E=$PWD/logs/vm4-$(date -u +%Y%m%dT%H%M)          # 証跡（git 管理外）
+printf '| 試験ID・変種 | 観点 | 判定 | 観測事実 | 証跡 |\n| --- | --- | --- | --- | --- |\n' > $E/results.md
+tests/qemu4/t0103.sh; tests/qemu4/t04.sh; tests/qemu4/t05.sh; tests/qemu4/t06.sh
+tests/qemu4/t07.sh; tests/qemu4/t07-st05.sh            # ST-05 は端末 A を別の OS インスタンス（a2）で起動し直す
+tests/qemu4/secret-scan.sh $E                           # 証跡に秘密の値がないことを確かめる（件数だけ出す）
+tests/qemu4/lab.sh down
+```
+
+- T06 は 300 秒の観測を含むので、1 変種で 7〜8 分かかる。R2 は `lab.sh mon <機体> 'set_link c3 off'` でケーブル3 の両端を落とす。
+- 復帰は 1 台につき 3 回まで接続を試し、何回目で成功したかを記録する（初回接続の成否とリトライ込みの復帰を分けるため）。
+- 各スクリプトは `$E/results.md` に 1 行ずつ追記し、各役割のログ（`collect`）、`switch-observe.sh` の差分、パケット捕捉を `$E` に残す。

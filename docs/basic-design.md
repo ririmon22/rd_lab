@@ -2,10 +2,10 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | `baseline-v0.2.0`（物理機配備版。`baseline-v0.1.0` の後継） |
+| 版 | `baseline-v0.2.1`（`baseline-v0.2.0` に試験判定用の事象ログを足した版。外から見た振る舞いと認証・認可・鍵処理の方針は `baseline-v0.2.0` と同じ） |
 | 実装 | 役割別の C 実行ファイル `rd-supplicant`、`rd-radius`、`rd-switch`。ソースは `src/<役割>/`。役割ごとに配布物（tar）を作り、各物理 Linux 機に展開して起動する（[詳細設計書](detailed-design.md)） |
-| 評価の状態 | 構成 A（商用 Switch）: 機種未選定で未実施。構成 B（Linux Switch 4 台構成）: 実機は未実施。VM の netns 予備確認は実施（[詳細設計書 11 章](detailed-design.md#11-実施状況)） |
-| 試験仕様 | [テスト仕様書](test-spec.md)（T01〜T03） |
+| 評価の状態 | 構成 A（商用 Switch）: 機種未選定で未実施。構成 B（Linux Switch 4 台構成）: 実機は未実施。予備確認として、VM の netns（T01〜T03）と QEMU 4 台（T01〜T07、[検査結果](test-results.md)）を実施（[詳細設計書 11 章](detailed-design.md#11-実施状況)） |
+| 試験仕様 | [テスト仕様書](test-spec.md)（T01〜T07）、[検査結果](test-results.md) |
 
 この文書は、外から見た振る舞いを定める。対象は、物理構成と配線、機器間のやり取り、操作、状態、ログ、試験との対応。内部の関数や処理手順、配布物のパス解決は[詳細設計書](detailed-design.md)に書く。
 
@@ -200,13 +200,14 @@ sequenceDiagram
 | 機器 | 観測できるもの | 場所 |
 | --- | --- | --- |
 | 端末 | 操作、状態遷移、EAP の成功・失敗、KaY の起動・停止、MACsec IF の作成 | 端末出力と `log_dir/supplicant-<ID>-<時刻>.log` |
+| 端末・Linux Switch・RADIUS | 判定用の事象ログ: `事象 段階=… 対象=… 結果=… 理由=…`。端末は EAP-TLS の成功・失敗・タイムアウトと取得できた理由（サーバー証明書の検証、TLS アラート）、MKA の開始、対向と送受信 SA の変化、切断と契機。Switch はポートの認可・解除と契機、802.1X 認証の結果、RADIUS の再送・応答なし。RADIUS は CN による認可と認証の判定の理由。時刻と端末 MAC で同じ接続を突き合わせる（[詳細設計書 3.3](detailed-design.md#33-事象ログ試験の判定用)）。秘密の値は出さない | 各役割のログ、`run_dir/decisions.log` |
 | 端末 | 組み込み wpa_supplicant のログ（INFO 水準。鍵は出さない） | `log_dir/supplicant-<ID>-wpa-<時刻>.log` |
 | 端末 | カーネルの MACsec 設定と SA、アクセス NIC 上のフレーム | `ip macsec show`、`tcpdump -i <access_if>` |
 | Linux Switch | 起動時の NIC と RADIUS 経路の確認結果、ポートの認可・解除（`port <NIC> authorized ... -> open` など）、hostapd の INFO ログ、停止 | 端末出力と `log_dir/switch-<時刻>.log` |
 | Linux Switch | 認可済みポートの集合、ポート・種別ごとの入出力カウンタ | nftables の `bridge rd_lab` テーブル（`auth_ports`、`in_/out_<a|b>_<eapol|mka|macsec|plain>`）。配布物の `tools/switch-observe.sh` で読む |
 | Linux Switch | アクセス NIC 上のフレーム | `tcpdump -i <port_a / port_b>`（入力と、転送された出力の両方が見える） |
 | RADIUS | 起動（待ち受けアドレス、libdir、dictdir）、`Login OK` / `Login incorrect`、停止 | 端末出力と `log_dir/radius-<時刻>.log` |
-| RADIUS | 最終判定（利用者、NAS、ポート、端末 MAC） | `run_dir/decisions.log` |
+| RADIUS | 最終判定（利用者、NAS、ポート、端末 MAC、判定の理由）、証明書検証後の CN による認可（`authz` 行。証明書の CN・発行者・有効期限・シリアル） | `run_dir/decisions.log` |
 | 商用 Switch | 認証セッション表、ポートの認可状態、ログ、ポートカウンタ、ミラー | 製品の標準機能（10 章の確認項目） |
 
 ### 5.4 設定と秘密
@@ -278,7 +279,8 @@ T03 では、端末自身の送信停止・SA 撤去と、Switch の認可解除
 | --- | --- |
 | 端末の認証が `auth_timeout` 内に成功しない（RADIUS 拒否・不達を含む） | 端末は認証を止めて `disconnected` に戻る。MKA は始めない。Switch のポートは閉じたまま |
 | サーバー証明書の検証失敗（CA 不一致・サーバー名不一致） | EAP-TLS が失敗し、上と同じになる |
-| 端末証明書の CN が A/B でない、または EAP Identity と一致しない | RADIUS が Access-Reject を返し、`decisions.log` に reject を残す |
+| 端末証明書の CN が A/B でない、または EAP Identity と一致しない | RADIUS が Access-Reject を返し、`decisions.log` に `authz`（拒否と理由）と reject を残す |
+| RADIUS が応答しない（停止・回線断） | Switch は RADIUS 要求を再送し、応答がなければ「応答なし」を記録する。新しい認証は成立せずポートは閉じたまま、端末は `auth_timeout` で `disconnected` に戻る。認可済みのポートと確立済みの MACsec は、再認証がないので続く。QEMU 4 台の予備確認では、RADIUS を戻した直後の端末 A の初回接続が失敗し、2 回目で成功した（[検査結果 4 章](test-results.md#4-t06-radius-停止後の新規接続と既存通信)） |
 | 片側だけ認証 | その側のポートだけが認可される。もう一方の端末を待たない |
 | 対向の KaY がいない | `authenticated-waiting-mka` のまま、MKA の対向待ちを続ける（OSS に任せる） |
 | 端末の標準入力が閉じた | メニューを無効にし、ログに残して動き続ける（停止は SIGTERM） |
@@ -309,7 +311,7 @@ T03 では、端末自身の送信停止・SA 撤去と、Switch の認可解除
 | IEEE 802.1AE | A/B 間のデータフレームを保護する。暗号化、受信検証、リプレイ制御は設定に依存する。今回の試験は、通常通信の暗号化を中心に観測する |
 | EAP-TLS / RADIUS | EAP-TLS は、証明書と秘密鍵の所持に基づく相互認証。UDP RADIUS 上の全属性の機密性は保証範囲外。RADIUS 回線（ケーブル3）は試験用の閉じた回線とする |
 | 配備 | 配布物はビルド機と同じ CPU アーキテクチャと OS 版（Ubuntu 24.04）が対象。OS の共有ライブラリ（OpenSSL など）は実機側のパッケージを使うので、その版はビルド機と実機で異なりうる（`DEPENDS.txt` にビルド機の版を記録する） |
-| 残る限界 | 個別の証明書認証と、事前共有 CAK による MKA の対向確認は独立している（同じ CAK を持つ組であれば MKA は成立する）。端末の実行状態、802.1AR DevID としての適合、証明書失効時の既存接続の即時遮断は保証範囲外。管理用ネットワークなど、Switch を通らない別経路は試験の対象外。Switch の遮断は商用機でも物理の Linux Switch でも未確認 |
+| 残る限界 | 個別の証明書認証と、事前共有 CAK による MKA の対向確認は独立している（同じ CAK を持つ組であれば MKA は成立する）。端末の実行状態、802.1AR DevID としての適合、証明書失効時の既存接続の即時遮断は保証範囲外。管理用ネットワークなど、Switch を通らない別経路は試験の対象外。Switch の遮断は商用機でも物理の Linux Switch でも未確認（QEMU 4 台の予備確認だけ）。端末のソフトウェア状態の変化（未承認プロセス、改変した実行ファイル・設定、別の OS インスタンス、接続後の変更）は検出されず、正規の資格情報があれば接続が受け入れられる（[検査結果 5 章](test-results.md#5-t07-端末のソフトウェア状態の変化基準構成の観測)） |
 
 ## 10. 商用 Switch の選定時に確認する項目
 
@@ -343,6 +345,7 @@ Linux Switch（構成 B）との比較:
 
 - `baseline-v0.1.0` は、単一機の netns 予備確認までの基本形を指す既存タグで、付け替えない。
 - この物理機配備版の基準タグは `baseline-v0.2.0` とする。
+- `baseline-v0.2.1` は、`baseline-v0.2.0` に試験判定用の事象ログ、テスト仕様書の観点別の基準、QEMU 4 台の試験スクリプトと[検査結果](test-results.md)を足した版。認証・認可・鍵処理の方針は変えていない。`baseline-v0.2.0` は付け替えない。
 - 実測時は、配布物の `VERSION`（`git describe` の値）と `MANIFEST.sha256` を記録する。
 
 ## 12. 現行実装・既存文書との差異

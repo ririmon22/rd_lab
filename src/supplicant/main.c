@@ -55,17 +55,52 @@ static struct {
 	char state[40];
 	char tag[32];
 	bool menu;
+	/* 事象ログ（rd_event）用。秘密の値は持たない。 */
+	char target[64];          /* <identity>/<アクセス NIC の MAC> */
+	unsigned int eap_starts;  /* この接続で EAP を始めた回数 */
+	unsigned int eap_failures; /* この接続で EAP-Failure を受けた回数 */
+	char oss_log[600];        /* OSS（wpa_supplicant）のログファイル */
+	int server_cert;          /* サーバー証明書の検証: -1 未到達、0 失敗、1 成功 */
+	char eap_reason[400];     /* 最後に取得できた EAP-TLS の失敗理由 */
+	struct os_reltime kay_time;
+	bool mka_timeout_logged;
 } st;
+
+/* MKA の対向待ちを「タイムアウト」として記録するまでの秒数（記録だけで、動作は変えない）。 */
+#define MKA_REPORT_AFTER 60
 
 struct sa_view {
 	bool principal;
 	unsigned int live_peers;
+	unsigned int potential_peers;
 	unsigned int tx_on;
 	unsigned int rx_on;
 	bool key_server;
 };
 
 /* ------------------------------------------------------------ 補助関数 */
+
+/* 事象ログの対象 "<identity>/<アクセス NIC の MAC>" を作る。 */
+static void if_mac_target(void)
+{
+	struct ifreq ifr;
+	const unsigned char *m;
+	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+
+	os_memset(&ifr, 0, sizeof(ifr));
+	os_strlcpy(ifr.ifr_name, st.ifname, IFNAMSIZ);
+	if (fd >= 0 && ioctl(fd, SIOCGIFHWADDR, &ifr) == 0) {
+		m = (const unsigned char *) ifr.ifr_hwaddr.sa_data;
+		os_snprintf(st.target, sizeof(st.target),
+			    "%s/%02x:%02x:%02x:%02x:%02x:%02x", st.identity,
+			    m[0], m[1], m[2], m[3], m[4], m[5]);
+	} else {
+		os_snprintf(st.target, sizeof(st.target), "%s/%s", st.identity,
+			    st.ifname);
+	}
+	if (fd >= 0)
+		close(fd);
+}
 
 static int if_up(const char *ifname)
 {
@@ -215,6 +250,7 @@ static struct sa_view sa_view(void)
 		v.principal = true;
 		v.key_server = p->is_key_server;
 		v.live_peers = dl_list_len(&p->live_peers);
+		v.potential_peers = dl_list_len(&p->potential_peers);
 		if (p->txsc) {
 			dl_list_for_each(tsa, &p->txsc->sa_list,
 					 struct transmit_sa, list)
@@ -228,6 +264,70 @@ static struct sa_view sa_view(void)
 					v.rx_on++;
 	}
 	return v;
+}
+
+/* FILE のうち NEEDLE を含む行の数（読めなければ -1）。 */
+static int count_in_file(const char *file, const char *needle)
+{
+	char line[1024];
+	int n = 0;
+	FILE *f = fopen(file, "r");
+
+	if (!f)
+		return -1;
+	while (fgets(line, sizeof(line), f))
+		if (os_strstr(line, needle))
+			n++;
+	fclose(f);
+	return n;
+}
+
+/* MKA・SA の状態が変わったときだけ事象ログを出す（フレームごとには出さない）。 */
+static struct sa_view mka_last;
+
+static void mka_observe(void)
+{
+	struct sa_view v = sa_view();
+	struct os_reltime now;
+	const char *res;
+
+	if (!st.kay)
+		return;
+	if (v.live_peers != mka_last.live_peers ||
+	    v.potential_peers != mka_last.potential_peers ||
+	    v.key_server != mka_last.key_server ||
+	    v.tx_on != mka_last.tx_on || v.rx_on != mka_last.rx_on) {
+		if (v.tx_on > 0 && v.rx_on > 0)
+			res = "送受信SA有効";
+		else if (v.live_peers > 0)
+			res = "対向確認済み・SA待ち";
+		else if (mka_last.tx_on > 0 || mka_last.rx_on > 0 ||
+			 mka_last.live_peers > 0)
+			res = "対向喪失";
+		else
+			res = "対向未確認";
+		rd_event(st.tag, "MKA/SA", st.target, res,
+			 "live=%u potential=%u key_server=%s tx_sa=%u rx_sa=%u（前: live=%u tx_sa=%u rx_sa=%u）",
+			 v.live_peers, v.potential_peers,
+			 v.key_server ? "yes" : "no", v.tx_on, v.rx_on,
+			 mka_last.live_peers, mka_last.tx_on, mka_last.rx_on);
+		mka_last = v;
+	}
+	if (v.tx_on > 0 && v.rx_on > 0) {
+		st.mka_timeout_logged = false;
+		return;
+	}
+	os_get_reltime(&now);
+	if (!st.mka_timeout_logged &&
+	    os_reltime_expired(&now, &st.kay_time, MKA_REPORT_AFTER)) {
+		st.mka_timeout_logged = true;
+		rd_event(st.tag, "MKA", st.target, "タイムアウト",
+			 "KaY 起動から %d 秒、送受信 SA 未成立（動作は続ける）。観測: live=%u potential=%u key_server=%s tx_sa=%u rx_sa=%u、"
+			 "OSS ログ（このプロセス全体）の ICV 不一致（受信 MKPDU の ICV 検証失敗）%d 件。ICV 不一致は CAK の不一致を示す。0 件で対向がいなければ、CKN の不一致か対向の MKPDU 未着（OSS ログには出ない）",
+			 MKA_REPORT_AFTER, v.live_peers, v.potential_peers,
+			 v.key_server ? "yes" : "no", v.tx_on, v.rx_on,
+			 count_in_file(st.oss_log, "Computed ICV is not equal to Received ICV"));
+	}
 }
 
 static const char * current_state(void)
@@ -305,9 +405,15 @@ static void do_connect(void)
 	if_up(st.ifname);
 	st.eap_success_seen = false;
 	os_get_reltime(&st.connect_time);
+	st.eap_starts = 0;
+	st.eap_failures = 0;
+	st.server_cert = -1;
+	st.eap_reason[0] = '\0';
 	st.auth = add_iface("wired", "auth.conf", vars, ARRAY_SIZE(vars));
 	if (!st.auth) {
 		rd_log(st.tag, "connect: failed to start EAP-TLS interface");
+		rd_event(st.tag, "接続", st.target, "失敗",
+			 "EAP-TLS インターフェースを起動できない（OSS ログを参照）");
 		return;
 	}
 	/*
@@ -321,6 +427,9 @@ static void do_connect(void)
 			   st.auth_timeout / st.start_period + 1);
 	rd_log(st.tag, "connect: EAP-TLS on %s as %s (server name %s)",
 	       st.ifname, st.identity, st.server_name);
+	rd_event(st.tag, "接続", st.target, "開始",
+		 "EAP-TLS を開始（Identity=%s、期待するサーバー名=%s、期限 %d 秒）",
+		 st.identity, st.server_name, st.auth_timeout);
 	update_state();
 }
 
@@ -336,6 +445,8 @@ static void start_kay(void)
 	if (rd_read_secret(path, cak, sizeof(cak)) < 0 ||
 	    !rd_is_hex(cak, 32, 64)) {
 		rd_log(st.tag, "KaY not started: invalid CAK file");
+		rd_event(st.tag, "MKA", st.target, "開始失敗",
+			 "CAK ファイルを読めない、または形式が不正（値は出力しない）");
 		rd_wipe(cak, sizeof(cak));
 		return;
 	}
@@ -343,6 +454,8 @@ static void start_kay(void)
 	if (rd_read_secret(path, ckn, sizeof(ckn)) < 0 ||
 	    !rd_is_hex(ckn, 2, 64)) {
 		rd_log(st.tag, "KaY not started: invalid CKN file");
+		rd_event(st.tag, "MKA", st.target, "開始失敗",
+			 "CKN ファイルを読めない、または形式が不正（値は出力しない）");
 		rd_wipe(cak, sizeof(cak));
 		return;
 	}
@@ -350,9 +463,16 @@ static void start_kay(void)
 	rd_wipe(cak, sizeof(cak));
 	if (!st.kay) {
 		rd_log(st.tag, "KaY failed to start");
+		rd_event(st.tag, "MKA", st.target, "開始失敗",
+			 "KaY インターフェースを起動できない（OSS ログを参照）");
 		return;
 	}
 	rd_log(st.tag, "KaY started (standard MKA, pre-shared CKN); peer wait is left to MKA");
+	os_get_reltime(&st.kay_time);
+	st.mka_timeout_logged = false;
+	os_memset(&mka_last, 0, sizeof(mka_last));
+	rd_event(st.tag, "MKA", st.target, "開始",
+		 "自端末の最終 EAP 成功の後に KaY を起動（事前共有 CAK/CKN。値は出力しない）");
 }
 
 static void remove_iface(struct wpa_supplicant **wpa_s)
@@ -363,9 +483,10 @@ static void remove_iface(struct wpa_supplicant **wpa_s)
 	}
 }
 
-static void do_disconnect(bool logoff)
+static void do_disconnect(bool logoff, const char *why)
 {
 	char dev[IFNAMSIZ];
+	struct sa_view v = sa_view();
 
 	if (!st.auth && !st.kay) {
 		rd_log(st.tag, "disconnect: not connected");
@@ -385,6 +506,11 @@ static void do_disconnect(bool logoff)
 	remove_iface(&st.auth);
 	rd_log(st.tag, "%s complete; authentication stopped",
 	       logoff ? "disconnect" : "stop");
+	rd_event(st.tag, "切断", st.target,
+		 logoff ? "EAPOL-Logoff送信" : "停止",
+		 "%s。直前の状態=%s、tx_sa=%u rx_sa=%u。KaY と MACsec IF を撤去",
+		 why, st.state, v.tx_on, v.rx_on);
+	os_memset(&mka_last, 0, sizeof(mka_last));
 	update_state();
 }
 
@@ -420,6 +546,52 @@ static void do_status(void)
 
 /* ------------------------------------------------------------ イベント */
 
+/* [from, to) を dst に写す（切り詰めあり）。 */
+static void copy_field(char *dst, size_t len, const char *from, const char *to)
+{
+	size_t n = (size_t) (to - from);
+
+	if (n >= len)
+		n = len - 1;
+	os_memcpy(dst, from, n);
+	dst[n] = '\0';
+}
+
+/* "status='S' parameter='P'" から S と P を取り出す。 */
+static void eap_status(const char *txt)
+{
+	char status[64] = "", param[256] = "";
+	const char *a, *b;
+
+	if ((a = os_strstr(txt, "status='")) && (b = os_strchr(a + 8, '\'')))
+		copy_field(status, sizeof(status), a + 8, b);
+	if ((a = os_strstr(txt, "parameter='")) && (b = os_strrchr(a + 11, '\'')))
+		copy_field(param, sizeof(param), a + 11, b);
+	if (os_strcmp(status, "remote certificate verification") == 0) {
+		if (os_strcmp(param, "success") == 0) {
+			st.server_cert = 1;
+			rd_event(st.tag, "EAP-TLS サーバー証明書検証", st.target,
+				 "成功", "CA への連鎖・有効期限・サーバー名（%s）を確認",
+				 st.server_name);
+		} else {
+			st.server_cert = 0; /* 詳細は TLS-CERT-ERROR で記録済み */
+		}
+	} else if (os_strcmp(status, "local TLS alert") == 0) {
+		if (!st.eap_reason[0])
+			os_snprintf(st.eap_reason, sizeof(st.eap_reason),
+				    "端末が TLS アラートを送信: %s", param);
+		rd_event(st.tag, "EAP-TLS", st.target, "TLSアラート送信", "%s",
+			 param);
+	} else if (os_strcmp(status, "remote TLS alert") == 0) {
+		os_snprintf(st.eap_reason, sizeof(st.eap_reason),
+			    "RADIUS から TLS アラートを受信: %s（サーバー証明書の検証=%s）",
+			    param, st.server_cert == 1 ? "成功" :
+			    st.server_cert == 0 ? "失敗" : "未到達");
+		rd_event(st.tag, "EAP-TLS", st.target, "TLSアラート受信", "%s",
+			 param);
+	}
+}
+
 static void on_msg(void *ctx, int level, enum wpa_msg_type type,
 		   const char *txt, size_t len)
 {
@@ -430,12 +602,40 @@ static void on_msg(void *ctx, int level, enum wpa_msg_type type,
 		return;
 	if (os_strncmp(txt, "CTRL-EVENT-EAP-STARTED", 22) == 0) {
 		st.eap_success_seen = false; /* 新しい EAP 交換の開始 */
+		st.eap_starts++;
+		rd_event(st.tag, "EAP", st.target, "開始",
+			 "Authenticator から EAP 要求を受信（この接続で %u 回目）",
+			 st.eap_starts);
 	} else if (os_strncmp(txt, "CTRL-EVENT-EAP-SUCCESS", 22) == 0) {
 		st.eap_success_seen = true;
 		rd_log(st.tag, "EAP success event");
+		rd_event(st.tag, "EAP-TLS", st.target, "成功",
+			 "EAP-Success を受信（サーバー証明書の検証=%s）",
+			 st.server_cert == 1 ? "成功" : "未確認");
 	} else if (os_strncmp(txt, "CTRL-EVENT-EAP-FAILURE", 22) == 0) {
 		st.eap_success_seen = false;
+		st.eap_failures++;
 		rd_log(st.tag, "EAP failure event");
+		if (!st.eap_reason[0] && st.server_cert == 1)
+			os_strlcpy(st.eap_reason,
+				   "TLS 交換の後に EAP-Failure を受信（RADIUS が拒否。理由は端末では取得できない）",
+				   sizeof(st.eap_reason));
+		if (st.eap_reason[0])
+			rd_event(st.tag, "EAP-TLS", st.target, "失敗",
+				 "%s。サーバー証明書の検証=%s（RADIUS 側の理由は decisions.log）",
+				 st.eap_reason, st.server_cert == 1 ? "成功" :
+				 st.server_cert == 0 ? "失敗" : "未到達");
+		else
+			rd_event(st.tag, "EAP-TLS", st.target, "失敗",
+				 "EAP-Failure を受信。サーバー証明書の検証に至らず、TLS アラートもない");
+	} else if (os_strncmp(txt, "CTRL-EVENT-EAP-TLS-CERT-ERROR ", 30) == 0) {
+		/* reason=… depth=… subject='…' err='…'（証明書の公開情報だけ） */
+		os_snprintf(st.eap_reason, sizeof(st.eap_reason),
+			    "端末がサーバー証明書を拒否: %s", txt + 30);
+		rd_event(st.tag, "EAP-TLS サーバー証明書検証", st.target,
+			 "失敗", "%s", txt + 30);
+	} else if (os_strncmp(txt, "CTRL-EVENT-EAP-STATUS ", 22) == 0) {
+		eap_status(txt + 22);
 	}
 }
 
@@ -449,6 +649,9 @@ static void tick(void *eloop_ctx, void *user_ctx)
 		if (st.eap_success_seen && auth_authorized()) {
 			/* 自端末の最終 EAP 成功: MKA を開始する。 */
 			rd_log(st.tag, "final EAP success confirmed (EAP-Success, COMPLETED); starting KaY");
+			rd_event(st.tag, "ポート認可（端末側）", st.target,
+				 "Authorized",
+				 "EAP-Success と EAPOL 状態機械の COMPLETED を確認");
 			start_kay();
 		} else {
 			os_get_reltime(&now);
@@ -456,12 +659,23 @@ static void tick(void *eloop_ctx, void *user_ctx)
 					       st.auth_timeout)) {
 				rd_log(st.tag, "EAP did not succeed within %d s; KaY not started",
 				       st.auth_timeout);
-				do_disconnect(false);
+				rd_event(st.tag, "EAP-TLS", st.target, "タイムアウト",
+					 "%d 秒以内に成功せず、MKA は開始しない。観測: EAP 開始 %u 回、EAP-Failure %u 回、サーバー証明書の検証=%s、wpa_state=%s、最後の理由=%s",
+					 st.auth_timeout, st.eap_starts, st.eap_failures,
+					 st.server_cert == 1 ? "成功" :
+					 st.server_cert == 0 ? "失敗" : "未到達",
+					 wpa_supplicant_state_txt(st.auth->wpa_state),
+					 st.eap_reason[0] ? st.eap_reason :
+					 st.eap_starts ? "EAP 要求の後、成功・失敗の応答なし" :
+					 "Authenticator から EAP 要求なし");
+				do_disconnect(false, "認証タイムアウト");
 			}
 		}
 	}
-	if (st.kay)
+	if (st.kay) {
 		ensure_macsec_addr();
+		mka_observe();
+	}
 	update_state();
 	eloop_register_timeout(0, 200000, tick, NULL, NULL);
 }
@@ -506,13 +720,13 @@ static void on_stdin(int sock, void *eloop_ctx, void *sock_ctx)
 		} else if (os_strcmp(cmd, "2") == 0) {
 			do_status();
 		} else if (os_strcmp(cmd, "3") == 0) {
-			do_disconnect(true);
+			do_disconnect(true, "メニュー 3（切断）");
 		} else if (os_strcmp(cmd, "4") == 0) {
 			rd_log(st.tag, "reconnect");
-			do_disconnect(true);
+			do_disconnect(true, "メニュー 4（再接続）");
 			do_connect();
 		} else if (os_strcmp(cmd, "0") == 0) {
-			do_disconnect(false);
+			do_disconnect(false, "メニュー 0（終了）");
 			rd_log(st.tag, "quit");
 			eloop_terminate();
 			return;
@@ -528,7 +742,7 @@ static void on_stdin(int sock, void *eloop_ctx, void *sock_ctx)
 int main(int argc, char *argv[])
 {
 	struct wpa_params params;
-	char oss_log[600], name[64], stamp[32];
+	char name[64], stamp[32];
 	const char *log_dir;
 	int ret;
 
@@ -561,14 +775,15 @@ int main(int argc, char *argv[])
 		rd_log_close();
 		return 1;
 	}
+	if_mac_target();
 	rd_stamp(stamp, sizeof(stamp));
-	os_snprintf(oss_log, sizeof(oss_log), "%s/supplicant-%s-wpa-%s.log",
+	os_snprintf(st.oss_log, sizeof(st.oss_log), "%s/supplicant-%s-wpa-%s.log",
 		    log_dir, st.identity, stamp);
 
 	os_memset(&params, 0, sizeof(params));
 	params.wpa_debug_level = MSG_INFO; /* MSG_DEBUG や -K 相当は使わない: 鍵を出力しない */
 	params.wpa_debug_timestamp = 1;
-	params.wpa_debug_file_path = oss_log;
+	params.wpa_debug_file_path = st.oss_log;
 	st.global = wpa_supplicant_init(&params);
 	if (!st.global) {
 		rd_log(st.tag, "wpa_supplicant_init failed");
@@ -576,7 +791,7 @@ int main(int argc, char *argv[])
 	}
 	wpa_msg_register_cb(on_msg);
 	rd_log(st.tag, "embedded wpa_supplicant %s ready; log %s, OSS log %s",
-	       VERSION_STR, rd_log_path(), oss_log);
+	       VERSION_STR, rd_log_path(), st.oss_log);
 	st.menu = eloop_register_read_sock(STDIN_FILENO, on_stdin, NULL,
 					   NULL) == 0;
 	eloop_register_timeout(0, 200000, tick, NULL, NULL);
@@ -585,7 +800,7 @@ int main(int argc, char *argv[])
 	ret = wpa_supplicant_run(st.global); /* SIGINT/SIGTERM でループを抜ける */
 	eloop_cancel_timeout(tick, NULL, NULL);
 	if (st.kay || st.auth)
-		do_disconnect(false);
+		do_disconnect(false, "シグナルによる終了");
 	wpa_supplicant_deinit(st.global);
 	rd_log(st.tag, "exit");
 	rd_log_close();

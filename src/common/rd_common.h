@@ -47,6 +47,15 @@ void rd_log_close(void);
 const char *rd_log_path(void);
 void rd_log(const char *tag, const char *fmt, ...)
 	__attribute__((format(printf, 2, 3)));
+/*
+ * 試験判定用の事象ログ（日本語）。1 行で、端末・RADIUS・Switch のログを
+ * 時刻と対象（端末名・ポート・端末 MAC）で突き合わせられる形にする:
+ *   <時刻> [TAG] 事象 段階=STAGE 対象=TARGET 結果=RESULT 理由=<FMT の展開>
+ * 理由を取得できない場合は、観測できた事実を FMT に書く。秘密の値は渡さない。
+ */
+void rd_event(const char *tag, const char *stage, const char *target,
+	      const char *result, const char *fmt, ...)
+	__attribute__((format(printf, 5, 6)));
 void rd_now(char *buf, size_t len);
 void rd_stamp(char *buf, size_t len); /* 形式 YYYYmmddTHHMMSS */
 
