@@ -2,19 +2,15 @@
 # アクセス NIC の MAC）。行頭の "<時刻> accept|reject user=… calling=…" の形は
 # 変えない。後ろの「事象 …」は日本語の判定と理由。秘密の値は出さない。
 #
-# rd_lab_authz: 証明書の検証を通った端末の認可判定（check-eap-tls から）。
 # rd_lab_accept / rd_lab_reject: RADIUS の最終判定（Access-Accept / Reject）。
-# 証明書の検証失敗や TLS の中断は check-eap-tls を通らず、reject 行の理由
+# 証明書の認可（authz 行）、ダミーアテステーションの判定（attest 行）、区間の
+# 計測（attest-timing 行）は Verifier（rd-radius の verifier.c）が同じファイルに
+# 書く。証明書の検証失敗や TLS の中断は Verifier に届かず、reject 行の理由
 # （Module-Failure-Message）に出る。
-linelog rd_lab_authz {
-    filename = $ENV{RD_RUN_DIR}/decisions.log
-    permissions = 0600
-    format = "%S authz user=%{User-Name} calling=%{Calling-Station-Id} 事象 段階=認可（証明書の CN） 結果=%{control:Tmp-String-0} 理由=%{control:Tmp-String-1} 証明書CN=%{TLS-Client-Cert-Common-Name} 発行者=%{TLS-Client-Cert-Issuer} 有効期限=%{TLS-Client-Cert-Expiration} シリアル=%{TLS-Client-Cert-Serial}"
-}
 linelog rd_lab_accept {
     filename = $ENV{RD_RUN_DIR}/decisions.log
     permissions = 0600
-    format = "%S accept user=%{User-Name} nas=%{NAS-Identifier} nas_ip=%{NAS-IP-Address} nas_port_id=%{NAS-Port-Id} calling=%{Calling-Station-Id} 事象 段階=認証・認可 結果=受理 理由=EAP-TLS 成功と認可"
+    format = "%S accept user=%{User-Name} nas=%{NAS-Identifier} nas_ip=%{NAS-IP-Address} nas_port_id=%{NAS-Port-Id} calling=%{Calling-Station-Id} 事象 段階=認証・認可 結果=受理 理由=EAP-TEAP 成功（証明書認証と CN の認可、ダミーアテステーション OK）"
 }
 linelog rd_lab_reject {
     filename = $ENV{RD_RUN_DIR}/decisions.log

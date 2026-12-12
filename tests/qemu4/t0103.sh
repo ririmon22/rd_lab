@@ -35,13 +35,13 @@ row T01-1 "ポート認可" "$([ $e = 空 ] && echo 合格 || echo 不合格)" "
 block_check T01-1 "両側未認可"
 connect a && ca=成功 || ca=失敗
 wait_for 5 port_open $PA; oa=$(port_open $PA && echo 開 || echo 閉); ob=$(port_open $PB && echo 開 || echo 閉)
-row T01-2 "EAP-TLS（A）" "$([ $ca = 成功 ] && echo 合格 || echo 不合格)" "A の最終 EAP 成功=$ca（未認可ポートで認証 EAPOL が通る）" "a-console.log"
+row T01-2 "$EAPM（A）" "$([ $ca = 成功 ] && echo 合格 || echo 不合格)" "A の最終 EAP 成功=$ca（未認可ポートで認証 EAPOL が通る）" "a-console.log"
 row T01-2 "ポート認可" "$([ $oa = 開 ] && [ $ob = 閉 ] && echo 合格 || echo 不合格)" "A のみ認可: ポートA=$oa ポートB=$ob" "switch.console"
 block_check T01-2 "A のみ認可"
 disconnect a; wait_for 10 port_closed $PA
 connect b && cb=成功 || cb=失敗
 wait_for 5 port_open $PB; oa=$(port_open $PA && echo 開 || echo 閉); ob=$(port_open $PB && echo 開 || echo 閉)
-row T01-3 "EAP-TLS（B）" "$([ $cb = 成功 ] && echo 合格 || echo 不合格)" "B の最終 EAP 成功=$cb" "b-console.log"
+row T01-3 "$EAPM（B）" "$([ $cb = 成功 ] && echo 合格 || echo 不合格)" "B の最終 EAP 成功=$cb" "b-console.log"
 row T01-3 "ポート認可" "$([ $oa = 閉 ] && [ $ob = 開 ] && echo 合格 || echo 不合格)" "B のみ認可: ポートA=$oa ポートB=$ob" "switch.console"
 block_check T01-3 "B のみ認可"
 # ---- T02
@@ -49,7 +49,7 @@ connect a && ca=成功 || ca=失敗
 wait_for 5 port_open $PA; wait_for 60 both_sa; sa_t=$SECONDS
 status a > "$E/t02-status-a.txt"; status b > "$E/t02-status-b.txt"
 on a 'ip macsec show' > "$E/t02-macsec-a.txt"; on b 'ip macsec show' > "$E/t02-macsec-b.txt"
-row T02 "EAP-TLS（A）" "$([ $ca = 成功 ] && echo 合格 || echo 不合格)" "A の最終 EAP 成功=$ca" "a-console.log"
+row T02 "$EAPM（A）" "$([ $ca = 成功 ] && echo 合格 || echo 不合格)" "A の最終 EAP 成功=$ca" "a-console.log"
 row T02 "ポート認可" "$(port_open $PA && port_open $PB && echo 合格 || echo 不合格)" "両ポート: $(auth_set)" "switch.console"
 okst() { grep -qx 'status: state=sa-ready' "$1" && ! grep -q 'tx_sa_on=0\|rx_sa_on=0' "$1"; }
 row T02 "MKA/SA" "$(okst "$E/t02-status-a.txt" && okst "$E/t02-status-b.txt" && grep -q 'encrypt on' "$E/t02-macsec-a.txt" && grep -q 'validate strict' "$E/t02-macsec-b.txt" && echo 合格 || echo 不合格)" "A: $(grep -o 'state=[a-z-]*\|tx_sa_on=[0-9]*\|rx_sa_on=[0-9]*\|live_peers=[0-9]*' "$E/t02-status-a.txt" | tr '\n' ' ') B: $(grep -o 'state=[a-z-]*\|tx_sa_on=[0-9]*\|rx_sa_on=[0-9]*' "$E/t02-status-b.txt" | tr '\n' ' ') ip macsec: $(grep -o 'encrypt on\|validate strict\|replay protect on' "$E/t02-macsec-a.txt" | sort -u | tr '\n' ',')" "t02-status-*.txt, t02-macsec-*.txt"

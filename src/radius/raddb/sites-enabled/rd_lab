@@ -5,6 +5,8 @@ server rd_lab {
         port = $ENV{RD_RADIUS_PORT}
     }
     authorize {
+        # 外側の EAP 応答の種類から計測を始める（判定はしない）。
+        rd_attest_outer
         # ok: EAP の開始、updated: 継続中の EAP セッション。
         eap {
             ok = return
@@ -19,59 +21,32 @@ server rd_lab {
         eap
     }
     post-auth {
+        # 証明書認証（TEAP の外側 TLS と CN の認可）とダミーアテステーションの
+        # 両方が OK でなければ、Access-Accept を拒否に変える。
+        rd_attest_outer
         rd_lab_accept
         Post-Auth-Type REJECT {
+            rd_attest_outer
             rd_lab_reject
+        }
+        # nonce を載せた Access-Challenge の送信時刻を記録する（判定はしない）。
+        Post-Auth-Type Challenge {
+            rd_attest_outer
         }
     }
 }
 
-# ラボ CA によるチェーン検証の後に EAP-TLS モジュールから呼ばれる。
-# 端末は自身の検証済み証明書だけで認可する: CN が既知の端末（scripts/pki.sh
-# が発行する CN の A または B）で、かつ提示した EAP Identity と一致すること。
+# TEAP のトンネル内。外側の TLS ハンドシェイク（クライアント証明書の検証）が
+# 終わった後に呼ばれる。内側の EAP はすべて rd_attest（Verifier）が処理する:
+# Identity → 証明書の CN の認可 → nonce（EAP 種別 255）→ 証拠の照合。
 # 各要求は独立に判定し、他方の端末は待たない。
-server check-eap-tls {
+server rd-attest-inner {
     authorize {
-        if (&TLS-Client-Cert-Common-Name && &User-Name && \
-            &TLS-Client-Cert-Common-Name == &User-Name && \
-            (&User-Name == "A" || &User-Name == "B")) {
-            update config {
-                &Auth-Type := Accept
-            }
-            update control {
-                &Tmp-String-0 := "許可"
-                &Tmp-String-1 := "CN が既知の端末で、EAP Identity と一致"
-            }
+        rd_attest
+    }
+    authenticate {
+        Auth-Type rd_attest {
+            rd_attest
         }
-        else {
-            update config {
-                &Auth-Type := Reject
-            }
-            update reply {
-                &Reply-Message := "client certificate not authorized"
-            }
-            # 判定は上の条件だけで決まる。以下はログに残す理由の分類だけ。
-            if (!&TLS-Client-Cert-Common-Name) {
-                update control {
-                    &Tmp-String-1 := "証明書に CN がない"
-                }
-            }
-            elsif (&TLS-Client-Cert-Common-Name != "A" && \
-                   &TLS-Client-Cert-Common-Name != "B") {
-                update control {
-                    &Tmp-String-1 := "CN が登録外の端末"
-                }
-            }
-            else {
-                update control {
-                    &Tmp-String-1 := "CN と EAP Identity が不一致"
-                }
-            }
-            update control {
-                &Tmp-String-0 := "拒否"
-            }
-        }
-        # 証明書の検証（ラボ CA への連鎖・有効期限）を通った後の認可判定を残す。
-        rd_lab_authz
     }
 }

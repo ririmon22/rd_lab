@@ -15,3 +15,13 @@ log_dir=/var/log/rd_lab
 auth_timeout=30
 # 未認証の間に EAPOL-Start を再送する間隔（秒）。
 eapol_start_period=5
+# アテステーション（ダミー）。証拠生成処理は dummy だけ（TPM・Quote は使わない）。
+attestation=dummy
+# 試験用の計測値（16 進 64 桁。秘密ではない）。RADIUS の Verifier に登録した
+# 期待値（rd-radius の attest_registry）と照合される。
+attest_measurement=e22c75b2cf105bb6811e3e3011fbc0f728ff83cb2d55a03bc611472370955a75
+# 試験用の故障注入: none（既定）/ bad_nonce / no_response。通常は none のまま。
+attest_fault=none
+# TEAP の FreeRADIUS 互換モード（wpa_supplicant の phase1 teap_compat=freeradius）。
+# 空なら使わない。
+teap_compat=

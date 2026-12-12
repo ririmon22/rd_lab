@@ -2,9 +2,10 @@
 
 RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。複数の物理 Linux 機に役割別の配布物を置き、有線 LAN で試験する。この README は、ビルド、配布、各機での設定・起動・停止の手順を扱う。
 
-- 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[テスト仕様書](docs/test-spec.md)（T01〜T11 の操作・観測・判定）、[検査結果](docs/test-results.md)（QEMU 4 台の予備確認）
+- 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[テスト仕様書](docs/test-spec.md)（T01〜T13 の操作・観測・判定）、[検査結果](docs/test-results.md)（QEMU 4 台の予備確認）
 - 基準タグ: `baseline-v0.2.3`（`baseline-v0.2.2` の実装のまま、T09 の改変点を Switch の中継点に移した検査と、接続中の SAK 世代交代の検査 T11 を足した版）。`baseline-v0.2.2`（`baseline-v0.2.1` の実装のまま、MACsec の追加検査 T08〜T10 と検査結果を足した版。アテステーション導入の比較基準）も固定のまま残す。`baseline-v0.2.1`（`baseline-v0.2.0` に試験判定用の事象ログと QEMU 4 台の試験・検査結果を足した版。方針は同じ）も固定のまま残す。`baseline-v0.2.0`（Ubuntu 24.04 での役割別ビルド、実機への配布、有線試験手順）は固定のまま残す。前の基本形 `baseline-v0.1.0`（単一機の netns 予備確認まで）は固定のまま残す
 - 範囲: T01〜T11（T04〜T07 は性質と限界を確かめる追加試験、T08〜T10 は MACsec の暗号スイート・完全性検証・リプレイ保護、T11 は接続中の SAK 世代交代の追加検査）。範囲外: TEAP、独自鍵配送、アテステーション、VLAN/ACL の動的割り当て
+- このブランチ `feature/tpm-attestation`（レビュー前。main へのマージとタグはレビュー後）: `baseline-v0.2.3` から分岐し、初回接続時の**ダミー**アテステーションを足した。認証方式は EAP-TEAP（FreeRADIUS 3.2.11 の制約で外側 TLS は 1.2）で、同じ EAP セッションのトンネル内で、rd-radius に組み込んだ Verifier が nonce を送り、端末のダミー証拠（nonce の写しと試験用の計測値）を照合する。証明書認証とアテステーションの両方が OK のときだけ最終の EAP-Success／Access-Accept を返す。MACsec は従来どおり事前共有 CAK/CKN。TPM・swtpm・Quote・PCR・IMA は使わない（[基本設計書 13 章](docs/basic-design.md#13-初回接続時のダミーアテステーションfeaturetpm-attestation)、[検査結果 8 章](docs/test-results.md#8-t12t13-初回接続時のダミーアテステーションfeaturetpm-attestation)）
 
 ## 構成
 
@@ -22,7 +23,7 @@ RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。複数の物理 Linux 機�
 | Linux Switch（構成 B のみ） | `rd-switch` | hostapd 2.12.1、libnftables | `src/switch/` | Linux Switch |
 | 共有コード・ビルド定義 | — | — | `src/common/` | （各実行ファイルに組み込む） |
 
-各実行ファイルは C の main を持ち、OSS の機能を**同じプロセス内で**呼ぶ。EAP-TLS 1.3、RADIUS、MKA（事前共有 CAK/CKN）、暗号は OSS と OpenSSL が処理し、MACsec のデータ処理は Linux カーネルが行う。別プロセスの wpa_supplicant / hostapd / radiusd は起動せず、wpa_ctrl も外部コマンドも使わない。対話メニューは `rd-supplicant` にだけあり、`rd-radius` と `rd-switch` は非対話で動く。
+各実行ファイルは C の main を持ち、OSS の機能を**同じプロセス内で**呼ぶ。EAP-TLS 1.3（このブランチでは EAP-TEAP と、トンネル内のダミーアテステーション。Verifier は rd-radius に組み込む）、RADIUS、MKA（事前共有 CAK/CKN）、暗号は OSS と OpenSSL が処理し、MACsec のデータ処理は Linux カーネルが行う。別プロセスの wpa_supplicant / hostapd / radiusd は起動せず、wpa_ctrl も外部コマンドも使わない。対話メニューは `rd-supplicant` にだけあり、`rd-radius` と `rd-switch` は非対話で動く。
 
 ## 1. ビルド機での作業（Ubuntu 24.04）
 
@@ -52,7 +53,7 @@ make OSS_SOURCES=<dir> all                 # 3 つとも（ルートの Makefile
 | 配布物 | 中身 | OS 側で入れるもの |
 | --- | --- | --- |
 | `rd-supplicant-<版>-<arch>.tar.gz` | `bin/rd-supplicant`、`templates/`（auth.conf、kay.conf）、`etc/terminal-{a,b}.conf.example`、`tools/send-frames.py`（試験フレーム送信） | `libssl3t64 libnl-3-200 libnl-genl-3-200 libnl-route-3-200`。カーネルの `macsec` モジュール |
-| `rd-radius-<版>-<arch>.tar.gz` | `bin/rd-radius`、`lib/`（同梱の libfreeradius-*.so と rlm_eap、rlm_eap_tls、rlm_linelog）、`share/freeradius/`（辞書）、`raddb/`、`etc/radius.conf.example` | `libssl3t64 libtalloc2 libcrypt1`（一覧は `DEPENDS.txt`） |
+| `rd-radius-<版>-<arch>.tar.gz` | `bin/rd-radius`、`lib/`（同梱の libfreeradius-*.so と rlm_eap、rlm_eap_teap、rlm_linelog、rlm_rd_attest）、`share/freeradius/`（辞書）、`raddb/`、`etc/radius.conf.example`、`etc/attest-registry.conf`（ダミーアテステーションの期待値） | `libssl3t64 libtalloc2 libcrypt1`（一覧は `DEPENDS.txt`） |
 | `rd-switch-<版>-<arch>.tar.gz` | `bin/rd-switch`、`templates/`（hostapd.conf、port.nft）、`etc/switch.conf.example`、`tools/switch-observe.sh`（認可状態・カウンタの観測） | `libssl3t64 libnftables1`（と、その依存の libnftnl11 など。一覧は `DEPENDS.txt`）。カーネルの `bridge`、`nf_tables`（bridge ファミリー） |
 
 - どの配布物にも `DEPENDS.txt`、`VERSION`、`MANIFEST.sha256` が入る。
@@ -130,12 +131,15 @@ sudo /opt/rd-radius/bin/rd-radius /etc/rd_lab/rd-radius.conf     # フォアグ�
 - 起動ログに `listen ... libdir /opt/rd-radius/lib; dictdir /opt/rd-radius/share/freeradius` と `Ready to process requests` が出れば待ち受け中。
 - `nas_addr` は構成 A では商用 Switch の RADIUS 送信元アドレス、構成 B では Linux Switch の `nas_addr`。
 - 判定は `run_dir/decisions.log` にも1行ずつ残る。SIGHUP による再読み込みはしない。設定を変えたら再起動する。
+- このブランチ: Verifier（ダミーアテステーション）の設定は `attest_registry`（省略時は配布物の `etc/attest-registry.conf`。端末名と期待値の組）と `attest_timeout`（nonce 送信から証拠受信までの期限、既定 10 秒）。起動ログに `[verifier] 事象 段階=Verifier 稼働` が出る。`decisions.log` に `authz`（証明書の CN の認可）、`attest`（ダミーの判定 OK/NG と理由）、`attest-timing`（区間の計測）の行が増える。
 
 ### 4.2 端末 A / 端末 B（対話メニュー）
 
 ```sh
 # /etc/rd_lab/rd-supplicant.conf: 端末 A は terminal-a.conf.example、B は terminal-b.conf.example から作る
 #   access_if（Switch につないだ NIC）、macsec_addr、bundle（/etc/rd_lab/secrets/a または b）、log_dir
+#   このブランチ: attestation=dummy、attest_measurement（試験用の計測値、16 進 64 桁、必須）、
+#   attest_fault（試験用の故障注入 none|bad_nonce|no_response）、teap_compat（空または freeradius）
 sudo modprobe macsec
 sudo /opt/rd-supplicant/bin/rd-supplicant /etc/rd_lab/rd-supplicant.conf
 ```

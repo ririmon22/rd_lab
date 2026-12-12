@@ -1,25 +1,42 @@
-# EAP-TLS のみ、TLS 1.3 のみ、セッション再開なし（開始・再認証のたびに完全な
-# 証明書認証を行う）。
+# EAP-TEAP（RFC 7170）だけ。EAP-TLS だけで認証を終える経路は置かない（初回接続は
+# 必ずトンネル内のダミーアテステーションを通る）。セッション再開なし（開始・再
+# 認証のたびに完全な証明書認証を行う）。
+#
+# TLS は 1.2 だけ: FreeRADIUS 3.2.11 の rlm_eap_teap は TLS 1.3 を使わない
+# （mod_session_init の "Disallow TLS 1.3 for now"）。baseline の EAP-TLS は
+# TLS 1.3 だけだった。
 eap {
-    default_eap_type = tls
+    default_eap_type = teap
     timer_expire = 60
     ignore_unknown_eap_types = no
     max_sessions = 64
 
-    tls-config rd_lab {
+    tls-config rd_lab_teap {
         private_key_file = $ENV{RD_RADIUS_BUNDLE}/radius.key
         certificate_file = $ENV{RD_RADIUS_BUNDLE}/radius.pem
         ca_file = $ENV{RD_RADIUS_BUNDLE}/ca.pem
-        tls_min_version = "1.3"
-        tls_max_version = "1.3"
+        tls_min_version = "1.2"
+        tls_max_version = "1.2"
         cache {
             enable = no
         }
     }
 
-    tls {
-        tls = rd_lab
-        # 検証済みのクライアント証明書で認可する（sites-enabled/rd_lab を参照）。
-        virtual_server = check-eap-tls
+    teap {
+        tls = rd_lab_teap
+        # 外側 TLS でクライアント証明書を必須にする（ラボ CA への連鎖と有効期限
+        # を検証する。CN の認可は内側の rd_attest が Identity と照合して行う）。
+        require_client_cert = yes
+        authority_identity = "rd_lab"
+        # トンネル内の処理は rd-attest-inner（rd_attest モジュール = Verifier）。
+        virtual_server = rd-attest-inner
+        # 内側の EAP-Request/Identity を送らせるためだけの指定。rlm_eap_teap は
+        # default_eap_type が空だと内側の EAP を始めない。名前は辞書の EAP-Type
+        # （56 未満）に限られ、内側方式 RDATTEST（種別 255 = Experimental）は書け
+        # ない。rd-attest-inner は rlm_eap を呼ばないので、この値で EAP-TLS が
+        # 動くことはない（Identity の後は rd_attest が種別 255 で応答する）。
+        default_eap_type = tls
+        copy_request_to_tunnel = no
+        use_tunneled_reply = no
     }
 }

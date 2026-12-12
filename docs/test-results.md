@@ -1,6 +1,8 @@
-# rd_lab 検査結果（QEMU 4 台、`baseline-v0.2.1`〜`baseline-v0.2.3`）
+# rd_lab 検査結果（QEMU 4 台、`baseline-v0.2.1`〜`baseline-v0.2.3`、`feature/tpm-attestation`）
 
 [テスト仕様書](test-spec.md)の T01〜T07（`baseline-v0.2.1`）と、MACsec の追加検査 T08〜T10（`baseline-v0.2.2` で追加。6 章）、Switch の中継点での改変による T09 と接続中の SAK 世代交代 T11（`baseline-v0.2.3` で追加。7 章）を、構成 B（Linux 4 台）を模した QEMU の仮想機 4 台で実施した結果。物理 NIC・LAN ケーブル・商用 Switch による試験ではない（構成 A・構成 B の実機は未実施）。生の証跡（ログ、パケット捕捉、秘密バンドル）はリポジトリに含めず、試験機の `logs/vm4-20261212T0248/` に置いた（T08〜T10 は `logs/vm4-20261212T0811/`、7 章は `logs/vm4-20261212T0849/`）。この表は、その `results.md` と各ログからの転記である。
+
+`feature/tpm-attestation`（初回接続時の**ダミー**アテステーション）の T12・T13 と、T01〜T04 の回帰確認の結果は [8 章](#8-t12t13-初回接続時のダミーアテステーションfeaturetpm-attestation)。1〜7 章は `baseline-v0.2.x` の結果。
 
 ## 1. 試験構成
 
@@ -32,6 +34,8 @@
 | T09（v0.2.3、Switch の中継点で改変） | P（本体）、I（ICV） | 成功 | 両ポート開 | 両端 `sa-ready` | A は通常どおり送信。Switch の ens4→ens5 の forward フックで 1 バイト書き換えたフレームが B のアクセス NIC にバイト一致で到達し、各変種で `InPktsNotValid` +1・`InPktsLate` +0 で破棄、上位層に届かない。ルールを消した後の同じ経路の正常フレームは受理（7 章） | 合格 |
 | T10 | 再提示 3 回 | 成功 | 両ポート開 | 両端 `sa-ready` | 再提示は B のアクセス NIC に到達し、`InPktsLate` +3 で破棄、上位層に届かない。新しい通信は届く（6 章。7 章の回帰確認でも同じ） | 合格 |
 | T11 | 接続中の更新、対照の再接続 | 記録の間は EAP なし（対照は成功） | 両ポート開のまま | AN0（KN=1）→ AN1（KN=2）に両端が切り替え、約 2.9 秒後に旧 AN0 を両端で退役 | 連続 ping 両方向 720 件ずつで欠落 0、受信の最大間隔 0.101 秒。対照の再接続では A→B で約 13.2 秒途切れた（7 章） | 合格 |
+| T12（`feature/tpm-attestation`） | 正常、期待値不一致、nonce 不一致、応答なし | EAP-TEAP: 証明書の認可は全ケース許可。最終成功は正常だけ | 正常だけ開。NG は一度も開かない | 正常: 両端 `sa-ready`。NG: A は MKA を送らない | 正常: MACsec ping 双方向。NG: 届かない。NG の後は正規の設定で復帰（8 章） | 合格 |
+| T13（`feature/tpm-attestation`） | 各 20 回、`baseline-v0.2.3` と比較 | EAP 段階 +6.8 ms（中央値） | ポート開通 +6.4 ms（中央値） | — | 最初の双方向通信まで中央値 5365.8 ms（base 5427.2 ms）。差は MKA の揺らぎの範囲（8 章） | 記録 |
 
 ## 3. T04・T05 の詳細
 
@@ -194,9 +198,85 @@ T11 の範囲: 鍵サーバーの送信 PN を契機にした 1 回の更新（A
 
 試験の後、試験用の nft テーブル（`bridge rdlab_t09s`）、静的な近隣エントリ、記録用のプロセスが残っていないことと、両端 `sa-ready`・MACsec ping を確かめた（`post-check.txt`）。証跡を実際の秘密値と照合し、一致 0 件（`secret-scan.txt`）。
 
-## 8. 既知の問題と未実施の項目
+## 8. T12・T13 初回接続時のダミーアテステーション（`feature/tpm-attestation`）
+
+アテステーションは**ダミー**（端末の設定値の計測値と nonce の照合だけ。TPM・swtpm・Quote・PCR・IMA は使わない）。この章の時間はダミーの処理時間で、実 TPM の処理時間ではない。
+
+### 試験構成（この章）
+
+| 項目 | 内容 |
+| --- | --- |
+| 実施日 | 2026-12-12（UTC） |
+| 対象の実装 | `feature/tpm-attestation`（`baseline-v0.2.3` から分岐）。試験した作業ツリーの `src/` はブランチのコミットと同じ（コミット後に照合） |
+| 配布物 | `rd-supplicant`、`rd-switch`、`rd-radius`（`VERSION` = `0.3.0-att-dummy`、ビルド時に指定）。ビルド機は 1 章と同じ。3 役割とも終了コード 0、警告 0 件 |
+| 比較の基準（T13） | `baseline-v0.2.3`。`baseline-v0.2.2` から `src/` の変更がないので、`baseline-v0.2.2` の配布物（`VERSION` = `baseline-v0.2.2`）の `rd-supplicant`・`rd-radius` を使った。Switch だけは、EAPOL-Start からポート開通までを同じ方法で測るため、この版の `rd-switch` を使った（`baseline-v0.2.3` との差は計測ログの追加だけ。転送・認可の処理は同じ） |
+| 試験機・配線 | 1 章と同じ QEMU 4 台 |
+| 時刻 | 各機で chrony（推定のずれは各 0.3 ms 未満、chrony の誤差の上限は ±10〜16 ms。`chrony.txt`）。区間はすべて同じノードの単調時計の差で、実時刻は記録の対応付けにだけ使った |
+| 証跡 | `logs/vm4-20261212T1110/`（git の対象外） |
+
+### T12 機能（正常・期待値不一致・nonce 不一致・応答なし）
+
+| ケース | 証明書の認可（`authz`） | ダミーアテステーション（`attest`） | 最終結果 | ポート A | MKA・MACsec | 復帰 | 判定 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T12-1 正常 | 許可 | OK（nonce 一致、計測値が期待値と一致。検証 0.003 ms） | `accept` 1 行、端末は EAP-Success を受信 | 接続前は閉。Access-Accept を契機に開いた（EAPOL-Start 受信から 38.1 ms） | 両端 `sa-ready`、MACsec ping 双方向成功（事前共有 CAK/CKN） | — | 合格 |
+| T12-2 期待値不一致 | 許可 | NG（期待値不一致。計測値 `903b0015…`、期待値 `e22c75b2…`） | `accept` 0、`reject` 1。端末は EAP-Failure 1、EAP-Success 0 | 40 秒間一度も開かない。Switch は「802.1X 認証 失敗（Access-Reject）」 | 端末 A の MKPDU 送信 0、MACsec ping 届かない | 正規の設定で接続・`sa-ready`・ping 双方向 | 合格 |
+| T12-3 nonce 不一致 | 許可 | NG（nonce 不一致。計測値は期待値と一致） | 同上（EAP-Failure 1、EAP-Success 0） | 一度も開かない | MKPDU 送信 0、ping 届かない | 同上 | 合格 |
+| T12-4 応答なし | 許可 | NG（応答なし: nonce 送信から 10 秒以内に証拠が届かない。端末は nonce 受信後に証拠を返さない） | `accept`・`reject` とも 0（応答がないので RADIUS の最終応答は作られない）。端末は EAP-Success・EAP-Failure とも 0、30 秒でタイムアウト | 一度も開かない。Switch にポート A の認可・認証成功の事象なし | MKPDU 送信 0、ping 届かない | 同上 | 合格 |
+
+- 順序（T12-1）: RADIUS では、`authz` 許可 → nonce 発行 → `attest` OK → post-auth の再確認（受理）→ `accept` の順に記録された（同じノード）。Switch のポート認可は Access-Accept を契機にする（事象の契機欄）。参考として実時刻では、Verifier の OK（R、11:04:33.0554）の 3.2 ms 後にポート A が開いた（Switch、11:04:33.0586。時計の誤差の範囲内なので順序の根拠にはしない）。
+- NG の 3 ケースとも、証明書の認可は許可（証明書認証は通っている）で、最終成功は返らず、ポート A は閉じたままだった。
+- 端末と RADIUS の記録は、試行 ID（例 `A-f9fdaf-1`）で対応する。応答なしでは証拠が届かないので、RADIUS 側は試行 ID の代わりに nonce の先頭（端末の「nonce受信」の事象と同じ値）で対応付ける。
+- 最終 Accept 直前の再確認が拒否に変える経路は、TEAP が内側の拒否で先に失敗させるため、この試験では通らなかった（防護の動作は未試験）。
+- `teap_compat=freeradius` を指定した端末でも正常ケースが成功した（`teap-compat/`。内側方式が MSK/EMSK を出さないので、鍵導出の差が出ない）。
+
+### T13 接続時間（各 20 回、端末 A）
+
+この版（`att`）の区間:
+
+| 区間 | 計測点 | 試行数 | 中央値 ms | 最大 ms |
+| --- | --- | --- | --- | --- |
+| 証明書認証の開始から完了まで（TEAP 開始 → トンネル内 Identity と CN の認可） | RADIUS | 20 | 11.8 | 31.1 |
+| 端末のダミー証拠生成時間（ダミー。TPM の時間ではない） | 端末 A | 20 | 0.000 | 0.001 |
+| RADIUS の nonce 送信 → 証拠受信 | RADIUS | 20 | 1.1 | 4.0 |
+| Verifier の検証時間（ダミー） | RADIUS | 20 | 0.003 | 0.019 |
+| 判定 → 最終 EAP 結果（Access-Accept）を返すまで | RADIUS | 20 | 1.5 | 5.4 |
+| 認可 → nonce 送信（nonce の発行） | RADIUS | 20 | 0.048 | 0.240 |
+| EAPOL-Start 受信 → ポート開通 | Switch | 20 | 39.2 | 66.5 |
+| EAPOL-Start 送信 → EAP-Success 受信 | 端末 A（probe） | 20 | 40.0 | 66.0 |
+| EAPOL-Start 送信 → MKA/SA 成立（最初の MACsec 受信） | 端末 A（probe） | 20 | 5365.1 | 6458.6 |
+| EAPOL-Start 送信 → 最初の双方向通信（MACsec 経由の Echo 応答） | 端末 A（probe） | 20 | 5365.8 | 6459.4 |
+
+端末の `段階=計測` と RADIUS の `attest-timing` 行の試行 ID は、20 試行すべてで一致した。
+
+`baseline-v0.2.3`（`base`）との比較（同じ方法で各 20 回、全試行が最初の双方向通信まで到達）:
+
+| 区間 | att 中央値 ms | base 中央値 ms | 差（中央値） ms | att 最大 ms | base 最大 ms |
+| --- | --- | --- | --- | --- | --- |
+| EAPOL-Start 送信 → EAP-Success 受信（EAP 全体、端末） | 40.0 | 33.1 | +6.8 | 66.0 | 63.1 |
+| EAPOL-Start 受信 → ポート開通（Switch） | 39.2 | 32.9 | +6.4 | 66.5 | 62.8 |
+| EAP-Success 受信 → 最初の MKPDU 送信 | 2473.1 | 2499.0 | −25.9 | 3916.4 | 3978.1 |
+| EAP-Success 受信 → MKA/SA 成立（最初の MACsec 受信） | 5322.0 | 5382.0 | −60.1 | 6412.3 | 6457.6 |
+| EAPOL-Start 送信 → 最初の双方向通信 | 5365.8 | 5427.2 | −61.4 | 6459.4 | 6513.8 |
+
+- **接続全体の差**: 最初の双方向通信までの中央値の差は −61 ms で、増えていない。接続全体は MKA の段階（EAP 成功から SA 成立まで約 3.3〜6.5 秒）が支配し、その揺らぎ（MKA の hello 間隔 2 秒による）が EAP の差より 2 桁大きいので、20 回ではこの差は揺らぎの範囲。EAP の段階は中央値で +6.8 ms（ポート開通は +6.4 ms）増えた。
+- **追加した処理の内訳**（この版、中央値）: nonce の発行 0.048 ms、nonce 送信 → 証拠受信 1.1 ms（Switch 経由の往復 1 回。うち端末のダミー証拠生成 0.000 ms、端末内の処理 0.038 ms）、Verifier の検証 0.003 ms、判定 → 最終結果 1.5 ms（TEAP の Crypto-Binding と Result の往復）。合計約 2.7 ms。EAP 段階の差 +6.8 ms の残り（約 4 ms）は、方式を EAP-TLS（TLS 1.3）から EAP-TEAP（TLS 1.2）に変えたことによる往復の増加（TLS 1.2 のハンドシェイク、トンネル内の Identity の往復）と見ている（区間を分けて測ってはいない）。
+- ダミーの生成・検証の時間（µs 以下）は、実 TPM の Quote 生成（TPM の署名を含む）とは比べられない。swtpm・実 TPM に差し替えた後に測り直す。
+
+### T01〜T04 の回帰確認（この版）
+
+| ID | 結果 |
+| --- | --- |
+| T01〜T03 | 判定 19 行すべて合格（ほかに T03 の「注入なしの窓」1 行は記録）。結果表の方式の行は `EAP-TEAP` |
+| T04 C1〜C6 | すべて合格（30 行）。証明書の検証失敗（C1・C2）は TEAP の外側 TLS で RADIUS が拒否し（`eap_teap: (TLS) … unable to get local issuer certificate`／`certificate has expired`）、CN の不一致（C3）・登録外（C6）は Verifier の `authz` 行で拒否してアテステーションを行わない。端末側の失敗（C4・C5）は baseline と同じ |
+
+T04 の 1 回目は、C1 の「MKA/SA」が不合格（端末 A の送信に MKPDU 1 件）だった。捕捉の時刻から、C1 の端末の起動より前に、T03 から接続したままだった前の端末 A のプロセス（`sup_start` が止めた）が終了時に送ったものと分かった。試験スクリプトを、捕捉の前に前の端末を止めるように直して T04 を再実施した。結果は再実施の分。1 回目の記録は `t04-first/` に残した。
+
+秘密の照合: 証跡を実際の秘密値（CAK、CKN、RADIUS 共有秘密、秘密鍵の本体）と照合し、一致 0 件（`tests/qemu4/secret-scan.sh`、`tests/check-secrets.sh`）。EAP の鍵素材（EAP-MSK、MS-MPPE 鍵）と SAK の値は、どのログにも出ていない。
+
+## 9. 既知の問題と未実施の項目
 
 - **Switch の RADIUS 件数の持ち越し（既知の集計不具合）**: Switch のイベントログ「802.1X 認証」の「要求・応答・再送の件数」は、認証の成功・失敗の時にだけ 0 に戻す。RADIUS の応答がなくタイムアウトした試行の件数は、次の認証の行に持ち越される（例: T06 の復帰時、`要求 7 件、応答 6 件、再送 3 件`）。判定には使っていない。未修正。
+- **ダミーアテステーションの未検証事項（`feature/tpm-attestation`）**: swtpm・物理 TPM・実 Quote、PCR と IMA ログの検証、開通後の再アテステーションは対象外。最終 Accept 直前の再確認（TEAP より後の防護）が拒否に変える経路は T12 では通らない。過去の証拠そのものの再提示、構成 A・B の実機での T12・T13 は未実施。T13 の比較の Switch はこの版の `rd-switch`（計測ログだけの差）。
 - **T06 の復帰**: RADIUS 復旧直後の初回接続が失敗する（4 章）。原因の切り分けと、仕様として許すかの判断が残る。
 - **未実施**: 構成 A（商用 Switch）、構成 B の実機（物理 NIC と LAN ケーブル）。ケーブルを抜いたときの認可の扱い、NIC ドライバの影響は、QEMU では確かめていない（R2 は QEMU のリンク断で模擬した）。T08〜T10 も QEMU の virtio NIC（MACsec の offload なし）でだけ確かめた。物理 NIC での MACsec offload、商用 Switch を通した改変・再提示は未検証。T09 の改変は Linux Switch の中で行ったもので、ケーブルの上や NIC の中での改変ではない。SAK の世代交代は T11 で 1 回（鍵サーバーの送信 PN を契機）だけ確かめた。7 章の T11 の範囲に挙げた更新の契機と、CAK/CKN の切り替えは後続の試験。
 - **T11 の観測不足**: (1) 対照の再接続の B→A の通信断の時間（ping が古い MACsec IF に結び付いていたため）。(2) SA の設定・切り替え・退役の時刻は、組み込み wpa_supplicant のログになく、0.2 秒ごとの `ip macsec show` で求めたので、0.2 秒より細かい順序（受信 SA を入れてから送信を切り替えるまで等）は回線上の捕捉からの推定にとどまる。(3) `Peer LPN exhaustion`（相手の PN による更新）は観測していない。

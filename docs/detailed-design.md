@@ -2,8 +2,8 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | `baseline-v0.2.3`（実装は `baseline-v0.2.1` と同じ。`baseline-v0.2.2` で MACsec の追加検査 T08〜T10 の観測方法を、`baseline-v0.2.3` で T09 の Switch の中継点での改変と T11 の SAK の世代交代の観測方法を足した。`baseline-v0.2.1` は `baseline-v0.2.0` に試験判定用の事象ログを足した版。認証・認可・鍵処理の方針は同じ） |
-| 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[テスト仕様書](test-spec.md)（T01〜T11 の判定基準）、[検査結果](test-results.md) |
+| 版 | `feature/tpm-attestation`（`baseline-v0.2.3` から分岐。初回接続時のダミーアテステーションを足した。実装は [13 章](#13-ダミーアテステーションfeaturetpm-attestation)。1〜12 章は `baseline-v0.2.3` の記述で、この版で変わる箇所は 13 章を優先する）。以前の版: `baseline-v0.2.3`（実装は `baseline-v0.2.1` と同じ。`baseline-v0.2.2` で MACsec の追加検査 T08〜T10 の観測方法を、`baseline-v0.2.3` で T09 の Switch の中継点での改変と T11 の SAK の世代交代の観測方法を足した。`baseline-v0.2.1` は `baseline-v0.2.0` に試験判定用の事象ログを足した版。認証・認可・鍵処理の方針は同じ） |
+| 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[テスト仕様書](test-spec.md)（T01〜T13 の判定基準）、[検査結果](test-results.md) |
 | 対象 | `src/common/`、`src/supplicant/`、`src/switch/`、`src/radius/` の C ソース、Makefile、設定例・テンプレート・raddb、`src/common/mkdist.sh`、ルートの `Makefile`、`scripts/pki.sh`、`tests/` |
 
 この文書は、基本設計の振る舞いを内部でどう実現するかを、現行コードを追える粒度で書く。対象はモジュール分割、主要関数、データ、処理の流れ、異常時の処理、資源と秘密の扱い、ビルド成果物と実機に配備したときのパス解決。処理の根拠には `ファイル: 関数名` の形でソースを示す。OSS の関数は、採用版のソースで確認した名前を書く。
@@ -583,5 +583,84 @@ T03 では、次の3つを別々の確認として判定する: 端末自身の�
 | ビルド機の追加依存 | RUNPATH の書き換えに `patchelf` を使う（実機では不要） |
 | 物理 NIC の扱い | 試験用 NIC の NetworkManager 管理外し、IPv6 の自動送信、オフロードは OS 側の設定。`rd-supplicant` と `rd-switch` は NIC の存在だけを確かめる |
 | リンクダウン時の認可 | ケーブルを抜いたときのポートの認可は、組み込み hostapd（wired ドライバ）のリンク状態の扱いによる。netns では試験しておらず、物理機での観測項目とする |
+
+## 13. ダミーアテステーション（`feature/tpm-attestation`）
+
+外から見た振る舞いは[基本設計書 13 章](basic-design.md#13-初回接続時のダミーアテステーションfeaturetpm-attestation)。ここでは実装を書く。アテステーションは**ダミー**で、TPM・swtpm・Quote・PCR・IMA は使わない。
+
+### 13.1 追加・変更したファイル
+
+| 役割 | ファイル | 内容 |
+| --- | --- | --- |
+| 共通 | `src/common/rd_attest_proto.h` | 内側 EAP 方式 `RDATTEST` の定数（EAP 種別 255、ヘッダ、操作、TLV、証拠の形式） |
+| 共通 | `src/common/rd_common.{h,c}` | `rd_mono_us()`（`CLOCK_MONOTONIC` の µs）を追加 |
+| 端末 | `src/supplicant/attest_peer.{h,c}` | wpa_supplicant の EAP ピア方式 `RDATTEST`（`eap_peer_method_alloc` → `eap_peer_method_register`）。TEAP の内側方式として動く |
+| 端末 | `src/supplicant/attest_evidence.h`、`evidence_dummy.c` | 証拠生成のインターフェース（`struct rd_evidence_producer`）とダミーの生成処理 |
+| 端末 | `src/supplicant/main.c` | 方式の登録、設定（`attestation`、`attest_measurement`、`attest_fault`、`teap_compat`）、試行 ID、計測、事象ログ。段階名を `EAP-TLS` から `EAP-TEAP` に変えた |
+| 端末 | `src/supplicant/templates/auth.conf`、`wpa_supplicant.config` | `eap=TEAP`、`phase1`（TLS 1.2 のみ、`@TEAP_COMPAT@`）、`phase2="auth=RDATTEST"`。`CONFIG_EAP_TEAP=y` |
+| RADIUS | `src/radius/verifier.{h,c}` | Verifier（実行ファイルに組み込み）。登録ファイル、セッション表、nonce、照合、期限の監視スレッド、`decisions.log` への記録、計測 |
+| RADIUS | `src/radius/rlm_rd_attest.c` | FreeRADIUS のモジュール（`lib/rlm_rd_attest.so`）。`mode = outer` と `mode = inner` の 2 つのインスタンス |
+| RADIUS | `src/radius/raddb/mods-enabled/eap`、`rd_attest`、`sites-enabled/rd_lab`、`mods-enabled/linelog` | TEAP（TLS 1.2）、モジュールのインスタンス、外側の post-auth とトンネル内の仮想サーバー `rd-attest-inner`。`check-eap-tls` と `rd_lab_authz` は使わなくなった（認可は Verifier が行い `authz` 行を書く） |
+| RADIUS | `src/radius/main.c`、`Makefile`、`etc/radius.conf.example`、`etc/attest-registry.conf` | Verifier の起動と停止、`FR_MODULES` に `rlm_eap_teap` を追加し `rlm_eap_tls` を外した、モジュールのビルドと同梱、設定 `attest_registry`・`attest_timeout` |
+| Switch | `src/switch/main.c` | EAPOL-Start 受信の単調時刻（hostapd の DEBUG 水準のログ "received EAPOL-Start from STA" から）と、ポート認可・認証成功の事象への経過時間の追記。転送と認可の処理は変えていない |
+| 試験 | `tests/qemu4/t12.sh`、`t13.sh`、`t13-summary.py`、`probe-connect.py` | T12（機能）、T13（計測と集計）、端末側の観測プログラム |
+
+### 13.2 内側 EAP 方式 `RDATTEST` の形式
+
+EAP 種別 255（RFC 3748 の Experimental）。TEAP の EAP-Payload TLV に入る、通常の EAP-Request/Response。
+
+```
+EAP ヘッダ（code, id, length）| type=255 | "RDAT" | ver=1 | op | TLV...
+TLV = type（1 バイト）| length（2 バイト、ビッグエンディアン）| value
+op: 1 = CHALLENGE（Verifier → 端末）、2 = EVIDENCE（端末 → Verifier）
+```
+
+| TLV | 値 | 方向 |
+| --- | --- | --- |
+| 1 NONCE | 32 バイト。CHALLENGE では発行した nonce、EVIDENCE ではダミー証拠の nonce の写し | 両方 |
+| 2 SESSION | 8 バイト。Verifier が発行し、端末はそのまま返す | 両方 |
+| 3 FORMAT | 1 バイト。1 = DUMMY（2 = TPM2_QUOTE は予約） | EVIDENCE |
+| 4 PRODUCER | 生成処理の名前（`dummy`） | EVIDENCE |
+| 5 TRIAL | 試行 ID（ノードをまたぐ記録の対応付け用） | EVIDENCE |
+| 6 MEASUREMENT | 32 バイト。試験用の計測値 | EVIDENCE |
+| 7 GEN_US | 4 バイト。端末で測った証拠生成時間（µs、参考） | EVIDENCE |
+| 16〜18 | `QUOTE_ATTEST`、`QUOTE_SIG`、`PCR_SELECT`（swtpm に差し替えるときの予約） | — |
+
+### 13.3 端末（rd-supplicant）
+
+- `main`: `wpa_msg_register_cb` の後に `rd_attest_peer_register(&st.attest)` で方式を登録する。生成処理は `rd_evidence_dummy(st.measurement)`。`attest_measurement` は必須（16 進 64 桁）。
+- `attest_peer.c: attest_process`: CHALLENGE を検査し（マジック、版、操作、NONCE と SESSION の長さ）、`on_challenge` で受信時刻と nonce の先頭 8 バイトを記録する。`no_response` なら `mute` して失敗で終える。`bad_nonce` なら nonce の写しの 1 バイト目を反転する。SESSION・FORMAT・PRODUCER・TRIAL を詰め、`producer->generate`（前後を `rd_mono_us` で計測）、GEN_US を足して EAP-Response を返す。決定は `METHOD_DONE`／`DECISION_COND_SUCC`（最終判断は TEAP の Result に任せる）。
+- `no_response` の実現: 認証用インターフェース（`struct wpa_supplicant`）の L2 送信を止める（`st.auth->l2` を退避して NULL にする。`wpa_ether_send` は `l2` がないと送らない）。切断時（`do_disconnect` の最初）に戻す。試験専用。
+- 事象: `段階=EAP-TEAP 結果=方式選択`（`CTRL-EVENT-EAP-METHOD`）、`段階=アテステーション（ダミー） 結果=nonce受信／証拠送信／証拠なし`、`段階=EAP-TEAP 結果=成功／失敗／タイムアウト`、`段階=計測`（SA 成立・失敗時。接続操作、方式選択、nonce 受信、証拠送信、最終結果、KaY 起動、SA 成立の単調時刻と差）。すべて試行 ID 付き。
+- MKA の開始条件（自端末の最終 EAP 成功の後）と事前共有 CAK/CKN は `baseline-v0.2.3` と同じ。
+
+### 13.4 RADIUS（rd-radius、Verifier と rlm_rd_attest）
+
+処理の流れ（`src/radius/raddb/sites-enabled/rd_lab`）:
+
+| 要求 | 仮想サーバー・節 | 処理 |
+| --- | --- | --- |
+| 外側の各 Access-Request | `rd_lab` authorize の `rd_attest_outer` | EAP-Response/Identity で端末のセッションを初期化し EAP 開始時刻を記録。TEAP（種別 55）の最初の応答で TEAP 開始時刻を記録（`rd_verifier_outer_request`） |
+| トンネル内の Identity | `rd-attest-inner` の `rd_attest`（authorize で `Auth-Type := rd_attest`、authenticate で処理） | 外側の要求（`request->parent`）から `TLS-Client-Cert-Common-Name`・発行者・有効期限・シリアルを読み、`rd_verifier_begin` で認可（`authz` 行）と nonce の発行。EAP-Request（CHALLENGE）を Access-Challenge で返す |
+| 外側の Access-Challenge | `rd_lab` の `Post-Auth-Type Challenge` | nonce を載せた Challenge の送信時刻を記録（`rd_verifier_outer_challenge`） |
+| トンネル内の EVIDENCE | `rd-attest-inner` | `rd_verifier_evidence` で照合（`attest` 行）。OK: EAP-MSK（64 バイトの 0。方式は鍵を導出しない）と EAP-Success を入れた Access-Accept。NG: EAP-Failure と Access-Reject |
+| 外側の最終応答 | `rd_lab` の post-auth と `Post-Auth-Type REJECT` | `rd_verifier_outer_final`: Accept なら証明書の認可とアテステーションの両方が OK かを確かめ、満たさなければ拒否に変える（EAP-Failure に置き換え、MS-MPPE 鍵・EAP-MSK・EAP-EMSK を消す）。区間の計測を `attest-timing` 行に書き、セッションの判定を消す（次の接続に持ち越さない） |
+
+- セッション表: Calling-Station-Id ごと（最大 64）。FreeRADIUS のスレッドプールから呼ばれるので mutex で守る。
+- 期限: 監視スレッドが 0.2 秒ごとに見て、nonce 発行から `attest_timeout` 秒たっても証拠がない端末を NG（応答なし）にする。応答なしの端末からは外側の要求が来ないので、最終応答（Accept）は作られない。
+- nonce と session は `getrandom`。比較は長さ一定の時間で行う（値は秘密ではない）。
+- `decisions.log` の行: `authz`、`attest`、`attest-timing`（Verifier が書く）、`accept`、`reject`（`linelog` が書く）。行頭の形 `<時刻> <種類> user=… calling=…` は baseline と同じ。
+- `rlm_rd_attest.so` は実行ファイルが公開する Verifier の関数（`-export-dynamic`）を使う。`rd-radius` 以外のプロセスでは読み込めない。
+
+### 13.5 時間の記録と対応付け
+
+| 記録 | ノード | 内容 |
+| --- | --- | --- |
+| 端末の `段階=計測` | 端末 | 単調時刻（`mono_us`）と区間（ms）。試行 ID |
+| `attest-timing` 行 | RADIUS | EAP開始→TEAP開始、証明書認証（TEAP開始→内側Identityと認可）、認可→nonce送信、nonce送信→証拠受信、検証、判定→最終結果、EAP開始→最終結果、端末申告のダミー証拠生成。試行 ID |
+| ポート認可の事象 | Switch | EAPOL-Start 受信からの経過（Switch の単調時計） |
+| `probe-connect.py` の JSON | 端末 A | EAPOL-Start 送信、EAP-Success 受信、最初の MKPDU、最初の MACsec 送受信、最初の Echo 応答の単調時刻と実時刻 |
+
+区間はすべて同じノードの単調時計の差。各ノードの実時刻は chrony で同期している（QEMU 4 台では、推定のずれは各 0.3 ms 未満、chrony の誤差の上限は ±10〜16 ms）。実時刻は記録の対応付けにだけ使い、ノード間の区間の計算と、数 ms 差の順序の判断には使わない。ノード間の順序は因果（Verifier の OK → Access-Accept → ポート認可）で確かめる。
 
 [基本設計書](basic-design.md) · [テスト仕様書](test-spec.md) · [README](../README.md)

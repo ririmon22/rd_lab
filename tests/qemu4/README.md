@@ -1,6 +1,6 @@
-# QEMU 4 台による T01〜T07
+# QEMU 4 台による T01〜T13
 
-構成 B（Linux 4 台）を QEMU/KVM の仮想機 4 台で模して、[テスト仕様書](../../docs/test-spec.md)の T01〜T07 を行うスクリプト。結果は[検査結果](../../docs/test-results.md)にまとめた。物理 NIC・LAN ケーブル・商用 Switch の試験の代わりにはならない。
+構成 B（Linux 4 台）を QEMU/KVM の仮想機 4 台で模して、[テスト仕様書](../../docs/test-spec.md)の T01〜T13 を行うスクリプト。結果は[検査結果](../../docs/test-results.md)にまとめた。物理 NIC・LAN ケーブル・商用 Switch の試験の代わりにはならない。
 
 | 機体 | 試験用 NIC | 役割 |
 | --- | --- | --- |
@@ -42,6 +42,12 @@ tests/qemu4/t07.sh; tests/qemu4/t07-st05.sh            # ST-05 は端末 A を�
 V021=<T02・T07 の証跡ディレクトリ> tests/qemu4/t08-10.sh   # T08・T10（T08 は V021 の T02・T07 の証跡も集計する）。T09_A=1 で v0.2.2 の T09（A 側で改変）も
 tests/qemu4/t09s.sh                                     # T09: Switch の中継点（ens4→ens5 の bridge の forward フック）で改変
 tests/qemu4/t11.sh                                      # T11: 接続中の SAK 世代交代と、対照の再接続（DUR=記録の秒数、既定 40）
+# feature/tpm-attestation（ダミーアテステーション）の配布物で:
+tests/qemu4/t12.sh                                      # T12: 正常・期待値不一致・nonce 不一致・応答なし（各ケースの後に正規の設定で復帰）
+LABEL=att N=20 tests/qemu4/t13.sh                       # T13: 接続時間の計測（この版）
+# baseline-v0.2.3 の rd-supplicant・rd-radius（と、この版の rd-switch）を deploy.sh で置いてから:
+EAPM=EAP-TLS LABEL=base N=20 tests/qemu4/t13.sh         # T13: 比較の基準
+python3 -I tests/qemu4/t13-summary.py $E/T13-att.jsonl $E/T13-base.jsonl   # 区間ごとの試行数・中央値・最大値と差
 tests/qemu4/secret-scan.sh $E                           # 証跡に秘密の値がないことを確かめる（件数だけ出す）
 tests/qemu4/lab.sh down
 ```
@@ -51,4 +57,7 @@ tests/qemu4/lab.sh down
 - T10（と `T09_A=1` の T09）は `macsec-frames.py` を端末 A の `/var/tmp` に一時的に置いて送信に使い、終了時に消す。`T09_A=1` の T09 の準備では、端末 B のアクセス NIC の ingress に一時的な nftables のルール（0x88E5 を破棄）を置き、改変フレームを送る前に消す。
 - `t09s.sh` は、Switch に試験用のテーブル `bridge rdlab_t09s`（priority 50）を変種ごとに置いて消し、消えたことと計数を記録する。比較は `macsec-frames.py diff`。
 - `t11.sh` は、鍵サーバー（端末 A）の送信 SA の次の PN を `ip macsec set … pn 3221225728` で進めて、OSS の PN 枯渇による SAK の更新を起こす（ソフトウェアは変えない）。両端の `ip macsec show` を 0.2 秒ごとに記録し（`macsec-frames.py trace`）、連続 ping（`pingstat`）、Switch の捕捉（`an`）、OSS ログ（sudo で読む）、事象ログを `T11-timeline.txt` に時刻順に並べる。SAK の値は記録しない（`ip macsec show` の `key` は鍵識別子）。ゲストのカーネルは `macsec` モジュールのある版にそろえ、自動更新は止めておく（T08〜T10 の前に、端末 B で自動更新が macsec モジュールのないカーネルを入れていた）。
+- `t12.sh` は、ケースごとに RADIUS と Switch を起動し直す（hostapd の認証失敗後の待ち時間 quietPeriod を持ち越さない）。NG のケースは端末 A を `attest_measurement=<登録外の値>`、`attest_fault=bad_nonce`、`attest_fault=no_response` の上書きで起動する。判定はすべてダミーアテステーション。
+- `t13.sh` は、端末 A に `probe-connect.py` を `/var/tmp` に一時的に置き、各試行の接続操作の直前に起動する（EAPOL-Start、EAP-Success、MKPDU、MACsec、MACsec 経由の Echo 応答の単調時刻を JSON で出す。フレームの中身は記録しない）。端末の `段階=計測`、RADIUS の `attest-timing` 行、Switch のポート認可の事象（EAPOL-Start からの経過）と合わせて `$E/T13-<LABEL>.jsonl` に 1 行ずつ書く。ダミーの時間は実 TPM の処理時間ではない。
+- 結果表の方式の行名は `EAPM`（既定 `EAP-TEAP`。baseline の配布物では `EAPM=EAP-TLS`）。
 - 各スクリプトは `$E/results.md` に 1 行ずつ追記し、各役割のログ（`collect`）、`switch-observe.sh` の差分、パケット捕捉を `$E` に残す。

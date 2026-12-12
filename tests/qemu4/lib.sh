@@ -4,6 +4,8 @@ G=${RD_VM_DIR:-$HOME/.local/share/rd-lab-vm/guests}
 Q=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)   # このスクリプト群のディレクトリ
 : "${E:?set E (evidence dir)}"
 mkdir -p "$E"
+# 認証方式の表示名（結果表の行名）。baseline-v0.2.x の配布物を試すときは EAPM=EAP-TLS。
+EAPM=${EAPM:-EAP-TEAP}
 on() { local g=$1; shift; "$G/ssh-$g" "$@"; }
 ts() { date -u +%H:%M:%S; }
 log() { printf '%s %s\n' "$(ts)" "$*" | tee -a "$E/harness.log" >&2; }

@@ -52,6 +52,8 @@ struct port {
 	char trigger[160];
 	char sta[18];
 	unsigned int rad_sent, rad_recv, rad_resent;
+	/* 時間計測: 直近の EAPOL-Start 受信（単調時計 rd_mono_us()、0 なら未受信）。 */
+	long long t_start;
 };
 
 static struct {
@@ -285,7 +287,8 @@ static void on_sta_authorized(void *ctx, const u8 *addr, int authorized,
 			os_snprintf(p->sta, sizeof(p->sta), MACSTR, MAC2STR(addr));
 			/* 認可の通知は 802.1X の認証成功（Access-Accept）でだけ来る。 */
 			rd_event("switch", "ポート認可", port_target(p, tg, sizeof(tg)),
-				 "認可（開）", "契機=802.1X 認証成功（RADIUS Access-Accept）");
+				 "認可（開）", "契機=802.1X 認証成功（RADIUS Access-Accept）。EAPOL-Start 受信から %.1f ms（単調時計。-1 は Start を見ていない）",
+				 p->t_start ? (rd_mono_us() - p->t_start) / 1000.0 : -1.0);
 			p->trigger[0] = '\0';
 		} else if (!p->open) {
 			rd_log("switch", "port %s authorized but could not be opened",
@@ -298,6 +301,7 @@ static void on_sta_authorized(void *ctx, const u8 *addr, int authorized,
 			p->authorized--;
 		if (p->authorized == 0 && p->open) {
 			port_close(p);
+			p->t_start = 0;
 			rd_log("switch", "port %s unauthorized (station " MACSTR
 			       ") -> closed", p->name, MAC2STR(addr));
 			os_snprintf(p->sta, sizeof(p->sta), MACSTR, MAC2STR(addr));
@@ -368,14 +372,20 @@ static void classify(struct port *p, const u8 *addr, unsigned int module,
 		}
 		return;
 	}
-	if (os_strcmp(txt, "received EAPOL-Logoff from STA") == 0) {
+	if (os_strcmp(txt, "received EAPOL-Start from STA") == 0) {
+		/* DEBUG 水準の記録。ポートが閉じている間の最初の Start だけを起点にする。 */
+		if (!p->open && !p->t_start)
+			p->t_start = rd_mono_us();
+	} else if (os_strcmp(txt, "received EAPOL-Logoff from STA") == 0) {
 		os_strlcpy(p->trigger, "端末からの EAPOL-Logoff", sizeof(p->trigger));
 		rd_event("switch", "802.1X", port_target(p, tg, sizeof(tg)),
 			 "EAPOL-Logoff受信", "端末が切断を通知");
 	} else if (os_strncmp(txt, "authenticated - EAP type", 24) == 0) {
 		rd_event("switch", "802.1X 認証", port_target(p, tg, sizeof(tg)),
-			 "成功", "RADIUS Access-Accept。要求 %u 件、応答 %u 件、再送 %u 件",
-			 p->rad_sent, p->rad_recv, p->rad_resent);
+			 "成功", "RADIUS Access-Accept。要求 %u 件、応答 %u 件、再送 %u 件。EAPOL-Start 受信から %.1f ms（単調時計）",
+			 p->rad_sent, p->rad_recv, p->rad_resent,
+			 p->t_start ? (rd_mono_us() - p->t_start) / 1000.0 : -1.0);
+		p->t_start = 0;
 		p->rad_sent = p->rad_recv = p->rad_resent = 0;
 	} else if (os_strncmp(txt, "authentication failed - EAP type", 32) == 0) {
 		os_strlcpy(p->trigger, "認証の失敗", sizeof(p->trigger));
@@ -385,6 +395,7 @@ static void classify(struct port *p, const u8 *addr, unsigned int module,
 			 "RADIUS の応答なし", p->rad_sent, p->rad_recv,
 			 p->rad_resent);
 		p->rad_sent = p->rad_recv = p->rad_resent = 0;
+		p->t_start = 0;
 	} else if (os_strncmp(txt, "deauthenticated due to ", 23) == 0) {
 		/* Logoff による削除なら、Logoff を契機として残す。 */
 		if (os_strstr(p->trigger, "EAPOL-Logoff") &&

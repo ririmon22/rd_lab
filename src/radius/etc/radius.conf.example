@@ -12,3 +12,8 @@ bundle=/etc/rd_lab/secrets/radius
 run_dir=/run/rd_lab/radius
 log_dir=/var/log/rd_lab
 # raddb、libdir、dictdir は省略時、配布物の raddb/、lib/、share/freeradius/。
+# Verifier（ダミーアテステーション）。attest_registry は端末ごとの期待値（試験用
+# の計測値、秘密ではない）。省略時は配布物の etc/attest-registry.conf。
+# attest_timeout は nonce 送信から証拠受信までの期限（秒）。
+#attest_registry=/etc/rd_lab/attest-registry.conf
+attest_timeout=10

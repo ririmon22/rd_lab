@@ -254,6 +254,14 @@ void rd_now(char *buf, size_t len)
 	snprintf(buf, len, "%s.%06ld", t, (long) tv.tv_usec);
 }
 
+long long rd_mono_us(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long) ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
+}
+
 void rd_stamp(char *buf, size_t len)
 {
 	time_t now = time(NULL);

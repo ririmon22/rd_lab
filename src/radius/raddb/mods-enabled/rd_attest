@@ -1,0 +1,11 @@
+# rd_lab の Verifier（rd-radius に組み込み、ダミーアテステーション）を接続処理に
+# つなぐモジュール（lib/rlm_rd_attest.so）。
+#   rd_attest_outer: 外側（sites-enabled/rd_lab）。計測と、最終 Accept 前の確認。
+#   rd_attest:       TEAP の内側（rd-attest-inner）。証明書の認可、nonce、照合。
+# 期待値の登録と期限は rd-radius の設定（attest_registry、attest_timeout）。
+rd_attest rd_attest_outer {
+    mode = outer
+}
+rd_attest {
+    mode = inner
+}

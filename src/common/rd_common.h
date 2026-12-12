@@ -57,6 +57,12 @@ void rd_event(const char *tag, const char *stage, const char *target,
 	      const char *result, const char *fmt, ...)
 	__attribute__((format(printf, 5, 6)));
 void rd_now(char *buf, size_t len);
+/*
+ * 単調時計（CLOCK_MONOTONIC）のマイクロ秒。同じ機体の中の経過時間の計測に
+ * だけ使う（壁時計の調整の影響を受けない）。機体をまたぐ対応づけは、事象
+ * ログの壁時計の時刻と試行 ID で行う。
+ */
+long long rd_mono_us(void);
 void rd_stamp(char *buf, size_t len); /* 形式 YYYYmmddTHHMMSS */
 
 /* 秘密ファイル: 存在し、空でなく、group/world から読めないこと。 */

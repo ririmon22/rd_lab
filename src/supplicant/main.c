@@ -4,11 +4,17 @@
  * wpa_supplicant 2.12 をこのプロセスに組み込む（main.o を除いたオブジェクト
  * をリンクする。src/supplicant/Makefile を参照）。2つの wpa_supplicant
  * インターフェースが1つの wpa_global と1つの eloop を共有する:
- *   - "auth": wired ドライバ。アクセスポート上の IEEE 802.1X EAP-TLS（TLS 1.3）
+ *   - "auth": wired ドライバ。アクセスポート上の IEEE 802.1X EAP-TEAP（RFC 7170）。
+ *             同じ外側 EAP セッションの中で、TLS トンネルの確立と証明書認証
+ *             （クライアント証明書、TLS 1.2）→ トンネル内の内側 EAP 方式
+ *             RDATTEST（attest_peer.c。ダミーアテステーション）→ 最終の EAP
+ *             判定、の順に進む。
  *   - "kay":  macsec_linux ドライバ。事前共有 CAK/CKN による標準 MKA。
  *             自端末の最終 EAP 成功後にだけ追加する。
- * EAP-TLS、MKA と暗号処理はすべて wpa_supplicant/OpenSSL が行い、MACsec の
- * データ保護は Linux カーネルが行う。wpa_ctrl も外部コマンドも使わない。
+ * TEAP、MKA と暗号処理はすべて wpa_supplicant/OpenSSL が行い、MACsec の
+ * データ保護は Linux カーネルが行う。rd_lab が足すのは内側方式 RDATTEST と
+ * ダミーの証拠生成処理（evidence_dummy.c）だけ。wpa_ctrl も外部コマンドも
+ * 使わない。
  *
  * 操作者向けのインターフェースは対話メニュー（標準入力）だけ:
  *   1 接続、2 状態、3 切断（EAPOL-Logoff）、4 再接続、0 終了
@@ -37,6 +43,8 @@
 #include "pae/ieee802_1x_kay_i.h"
 
 #include "rd_common.h"
+#include "rd_attest_proto.h"
+#include "attest_peer.h"
 
 static struct {
 	struct wpa_global *global;
@@ -64,6 +72,17 @@ static struct {
 	char eap_reason[400];     /* 最後に取得できた EAP-TLS の失敗理由 */
 	struct os_reltime kay_time;
 	bool mka_timeout_logged;
+	/* アテステーション（ダミー）と時間計測。単調時計 rd_mono_us() の値。 */
+	struct rd_attest_peer_ops attest;
+	uint8_t measurement[RD_ATTEST_MEASUREMENT_LEN]; /* 試験用の計測値 */
+	char trial[RD_ATTEST_TRIAL_MAX];  /* 試行 ID: <identity>-<起動ごとの 6 桁>-<回数> */
+	char boot_tag[8];
+	unsigned int trial_seq;
+	char nonce_hint[20];               /* nonce の先頭 8 バイト（16 進。秘密ではない） */
+	struct l2_packet_data *muted_l2;   /* no_response の故障注入で外した L2 送信 */
+	long long t_connect, t_method, t_nonce, t_evidence, gen_us, t_result,
+		t_kay, t_sa;
+	bool timing_logged;
 } st;
 
 /* MKA の対向待ちを「タイムアウト」として記録するまでの秒数（記録だけで、動作は変えない）。 */
@@ -282,6 +301,8 @@ static int count_in_file(const char *file, const char *needle)
 	return n;
 }
 
+static void log_timing(const char *outcome);
+
 /* MKA・SA の状態が変わったときだけ事象ログを出す（フレームごとには出さない）。 */
 static struct sa_view mka_last;
 
@@ -314,6 +335,10 @@ static void mka_observe(void)
 		mka_last = v;
 	}
 	if (v.tx_on > 0 && v.rx_on > 0) {
+		if (!st.t_sa) {
+			st.t_sa = rd_mono_us();
+			log_timing("接続完了（SA成立）");
+		}
 		st.mka_timeout_logged = false;
 		return;
 	}
@@ -384,16 +409,110 @@ static struct wpa_supplicant * add_iface(const char *driver,
 	return wpa_s;
 }
 
+/* ------------------------------------------------------------ アテステーション（ダミー） */
+
+static const char * attest_trial(void)
+{
+	return st.trial;
+}
+
+static double ms(long long from, long long to)
+{
+	return from && to ? (double) (to - from) / 1000.0 : -1.0;
+}
+
+static void attest_on_challenge(const uint8_t *nonce, size_t len,
+				const uint8_t *session, long long t_us)
+{
+	size_t i;
+
+	(void) session;
+	st.t_nonce = t_us;
+	for (i = 0; i < len && i < 8; i++)
+		os_snprintf(st.nonce_hint + 2 * i, 3, "%02x", nonce[i]);
+	rd_event(st.tag, "アテステーション（ダミー）", st.target, "nonce受信",
+		 "試行=%s nonce=%s…（%zu バイト）。TLS トンネルと証明書認証の後、トンネル内で受信。TEAP 選択からの経過 %.1f ms（単調時計）",
+		 st.trial, st.nonce_hint, len, ms(st.t_method, t_us));
+}
+
+static void attest_on_evidence(bool sent, long long gen_us, long long t_us,
+			       const char *why)
+{
+	/* 証拠を返さなかった場合は送信時刻を残さない（区間を -1 にする）。 */
+	st.t_evidence = sent ? t_us : 0;
+	st.gen_us = sent ? gen_us : 0;
+	if (sent)
+		rd_event(st.tag, "アテステーション（ダミー）", st.target, "証拠送信",
+			 "試行=%s 生成処理=%s 形式=ダミー 生成時間=%lld µs（ダミーの処理時間で、TPM の時間ではない） nonce=%s… 故障注入=%s",
+			 st.trial, st.attest.producer->name, gen_us,
+			 st.nonce_hint, rd_attest_fault_name(st.attest.fault));
+	else
+		rd_event(st.tag, "アテステーション（ダミー）", st.target, "証拠なし",
+			 "試行=%s %s", st.trial, why ? why : "-");
+}
+
+/* 試験用（no_response）: 自端末の EAPOL 送信を止める。切断時に戻す。 */
+static void attest_mute(void)
+{
+	if (st.auth && st.auth->l2 && !st.muted_l2) {
+		st.muted_l2 = st.auth->l2;
+		st.auth->l2 = NULL;
+		rd_log(st.tag, "test fault no_response: EAPOL transmission muted until disconnect");
+	}
+}
+
+static void attest_unmute(void)
+{
+	if (st.auth && st.muted_l2) {
+		st.auth->l2 = st.muted_l2;
+		st.muted_l2 = NULL;
+	}
+}
+
+static int hex_to_bytes(const char *hex, uint8_t *out, size_t len)
+{
+	size_t i;
+
+	if (!hex || os_strlen(hex) != 2 * len)
+		return -1;
+	for (i = 0; i < len; i++) {
+		int hi = hex2num(hex[2 * i]), lo = hex2num(hex[2 * i + 1]);
+
+		if (hi < 0 || lo < 0)
+			return -1;
+		out[i] = (uint8_t) (hi << 4 | lo);
+	}
+	return 0;
+}
+
+/* 接続 1 回分の時間計測を 1 行にまとめる（単調時計、同じ機体の中の差）。 */
+static void log_timing(const char *outcome)
+{
+	if (st.timing_logged || !st.t_connect)
+		return;
+	st.timing_logged = true;
+	rd_event(st.tag, "計測", st.target, outcome,
+		 "試行=%s 単調時計 ms: 接続操作→TEAP選択=%.1f TEAP選択→nonce受信=%.1f（証明書認証とトンネル内 Identity の往復を含む） ダミー証拠生成=%.3f nonce受信→証拠送信=%.3f 証拠送信→最終EAP結果=%.1f 最終EAP成功→KaY起動=%.1f KaY起動→SA成立=%.1f 接続操作→SA成立=%.1f mono_us: connect=%lld method=%lld nonce=%lld evidence=%lld result=%lld kay=%lld sa=%lld",
+		 st.trial, ms(st.t_connect, st.t_method),
+		 ms(st.t_method, st.t_nonce), st.gen_us / 1000.0,
+		 ms(st.t_nonce, st.t_evidence), ms(st.t_evidence, st.t_result),
+		 ms(st.t_result, st.t_kay), ms(st.t_kay, st.t_sa),
+		 ms(st.t_connect, st.t_sa), st.t_connect, st.t_method,
+		 st.t_nonce, st.t_evidence, st.t_result, st.t_kay, st.t_sa);
+}
+
 static void do_connect(void)
 {
-	char ca[300], cert[300], key[300];
+	char ca[300], cert[300], key[300], compat[64];
 	struct rd_var vars[] = {
 		{ "IDENTITY", st.identity },
 		{ "CA_CERT", ca },
 		{ "CLIENT_CERT", cert },
 		{ "PRIVATE_KEY", key },
 		{ "RADIUS_SERVER_NAME", st.server_name },
+		{ "TEAP_COMPAT", compat },
 	};
+	const char *tc = rd_conf("teap_compat", "");
 
 	if (st.auth) {
 		rd_log(st.tag, "connect: already started (state %s)", st.state);
@@ -402,18 +521,31 @@ static void do_connect(void)
 	os_snprintf(ca, sizeof(ca), "%s/ca.pem", st.bundle);
 	os_snprintf(cert, sizeof(cert), "%s/client.pem", st.bundle);
 	os_snprintf(key, sizeof(key), "%s/client.key", st.bundle);
+	if (tc[0] && os_strcmp(tc, "freeradius") != 0) {
+		rd_log(st.tag, "connect: teap_compat must be empty or freeradius");
+		return;
+	}
+	os_snprintf(compat, sizeof(compat), "%s%s", tc[0] ? " teap_compat=" : "", tc);
 	if_up(st.ifname);
 	st.eap_success_seen = false;
 	os_get_reltime(&st.connect_time);
+	st.trial_seq++;
+	os_snprintf(st.trial, sizeof(st.trial), "%s-%s-%u", st.identity,
+		    st.boot_tag, st.trial_seq);
+	st.t_connect = rd_mono_us();
+	st.t_method = st.t_nonce = st.t_evidence = st.gen_us = 0;
+	st.t_result = st.t_kay = st.t_sa = 0;
+	st.timing_logged = false;
+	st.nonce_hint[0] = '\0';
 	st.eap_starts = 0;
 	st.eap_failures = 0;
 	st.server_cert = -1;
 	st.eap_reason[0] = '\0';
 	st.auth = add_iface("wired", "auth.conf", vars, ARRAY_SIZE(vars));
 	if (!st.auth) {
-		rd_log(st.tag, "connect: failed to start EAP-TLS interface");
+		rd_log(st.tag, "connect: failed to start EAP-TEAP interface");
 		rd_event(st.tag, "接続", st.target, "失敗",
-			 "EAP-TLS インターフェースを起動できない（OSS ログを参照）");
+			 "EAP-TEAP インターフェースを起動できない（OSS ログを参照）");
 		return;
 	}
 	/*
@@ -425,11 +557,13 @@ static void do_connect(void)
 	 */
 	eapol_sm_configure(st.auth->eapol, -1, -1, st.start_period,
 			   st.auth_timeout / st.start_period + 1);
-	rd_log(st.tag, "connect: EAP-TLS on %s as %s (server name %s)",
-	       st.ifname, st.identity, st.server_name);
+	rd_log(st.tag, "connect: EAP-TEAP (inner %s, dummy attestation) on %s as %s (server name %s) trial %s",
+	       RD_ATTEST_METHOD_NAME, st.ifname, st.identity, st.server_name,
+	       st.trial);
 	rd_event(st.tag, "接続", st.target, "開始",
-		 "EAP-TLS を開始（Identity=%s、期待するサーバー名=%s、期限 %d 秒）",
-		 st.identity, st.server_name, st.auth_timeout);
+		 "試行=%s EAP-TEAP を開始（証明書認証の後、トンネル内でダミーアテステーション。Identity=%s、期待するサーバー名=%s、期限 %d 秒、故障注入=%s） mono_us=%lld",
+		 st.trial, st.identity, st.server_name, st.auth_timeout,
+		 rd_attest_fault_name(st.attest.fault), st.t_connect);
 	update_state();
 }
 
@@ -469,6 +603,7 @@ static void start_kay(void)
 	}
 	rd_log(st.tag, "KaY started (standard MKA, pre-shared CKN); peer wait is left to MKA");
 	os_get_reltime(&st.kay_time);
+	st.t_kay = rd_mono_us();
 	st.mka_timeout_logged = false;
 	os_memset(&mka_last, 0, sizeof(mka_last));
 	rd_event(st.tag, "MKA", st.target, "開始",
@@ -497,6 +632,7 @@ static void do_disconnect(bool logoff, const char *why)
 		eapol_sm_notify_logoff(st.auth->eapol, true);
 		rd_log(st.tag, "disconnect: EAPOL-Logoff sent");
 	}
+	attest_unmute();
 	if (st.kay) {
 		remove_iface(&st.kay);
 		rd_log(st.tag, "KaY stopped; macsec interface %s",
@@ -570,9 +706,9 @@ static void eap_status(const char *txt)
 	if (os_strcmp(status, "remote certificate verification") == 0) {
 		if (os_strcmp(param, "success") == 0) {
 			st.server_cert = 1;
-			rd_event(st.tag, "EAP-TLS サーバー証明書検証", st.target,
-				 "成功", "CA への連鎖・有効期限・サーバー名（%s）を確認",
-				 st.server_name);
+			rd_event(st.tag, "EAP-TEAP サーバー証明書検証", st.target,
+				 "成功", "試行=%s CA への連鎖・有効期限・サーバー名（%s）を確認",
+				 st.trial, st.server_name);
 		} else {
 			st.server_cert = 0; /* 詳細は TLS-CERT-ERROR で記録済み */
 		}
@@ -580,14 +716,14 @@ static void eap_status(const char *txt)
 		if (!st.eap_reason[0])
 			os_snprintf(st.eap_reason, sizeof(st.eap_reason),
 				    "端末が TLS アラートを送信: %s", param);
-		rd_event(st.tag, "EAP-TLS", st.target, "TLSアラート送信", "%s",
+		rd_event(st.tag, "EAP-TEAP", st.target, "TLSアラート送信", "%s",
 			 param);
 	} else if (os_strcmp(status, "remote TLS alert") == 0) {
 		os_snprintf(st.eap_reason, sizeof(st.eap_reason),
 			    "RADIUS から TLS アラートを受信: %s（サーバー証明書の検証=%s）",
 			    param, st.server_cert == 1 ? "成功" :
 			    st.server_cert == 0 ? "失敗" : "未到達");
-		rd_event(st.tag, "EAP-TLS", st.target, "TLSアラート受信", "%s",
+		rd_event(st.tag, "EAP-TEAP", st.target, "TLSアラート受信", "%s",
 			 param);
 	}
 }
@@ -600,7 +736,14 @@ static void on_msg(void *ctx, int level, enum wpa_msg_type type,
 	(void) len;
 	if (!st.auth || ctx != st.auth)
 		return;
-	if (os_strncmp(txt, "CTRL-EVENT-EAP-STARTED", 22) == 0) {
+	if (os_strncmp(txt, "CTRL-EVENT-EAP-METHOD ", 22) == 0) {
+		if (os_strstr(txt, "(TEAP)") && !st.t_method) {
+			st.t_method = rd_mono_us();
+			rd_event(st.tag, "EAP-TEAP", st.target, "方式選択",
+				 "試行=%s TEAP を選択（ここから TLS トンネルと証明書認証） mono_us=%lld",
+				 st.trial, st.t_method);
+		}
+	} else if (os_strncmp(txt, "CTRL-EVENT-EAP-STARTED", 22) == 0) {
 		st.eap_success_seen = false; /* 新しい EAP 交換の開始 */
 		st.eap_starts++;
 		rd_event(st.tag, "EAP", st.target, "開始",
@@ -608,31 +751,41 @@ static void on_msg(void *ctx, int level, enum wpa_msg_type type,
 			 st.eap_starts);
 	} else if (os_strncmp(txt, "CTRL-EVENT-EAP-SUCCESS", 22) == 0) {
 		st.eap_success_seen = true;
+		st.t_result = rd_mono_us();
 		rd_log(st.tag, "EAP success event");
-		rd_event(st.tag, "EAP-TLS", st.target, "成功",
-			 "EAP-Success を受信（サーバー証明書の検証=%s）",
-			 st.server_cert == 1 ? "成功" : "未確認");
+		rd_event(st.tag, "EAP-TEAP", st.target, "成功",
+			 "試行=%s EAP-Success を受信（サーバー証明書の検証=%s、ダミーアテステーション=%s）。証拠送信から %.1f ms（単調時計）",
+			 st.trial, st.server_cert == 1 ? "成功" : "未確認",
+			 st.t_evidence ? "証拠送信済み・Verifier が受理" : "証拠未送信",
+			 ms(st.t_evidence, st.t_result));
 	} else if (os_strncmp(txt, "CTRL-EVENT-EAP-FAILURE", 22) == 0) {
 		st.eap_success_seen = false;
 		st.eap_failures++;
+		if (!st.t_result)
+			st.t_result = rd_mono_us();
 		rd_log(st.tag, "EAP failure event");
 		if (!st.eap_reason[0] && st.server_cert == 1)
 			os_strlcpy(st.eap_reason,
+				   st.t_evidence ?
+				   "ダミー証拠の送信の後に EAP-Failure を受信（Verifier・RADIUS が拒否。理由は decisions.log）" :
 				   "TLS 交換の後に EAP-Failure を受信（RADIUS が拒否。理由は端末では取得できない）",
 				   sizeof(st.eap_reason));
 		if (st.eap_reason[0])
-			rd_event(st.tag, "EAP-TLS", st.target, "失敗",
-				 "%s。サーバー証明書の検証=%s（RADIUS 側の理由は decisions.log）",
-				 st.eap_reason, st.server_cert == 1 ? "成功" :
-				 st.server_cert == 0 ? "失敗" : "未到達");
+			rd_event(st.tag, "EAP-TEAP", st.target, "失敗",
+				 "試行=%s %s。サーバー証明書の検証=%s、nonce 受信=%s（RADIUS 側の理由は decisions.log）",
+				 st.trial, st.eap_reason, st.server_cert == 1 ? "成功" :
+				 st.server_cert == 0 ? "失敗" : "未到達",
+				 st.t_nonce ? "あり" : "なし");
 		else
-			rd_event(st.tag, "EAP-TLS", st.target, "失敗",
-				 "EAP-Failure を受信。サーバー証明書の検証に至らず、TLS アラートもない");
+			rd_event(st.tag, "EAP-TEAP", st.target, "失敗",
+				 "試行=%s EAP-Failure を受信。サーバー証明書の検証に至らず、TLS アラートもない",
+				 st.trial);
+		log_timing("失敗（EAP-Failure）");
 	} else if (os_strncmp(txt, "CTRL-EVENT-EAP-TLS-CERT-ERROR ", 30) == 0) {
 		/* reason=… depth=… subject='…' err='…'（証明書の公開情報だけ） */
 		os_snprintf(st.eap_reason, sizeof(st.eap_reason),
 			    "端末がサーバー証明書を拒否: %s", txt + 30);
-		rd_event(st.tag, "EAP-TLS サーバー証明書検証", st.target,
+		rd_event(st.tag, "EAP-TEAP サーバー証明書検証", st.target,
 			 "失敗", "%s", txt + 30);
 	} else if (os_strncmp(txt, "CTRL-EVENT-EAP-STATUS ", 22) == 0) {
 		eap_status(txt + 22);
@@ -659,15 +812,18 @@ static void tick(void *eloop_ctx, void *user_ctx)
 					       st.auth_timeout)) {
 				rd_log(st.tag, "EAP did not succeed within %d s; KaY not started",
 				       st.auth_timeout);
-				rd_event(st.tag, "EAP-TLS", st.target, "タイムアウト",
-					 "%d 秒以内に成功せず、MKA は開始しない。観測: EAP 開始 %u 回、EAP-Failure %u 回、サーバー証明書の検証=%s、wpa_state=%s、最後の理由=%s",
-					 st.auth_timeout, st.eap_starts, st.eap_failures,
+				rd_event(st.tag, "EAP-TEAP", st.target, "タイムアウト",
+					 "試行=%s %d 秒以内に成功せず、MKA は開始しない。観測: EAP 開始 %u 回、EAP-Failure %u 回、サーバー証明書の検証=%s、nonce 受信=%s、証拠送信=%s、wpa_state=%s、最後の理由=%s",
+					 st.trial, st.auth_timeout, st.eap_starts, st.eap_failures,
 					 st.server_cert == 1 ? "成功" :
 					 st.server_cert == 0 ? "失敗" : "未到達",
+					 st.t_nonce ? "あり" : "なし",
+					 st.t_evidence ? "あり" : "なし",
 					 wpa_supplicant_state_txt(st.auth->wpa_state),
 					 st.eap_reason[0] ? st.eap_reason :
 					 st.eap_starts ? "EAP 要求の後、成功・失敗の応答なし" :
 					 "Authenticator から EAP 要求なし");
+				log_timing("失敗（タイムアウト）");
 				do_disconnect(false, "認証タイムアウト");
 			}
 		}
@@ -762,6 +918,34 @@ int main(int argc, char *argv[])
 	st.start_period = rd_conf_int("eapol_start_period", 5);
 	if (st.start_period < 1)
 		st.start_period = 1;
+	/*
+	 * アテステーション（ダミー）。attestation= は証拠生成処理の名前（今回は
+	 * dummy だけ）。attest_measurement は試験用の計測値（16 進 64 桁、秘密では
+	 * ない）。attest_fault は試験用の故障注入（none / bad_nonce / no_response）。
+	 */
+	if (os_strcmp(rd_conf("attestation", "dummy"), "dummy") != 0) {
+		fprintf(stderr, "attestation=%s is not supported (only dummy)\n",
+			rd_conf("attestation", ""));
+		return 2;
+	}
+	if (hex_to_bytes(rd_conf_req("attest_measurement"), st.measurement,
+			 sizeof(st.measurement)) < 0) {
+		fprintf(stderr, "attest_measurement must be %d hex digits\n",
+			2 * RD_ATTEST_MEASUREMENT_LEN);
+		return 2;
+	}
+	st.attest.fault = rd_attest_fault_parse(rd_conf("attest_fault", "none"));
+	if ((int) st.attest.fault < 0) {
+		fprintf(stderr, "attest_fault must be none, bad_nonce or no_response\n");
+		return 2;
+	}
+	st.attest.producer = rd_evidence_dummy(st.measurement);
+	st.attest.trial = attest_trial;
+	st.attest.on_challenge = attest_on_challenge;
+	st.attest.on_evidence = attest_on_evidence;
+	st.attest.mute = attest_mute;
+	os_snprintf(st.boot_tag, sizeof(st.boot_tag), "%06x",
+		    (unsigned) ((rd_mono_us() ^ ((long long) getpid() << 8)) & 0xffffff));
 	log_dir = rd_conf_path("log_dir", rd_prefix_path("var/log"));
 	os_strlcpy(st.state, "disconnected", sizeof(st.state));
 	os_snprintf(st.tag, sizeof(st.tag), "supplicant %s", st.identity);
@@ -790,6 +974,14 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 	wpa_msg_register_cb(on_msg);
+	if (rd_attest_peer_register(&st.attest) < 0) {
+		rd_log(st.tag, "cannot register inner EAP method %s",
+		       RD_ATTEST_METHOD_NAME);
+		return 1;
+	}
+	rd_log(st.tag, "inner EAP method %s (type %d, experimental) registered; evidence producer %s (DUMMY: no TPM, no quote), test fault %s",
+	       RD_ATTEST_METHOD_NAME, RD_ATTEST_EAP_TYPE,
+	       st.attest.producer->name, rd_attest_fault_name(st.attest.fault));
 	rd_log(st.tag, "embedded wpa_supplicant %s ready; log %s, OSS log %s",
 	       VERSION_STR, rd_log_path(), st.oss_log);
 	st.menu = eloop_register_read_sock(STDIN_FILENO, on_stdin, NULL,

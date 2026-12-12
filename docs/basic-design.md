@@ -2,10 +2,10 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | `baseline-v0.2.3`（`baseline-v0.2.1` の実装に、MACsec の追加検査 T08〜T11 を足した版。外から見た振る舞いと認証・認可・鍵処理の方針は `baseline-v0.2.0` と同じ） |
+| 版 | `feature/tpm-attestation`（`baseline-v0.2.3` から分岐。初回接続時のダミーアテステーションを EAP-TEAP のトンネル内に足した版。レビュー前で、タグは付けていない）。1〜12 章は `baseline-v0.2.3` の記述で、この版で変わる点は [13 章](#13-初回接続時のダミーアテステーションfeaturetpm-attestation)にまとめ、1〜12 章の該当箇所には参照を置く |
 | 実装 | 役割別の C 実行ファイル `rd-supplicant`、`rd-radius`、`rd-switch`。ソースは `src/<役割>/`。役割ごとに配布物（tar）を作り、各物理 Linux 機に展開して起動する（[詳細設計書](detailed-design.md)） |
 | 評価の状態 | 構成 A（商用 Switch）: 機種未選定で未実施。構成 B（Linux Switch 4 台構成）: 実機は未実施。予備確認として、VM の netns（T01〜T03）と QEMU 4 台（T01〜T11、[検査結果](test-results.md)）を実施（[詳細設計書 11 章](detailed-design.md#11-実施状況)） |
-| 試験仕様 | [テスト仕様書](test-spec.md)（T01〜T11）、[検査結果](test-results.md) |
+| 試験仕様 | [テスト仕様書](test-spec.md)（T01〜T13）、[検査結果](test-results.md) |
 
 この文書は、外から見た振る舞いを定める。対象は、物理構成と配線、機器間のやり取り、操作、状態、ログ、試験との対応。内部の関数や処理手順、配布物のパス解決は[詳細設計書](detailed-design.md)に書く。
 
@@ -26,7 +26,7 @@ MACsec は Switch ではなく、端末 A/B（Linux PC）で終端する。こ�
 | 対象 | IEEE 802.1X によるポート単位の認証・認可（EAP-TLS 1.3、RADIUS）。端末ごとの最終 EAP 成功の後に始める、事前共有 CAK/CKN による標準 MKA。A/B 間の MACsec（暗号化、厳格な受信検証、リプレイ保護）。切断と再認証による復帰 |
 | 配備 | Ubuntu 24.04 のビルド機で役割別の配布物を作り、各物理 Linux 機にコピーして起動する。実機ではソースの取得もビルドもしない |
 | 試験 | T01 未認可ポートの遮断、T02 認証後の MACsec 保護通信、T03 disconnect 時の Switch 遮断（[テスト仕様書](test-spec.md)）。主試験は物理 NIC と LAN ケーブルで行う。VM/netns は、ビルド後の予備確認に限って使う |
-| 対象外 | TEAP、独自の鍵配送、アテステーション、VLAN/ACL の動的割り当て、Switch での MACsec 終端、証明書失効の即時反映、RADIUS アカウンティング |
+| 対象外 | 独自の鍵配送、VLAN/ACL の動的割り当て、Switch での MACsec 終端、証明書失効の即時反映、RADIUS アカウンティング。`baseline-v0.2.3` では TEAP とアテステーションも対象外。`feature/tpm-attestation` では、EAP-TEAP と初回接続時の**ダミー**アテステーションを対象にする（[13 章](#13-初回接続時のダミーアテステーションfeaturetpm-attestation)）。swtpm・物理 TPM・実 Quote・PCR と IMA ログの検証・開通後の再アテステーションは引き続き対象外 |
 
 ## 3. システム構成と物理配線
 
@@ -129,7 +129,7 @@ flowchart LR
 | 通信 | 通るケーブル・機器 | 終端 | 内容 |
 | --- | --- | --- | --- |
 | 認証 EAPOL（EtherType 0x888E、type 0/1/2） | ケーブル1（または2）、Switch のポート A（または B） | 端末のサプリカント ↔ Switch の Authenticator（ポートごと） | EAPOL-Start、EAP-Request/Response、EAPOL-Logoff。未認可でも通す。もう一方の端末へは転送しない |
-| EAP-TLS 1.3 | 端末 → ケーブル1/2 → Switch → ケーブル3 → RADIUS | 端末 ↔ RADIUS | 相互認証。Switch は中継するだけ（pass-through。EAPOL と RADIUS の EAP-Message の詰め替え） |
+| EAP-TLS 1.3（`feature/tpm-attestation` では EAP-TEAP、TLS 1.2。[13 章](#13-初回接続時のダミーアテステーションfeaturetpm-attestation)） | 端末 → ケーブル1/2 → Switch → ケーブル3 → RADIUS | 端末 ↔ RADIUS | 相互認証。Switch は中継するだけ（pass-through。EAPOL と RADIUS の EAP-Message の詰め替え） |
 | RADIUS（UDP 1812） | ケーブル3（構成 A はポート R と管理 VLAN、構成 B は NIC-S3 ↔ NIC-R1） | Switch の NAS（`nas_addr`）↔ RADIUS（`listen_addr`） | Access-Request / Challenge / Accept / Reject。Message-Authenticator 必須。共有秘密で保護する |
 | MKA（EAPOL type 5、宛先 01:80:C2:00:00:03） | ケーブル1 → Switch → ケーブル2（逆方向も） | 端末 A の KaY ↔ 端末 B の KaY | 事前共有 CAK/CKN で対向を確かめ、SAK を共有する。Switch は認可ポート間で中継し、自身では終端しない |
 | MACsec（EtherType 0x88E5） | ケーブル1 → Switch → ケーブル2（逆方向も） | 端末 A/B の Linux カーネル | GCM-AES-128 による暗号化と、厳格な受信検証。Switch は認可ポート間で中継するだけ |
@@ -311,7 +311,7 @@ T03 では、端末自身の送信停止・SA 撤去と、Switch の認可解除
 | IEEE 802.1AE | A/B 間のデータフレームを保護する。暗号化、受信検証、リプレイ制御は設定に依存する。GCM-AES-128 による暗号化、改変されたデータフレームの破棄、受理済みフレームの再提示の破棄を、QEMU 4 台の T08〜T10 で確かめた（[検査結果 6 章](test-results.md#6-t08t10-macsec-の追加検査)）。Switch の中継点で改変されたフレームの破棄（T09）と、接続中の SAK の世代交代（T11。PN 枯渇を契機にした 1 回、通信の欠落なし）も確かめた（[検査結果 7 章](test-results.md#7-t09switch-の中継点t11-とt08t10-の回帰確認baseline-v023-の検査)）。CAK/CKN の切り替えは未確認 |
 | EAP-TLS / RADIUS | EAP-TLS は、証明書と秘密鍵の所持に基づく相互認証。UDP RADIUS 上の全属性の機密性は保証範囲外。RADIUS 回線（ケーブル3）は試験用の閉じた回線とする |
 | 配備 | 配布物はビルド機と同じ CPU アーキテクチャと OS 版（Ubuntu 24.04）が対象。OS の共有ライブラリ（OpenSSL など）は実機側のパッケージを使うので、その版はビルド機と実機で異なりうる（`DEPENDS.txt` にビルド機の版を記録する） |
-| 残る限界 | 個別の証明書認証と、事前共有 CAK による MKA の対向確認は独立している（同じ CAK を持つ組であれば MKA は成立する）。端末の実行状態、802.1AR DevID としての適合、証明書失効時の既存接続の即時遮断は保証範囲外。管理用ネットワークなど、Switch を通らない別経路は試験の対象外。Switch の遮断は商用機でも物理の Linux Switch でも未確認（QEMU 4 台の予備確認だけ）。端末のソフトウェア状態の変化（未承認プロセス、改変した実行ファイル・設定、別の OS インスタンス、接続後の変更）は検出されず、正規の資格情報があれば接続が受け入れられる（[検査結果 5 章](test-results.md#5-t07-端末のソフトウェア状態の変化基準構成の観測)） |
+| 残る限界 | 個別の証明書認証と、事前共有 CAK による MKA の対向確認は独立している（同じ CAK を持つ組であれば MKA は成立する）。端末の実行状態、802.1AR DevID としての適合、証明書失効時の既存接続の即時遮断は保証範囲外。管理用ネットワークなど、Switch を通らない別経路は試験の対象外。Switch の遮断は商用機でも物理の Linux Switch でも未確認（QEMU 4 台の予備確認だけ）。端末のソフトウェア状態の変化（未承認プロセス、改変した実行ファイル・設定、別の OS インスタンス、接続後の変更）は検出されず、正規の資格情報があれば接続が受け入れられる（[検査結果 5 章](test-results.md#5-t07-端末のソフトウェア状態の変化基準構成の観測)）。`feature/tpm-attestation` のダミーアテステーションで変わる点と残る点は [13.6](#136-守れる範囲と残る限界この版) |
 
 ## 10. 商用 Switch の選定時に確認する項目
 
@@ -348,6 +348,7 @@ Linux Switch（構成 B）との比較:
 - `baseline-v0.2.1` は、`baseline-v0.2.0` に試験判定用の事象ログ、テスト仕様書の観点別の基準、QEMU 4 台の試験スクリプトと[検査結果](test-results.md)を足した版。認証・認可・鍵処理の方針は変えていない。`baseline-v0.2.0` は付け替えない。
 - `baseline-v0.2.2` は、`baseline-v0.2.1` の実装（C ソース・設定・テンプレート）を変えずに、MACsec の追加検査 T08〜T10（暗号スイートと回線上の暗号化、受信側の完全性検証、リプレイ保護）の手順・スクリプト・検査結果を足した版。アテステーション導入の比較基準とする。`baseline-v0.2.1` は付け替えない。
 - `baseline-v0.2.3` は、`baseline-v0.2.2` の実装を変えずに、T09 の改変点を Switch の中継点に移した検査と、接続中の SAK 世代交代の検査 T11 の手順・スクリプト・検査結果を足した版。`baseline-v0.2.2` の T09（A 側で改変）は検査結果に履歴として残す。`baseline-v0.2.2` は付け替えない。
+- `feature/tpm-attestation` は `baseline-v0.2.3` から分岐した、初回接続時のダミーアテステーションの作業ブランチ。main へのマージとタグ付けはレビュー後に行う。`baseline-v0.2.3` は比較の基準で、付け替えない。
 - 実測時は、配布物の `VERSION`（`git describe` の値）と `MANIFEST.sha256` を記録する。
 
 ## 12. 現行実装・既存文書との差異
@@ -360,5 +361,103 @@ Linux Switch（構成 B）との比較:
 | `docs/test-spec.md` の T03 | 「MKAの中継可否は製品・設定の観測結果として記録」 | Linux Switch は両ポートの認可を転送の条件にする（`src/switch/templates/port.nft` の `forward` チェーン）。そのため切断後は MKA も中継しない |
 | `baseline-v0.1.0` の `README.md` | `make OSS_SOURCES=<dir> supplicant` で `build/bin/` に出力。設定は `config/` | この版では `make -C src/<役割>` で `build/dist/` に配布物を作る。設定例は `src/<役割>/etc/`、テンプレートは `src/<役割>/templates/`、raddb は `src/radius/raddb/` に移した |
 | `baseline-v0.1.0` の `rd-radius` | rpath にビルド機の `build/freeradius/lib` を持つ | この版では `$ORIGIN/../lib` に変えた。同梱ライブラリの RUNPATH も `$ORIGIN` にした（[詳細設計書 2.3](detailed-design.md#23-配布物と実機でのパス解決)） |
+
+## 13. 初回接続時のダミーアテステーション（`feature/tpm-attestation`）
+
+この章は `feature/tpm-attestation` で足した振る舞いを定める。アテステーションは**ダミー**で、端末の実際の状態は測らない。TPM、swtpm、Quote、PCR、IMA ログは使わない。ログ・試験結果には「ダミー」と書き、ダミーの処理時間を実 TPM の処理時間として扱わない。
+
+### 13.1 通信の流れ
+
+端末ごとに、**同じ外側 EAP セッション（EAP-TEAP、RFC 7170）の中で**次の順に進む。どれかが NG か応答なしなら、最終の EAP-Success／Access-Accept は返らず、Switch のポートは開かない。
+
+1. TLS トンネルの確立と証明書認証（TEAP の外側 TLS。サーバー証明書の検証は端末、クライアント証明書の検証は RADIUS）
+2. トンネル内の EAP-Identity と、証明書の CN による認可（CN = トンネル内の Identity = 外側の User-Name、登録済みの端末）
+3. トンネル内のダミーアテステーション（内側 EAP 方式 `RDATTEST`）: Verifier が nonce を送り、端末が nonce と試験用の計測値を返し、Verifier が照合する
+4. TEAP の Crypto-Binding と Result（両者の成功の確認）
+5. 最終の EAP-Success と Access-Accept。Access-Accept には TEAP が導出した EAP 鍵素材（MS-MPPE-Recv/Send-Key、EAP-MSK、EAP-EMSK）が入り、Switch に渡る
+6. Switch がポートを認可し、端末は自端末の最終 EAP 成功の後に KaY を起動する。MKA は従来どおり**事前共有 CAK/CKN**（EAP の鍵素材は MKA に使わない）
+
+```mermaid
+sequenceDiagram
+    participant A as 端末A（rd-supplicant）
+    participant S as Switch（rd-switch）
+    participant R as RADIUS（rd-radius: FreeRADIUS + Verifier）
+    A->>S: EAPOL-Start
+    S->>A: EAP-Request/Identity
+    A->>R: EAP-Response/Identity（Switch が RADIUS に中継）
+    R-->>A: EAP-TEAP: TLS 1.2 ハンドシェイク（サーバー証明書・クライアント証明書）
+    Note over R: 外側 TLS でクライアント証明書を検証
+    R->>A: トンネル内 EAP-Request/Identity
+    A->>R: トンネル内 EAP-Response/Identity
+    Note over R: Verifier: CN の認可（authz 行）→ nonce 発行
+    R->>A: トンネル内 EAP-Request（RDATTEST、CHALLENGE: nonce）
+    Note over A: ダミー証拠生成（nonce の写し + 試験用計測値）
+    A->>R: トンネル内 EAP-Response（RDATTEST、EVIDENCE）
+    Note over R: Verifier: nonce と登録済み期待値を照合（attest 行 OK/NG）
+    R-->>A: TEAP Crypto-Binding・Result（OK のときだけ）
+    Note over R: post-auth: 証明書認証とアテステーションの両方が OK か再確認
+    R->>S: Access-Accept（EAP 鍵素材を含む）
+    S->>A: EAP-Success
+    Note over S: ポートAを認可（ここで初めて開く）
+    Note over A: KaY 起動（事前共有 CAK/CKN）→ MKA → SA → MACsec
+```
+
+NG のとき: 期待値不一致・nonce 不一致では、Verifier の NG を受けて内側の方式が Access-Reject になり、TEAP は EAP-Failure と Access-Reject を返す。応答なしでは、期限（既定 10 秒）で Verifier が NG を記録し、端末からの応答がないので Access-Accept は作られない（hostapd の再送の後、端末は 30 秒で接続をあきらめる）。どの場合も Switch のポートは閉じたまま。
+
+### 13.2 TEAP の採用と、現行 OSS で必要な構成変更
+
+TEAP を第一候補として、組み込みの OSS（wpa_supplicant 2.12、hostapd 2.12.1、FreeRADIUS 3.2.11）で使える機能を先に確かめた。OSS のソースは変更していない。
+
+| 区分 | 確かめた事実 | この版での扱い |
+| --- | --- | --- |
+| 端末（wpa_supplicant 2.12） | EAP-TEAP のピアがある（`CONFIG_EAP_TEAP`、defconfig では「experimental」）。内側の EAP 方式は `phase2="auth=<方式名>"` で選び、方式は `eap_peer_method_register` で外から登録できる。鍵を出さない内側方式は IMSK が 0 になる。`phase1` の `teap_compat=freeradius` は Crypto-Binding の鍵導出を FreeRADIUS 向けに変える | `CONFIG_EAP_TEAP=y` を追加。内側方式 `RDATTEST`（EAP 種別 255 = RFC 3748 の Experimental）を rd-supplicant に組み込み、wpa_supplicant 本体に登録する（外部プロセスや wpa_ctrl は使わない）。`teap_compat` は未指定と `freeradius` の両方で相互運用を確認（内側方式が MSK/EMSK を出さないため差が出ない）。既定は未指定 |
+| Switch（hostapd 2.12.1） | pass-through の Authenticator は EAP 方式に依存しない。TEAP は往復が増えるだけ | 変更なし（計測用のログだけ追加） |
+| RADIUS（FreeRADIUS 3.2.11） | `rlm_eap_teap` がある。**TLS 1.3 を使わない**（`mod_session_init` の "Disallow TLS 1.3 for now"）。`require_client_cert`、`authority_identity`（必須）がある。内側方式の名前による指定は辞書の EAP 種別（56 未満）に限られ、`user_eap_type`/`machine_eap_type` は SIM・TLS・MSCHAPv2・PWD だけ。トンネル内の処理は `virtual_server` の仮想サーバーに渡せ、そこが返す Access-Challenge の EAP-Message は TEAP の EAP-Payload TLV になる。内側の Access-Accept に EAP-MSK があれば内側成功として Crypto-Binding と Result に進み、完了時に MS-MPPE 鍵・EAP-MSK・EAP-EMSK を Access-Accept に入れる | TEAP 専用の TLS 設定を **TLS 1.2 だけ**にする（baseline の EAP-TLS は TLS 1.3 だけ）。トンネル内の仮想サーバー `rd-attest-inner` で、Verifier をつなぐモジュール `rlm_rd_attest` が内側 EAP を処理する。内側の EAP-Request/Identity を TEAP に送らせるため `default_eap_type = tls` を指定する（`rd-attest-inner` は `rlm_eap` を呼ばないので EAP-TLS は動かない） |
+
+現行 OSS で TEAP を使うための構成変更の選択肢（TLS の版）:
+
+| 選択肢 | 内容 | 評価 |
+| --- | --- | --- |
+| (1) TEAP を TLS 1.2 で使う（**採用**） | FreeRADIUS の TEAP 用 `tls-config` を `tls_min_version = tls_max_version = "1.2"`、端末の `phase1` を `tls_disable_tlsv1_2=0 tls_disable_tlsv1_3=1` にする | OSS の変更なしで使える。外側の TLS が baseline（TLS 1.3）より古い版になる。接続時間の差の一部はこの変更による（[検査結果 8 章](test-results.md#8-t12t13-初回接続時のダミーアテステーションfeaturetpm-attestation)） |
+| (2) FreeRADIUS の TEAP に TLS 1.3 を通す変更を加える | `rlm_eap_teap` の TLS 1.3 禁止を外し、RFC 9427 の鍵導出に合わせる | OSS の改変になる。端末側（wpa_supplicant）の TEAP の TLS 1.3 対応と鍵導出の一致も確かめる必要がある。今回は行わない |
+| (3) TEAP の TLS 1.3 に対応した新しい版の FreeRADIUS（4.x 系など）に上げる | 版の更新 | 組み込み方（rd-radius）と raddb の作り直しが要る。今回は行わない |
+
+標準の EAP-TLS への独自データの追加や、別経路の独自プロトコルへの置き換えは行っていない。独自なのはトンネル内の EAP 方式（種別 255）の中身だけで、TEAP の EAP-Payload TLV に入る標準の EAP パケットとして運ぶ。
+
+### 13.3 Verifier と判定
+
+- Verifier は rd-radius の実行ファイルに組み込む（`src/radius/verifier.c`）。FreeRADIUS のモジュール `rlm_rd_attest`（同じプロセスに読み込む）が、外側の要求処理（`rd_lab` サーバー）とトンネル内の要求処理（`rd-attest-inner`）から Verifier を呼ぶ。既存の FreeRADIUS 連携とアテステーション判定を、同じ接続（端末の Calling-Station-Id ごとの EAP セッション）の処理で管理する。
+- 証明書の認可（baseline の `check-eap-tls` と同じ規則）は、トンネル内の Identity を受けたときに Verifier が行い、`decisions.log` に `authz` 行を書く。
+- Verifier は nonce（32 バイト、乱数）と session（8 バイト）を発行し、証拠の session・nonce（一致）・形式（ダミー）・計測値（登録済みの期待値と一致）を照合する。結果を `attest` 行（`段階=アテステーション（ダミー） 結果=OK|NG 理由=…`）に書く。期限（`attest_timeout`、既定 10 秒）内に証拠が届かなければ「応答なし」で NG にする。
+- 最終の Access-Accept の直前（外側の post-auth）に、証明書の認可とアテステーションの両方が OK であることを Verifier に再確認する。満たさなければ Access-Reject に変え、EAP-Message を EAP-Failure に置き換え、鍵素材を消す（TEAP が内側の拒否で失敗させるので通常は到達しない防護）。
+- 期待値の登録（`etc/attest-registry.conf`）は端末名（証明書の CN）と試験用の計測値（SHA-256 の形の 32 バイト）の組。秘密ではない。
+
+### 13.4 ダミーの範囲と、swtpm への差し替え
+
+| 区分 | この版（ダミー） | 後で swtpm に差し替えるとき |
+| --- | --- | --- |
+| 端末の証拠生成 | `evidence_dummy.c`: nonce の写しと、設定 `attest_measurement`（試験用の計測値）を返す | 同じインターフェース（`struct rd_evidence_producer`）で、swtpm の Quote を作る生成処理を足す。nonce を Quote の qualifyingData に入れ、`QUOTE_ATTEST`・`QUOTE_SIG`・`PCR_SELECT` の TLV（予約済み）で返す |
+| 証拠の形式 | `FORMAT = DUMMY` | `FORMAT = TPM2_QUOTE`（予約済み） |
+| Verifier の照合 | nonce と計測値の一致だけ | AK の公開鍵による署名検証、Quote 内の nonce、PCR の期待値、IMA ログの照合（今回は対象外） |
+| 開通後 | 再アテステーションなし | 対象外（今回） |
+
+### 13.5 時間計測
+
+端末内・サーバー内の経過時間は単調時計（`CLOCK_MONOTONIC`）の差で記録する。ノードをまたぐ記録は、試行 ID（`<Identity>-<起動ごとの 6 桁>-<連番>`。端末が証拠に入れ、Verifier が同じ ID を記録する）と実時刻で対応付ける。ノードの実時刻の差は区間の計算に使わない。
+
+| 区間 | 計測点 |
+| --- | --- |
+| 証明書認証の開始から完了まで | RADIUS: TEAP の最初の応答 → トンネル内 Identity と CN の認可 |
+| 端末のダミー証拠生成時間 | 端末: 生成処理の呼び出しの前後（ダミー。TPM の時間ではない） |
+| RADIUS の nonce 送信から証拠受信まで | RADIUS: nonce を載せた Access-Challenge の送信直前 → 証拠を含む要求の処理開始 |
+| Verifier の検証時間 | RADIUS: 照合の前後 |
+| 判定から最終 EAP 結果を返すまで | RADIUS: Verifier の判定 → 外側の最終応答（post-auth） |
+| EAPOL-Start から Switch のポート開通 | Switch: EAPOL-Start の受信 → ポートの認可 |
+| EAPOL-Start から MKA/SA 成立、最初の双方向通信成功まで | 端末 A の観測プログラム（`tests/qemu4/probe-connect.py`）: EAPOL-Start の送信 → 最初の MACsec の受信 → MACsec 経由の最初の Echo 応答 |
+
+### 13.6 守れる範囲と残る限界（この版）
+
+- 守れる範囲: 証明書認証が通っても、ダミーの照合が OK にならなければ最終成功が返らず、ポートは開かない（期待値不一致・nonce 不一致・応答なしで確認。[検査結果 8 章](test-results.md#8-t12t13-初回接続時のダミーアテステーションfeaturetpm-attestation)）。nonce は接続ごとに新しく、別の接続の証拠は session・nonce が一致しない（照合の規則による。過去の証拠そのものを再提示する試験はしていない）。
+- 残る限界: 計測値は端末の設定値で、端末の実際の状態を表さない（改変された端末も同じ値を返せる）。証拠に署名がなく、TPM による保護もない。トンネル内で運ぶので回線上の改変・盗聴からは TLS で守られるが、端末自身が偽ることは防げない。開通後の状態変化は検出しない。MKA は事前共有 CAK/CKN なので、アテステーションの結果と MACsec の鍵は結び付いていない。TEAP の外側 TLS は 1.2。
 
 [テスト仕様書](test-spec.md) · [詳細設計書](detailed-design.md) · [README](../README.md) · [ノーマルラボ採用仕様](https://github.com/ririmon22/radius-normal-flow-lab/blob/59408b2ea8a19e4e0a75aca39fdde7484c30b186/docs/oss-baseline-spec.md) · [保証範囲と根拠](https://github.com/ririmon22/radius-normal-flow-lab/blob/59408b2ea8a19e4e0a75aca39fdde7484c30b186/docs/security-assurance-design.md)

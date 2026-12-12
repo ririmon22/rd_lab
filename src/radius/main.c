@@ -10,8 +10,12 @@
  * radiusd を "-f -l stdout -n radiusd -d RADDB" で起動したときの固定の起動
  * 手順を行う: tls_global_init、main_config_init、radius_event_init、
  * modules_init、radius_event_start の後、SIGTERM/SIGINT まで
- * radius_event_process を回す。EAP-TLS、RADIUS、暗号処理は
- * FreeRADIUS/OpenSSL が行う。
+ * radius_event_process を回す。EAP-TEAP（外側 TLS の証明書認証）、RADIUS、
+ * 暗号処理は FreeRADIUS/OpenSSL が行う。
+ *
+ * Verifier（verifier.c、ダミーアテステーション）もこのプロセスに組み込む。
+ * FreeRADIUS のモジュール rlm_rd_attest（lib/ から dlopen）が、TEAP の内側の
+ * 仮想サーバーと外側の post-auth から、同じ要求の処理の中で Verifier を呼ぶ。
  *
  * 秘密とサイト固有の値は、ここで設定する $ENV{RD_...} としてだけ静的な raddb
  * （配布物の raddb/）へ渡す。共有秘密は設定の解析が終わりしだい環境変数から
@@ -30,6 +34,7 @@ RCSID("rd_lab rd-radius")
 #include <signal.h>
 
 #include "rd_common.h"
+#include "verifier.h"
 
 /* サーバーのオブジェクトが radiusd の main ファイルに期待するグローバル変数。 */
 char const *radacct_dir = NULL;
@@ -119,6 +124,14 @@ int main(int argc, char *argv[])
 	set_env("RD_RADIUS_SECRET", secret);
 	rd_wipe(secret, sizeof(secret));
 
+	/* Verifier（ダミーアテステーション）: 期待値の登録と証拠の期限。 */
+	if (rd_verifier_init(rd_conf_path("attest_registry",
+					  rd_prefix_path("etc/attest-registry.conf")),
+			     run_dir, rd_conf_int("attest_timeout", 10)) < 0) {
+		rd_log("radius", "verifier: cannot start (attest_registry)");
+		return 1;
+	}
+
 	/* radiusd -f -l stdout -n radiusd -d RADDB と同等の初期化 */
 	autofree = talloc_init("main");
 	rad_debug_lvl = 0;
@@ -198,6 +211,7 @@ int main(int argc, char *argv[])
 		INFO("Exiting normally");
 	}
 	signal(SIGTERM, SIG_IGN);
+	rd_verifier_stop();
 	radius_event_free();
 	modules_free();
 	xlat_free();
