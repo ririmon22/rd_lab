@@ -97,3 +97,28 @@ evline() { # guest pattern -> 最後の一致の「結果=… 理由=…」
 pcap_count() { tcpdump -n -r "$1" "$2" 2>/dev/null | wc -l; }
 ever_open_watch() { # port seconds -> 期間中に一度でも開いたら 1
   local p=$1 s=$2 i; for ((i = 0; i < s; i++)); do port_open "$p" && { echo 1; return; }; sleep 1; done; echo 0; }
+
+# ---- MACsec の受信統計・疎通（T08〜T11）
+MF=$Q/macsec-frames.py
+IPA=198.18.30.11 IPB=198.18.30.12
+# ping -p のマーカー（16 進）: RDLAB-T08 / -T09 / -T10 / -NEW（対照の新しい通信）/ -T09P / -T09I
+M08=52444c41422d543038 M09=52444c41422d543039 M10=52444c41422d543130 MNEW=52444c41422d4e4557
+M09P=52444c41422d54303950 M09I=52444c41422d54303949
+mstat() { on "$1" 'ip -s macsec show' > "$E/$2.txt"; python3 -I "$MF" stats "$E/$2.txt" > "$E/$2.kv"; }
+icmp() { on "$1" 'nstat -asz IcmpInEchos IcmpInEchoReps' | awk '$1 ~ /^Icmp/ {printf "%s=%s ", $1, $2}' > "$E/$2.icmp"; }
+val() { tr ' ' '\n' < "$1" | sed -n "s/^$2=//p"; }
+dv() { echo $(( $(val "$E/$2" "$1") - $(val "$E/$3" "$1") )); }   # key new old
+snapall() { mstat b "$1-b-ms"; icmp b "$1-b"; icmp a "$1-a"; }
+icv_mka() { on b 'grep -c "Computed ICV is not equal" /var/tmp/console.log' ; }  # T05 の MKPDU の ICV 不一致（別物）
+ping_m() { local i; i=$(macsec_if "$1"); on "$1" "ping -n -c ${4:-1} -i 0.5 -W 2 -p $3 -I $i $2" > "$E/$5.txt" 2>&1; }
+pinged() { grep -q ' 0% packet loss' "$E/$1.txt" && echo 届いた || echo 届かない; }
+# 両端 sa-ready まで上げ、MACsec IF 宛ての静的な近隣エントリを置く（ARP を出さない）。MSA/MSB に MACsec IF 名
+lab_ready() {
+  r_start || return 1; sw_start || return 1
+  sup_start a || return 1; sup_start b || return 1
+  connect a; connect b; wait_for 60 both_sa || { log "sa-ready にならない"; return 1; }
+  MSA=$(macsec_if a) MSB=$(macsec_if b)
+  on a "sudo ip neigh replace $IPB lladdr $MAC_B dev $MSA nud permanent"
+  on b "sudo ip neigh replace $IPA lladdr $MAC_A dev $MSB nud permanent"
+}
+lab_unneigh() { on a "sudo ip neigh del $IPB dev $(macsec_if a)" 2>/dev/null; on b "sudo ip neigh del $IPA dev $(macsec_if b)" 2>/dev/null; true; }

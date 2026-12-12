@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """T08〜T10 の MACsec フレームの解析・改変・再送（標準ライブラリだけ）。
 
-  list PCAP [MARKER]        MACsec（0x88E5）フレームごとに 番号、送信元、TCI の E/C、AN、PN、長さ、SHA-256 先頭
+  list PCAP [MARKER]        MACsec（0x88E5）フレームごとに 番号、時刻（UTC）、送信元、TCI の E/C、AN、PN、長さ、SHA-256 先頭
+  an PCAP SRC               SRC からの MACsec フレームの AN ごとの件数、最初と最後の時刻、PN の範囲
+  diff PCAP1 PCAP2 SRC      SRC からの同じ PN のフレームを 2 つの捕捉で比べ、違うバイトの位置を出す
+  trace FILE                sa-trace（`ip macsec show` の時刻付き連続記録）から、TX の使用中 AN と
+                            SA（AN、鍵識別子 KI = MI 12 バイト＋KN 4 バイトの先頭 4 バイトと末尾 4 バイト、状態）
+                            の変化だけを時刻付きで出す（PN は変化の時点の値。KI は鍵ではない）
+  pingstat FILE             `ping -D` の出力から送信数、受信数、欠落した icmp_seq、受信の最大間隔
   tci PCAP [MARKER]         TCI（E・C・SC・AN）と送信元ごとの件数、マーカーが平文で読めるフレーム数
   hex PCAP N                N 番目（list の番号）のフレームを 16 進で出す
   mutate HEX payload|icv    暗号化された本体の中央、または ICV の最後の 1 バイトを反転した 16 進を出す
@@ -20,21 +26,26 @@ import time
 ICV_LEN = 16
 
 
-def frames(path):
+def frames(path, ts=False):
     d = open(path, 'rb').read()
     if len(d) < 24:
         return
     e = '<' if d[:4] in (b'\xd4\xc3\xb2\xa1', b'\x4d\x3c\xb2\xa1') else '>'
+    div = 1e9 if d[:4] in (b'\x4d\x3c\xb2\xa1', b'\xa1\xb2\x3c\x4d') else 1e6
     off = 24
     while off + 16 <= len(d):
-        _, _, incl, _ = struct.unpack(e + 'IIII', d[off:off + 16])
+        sec, frac, incl, _ = struct.unpack(e + 'IIII', d[off:off + 16])
         off += 16
-        yield d[off:off + incl]
+        yield (sec + frac / div, d[off:off + incl]) if ts else d[off:off + incl]
         off += incl
 
 
-def macsec(path):
-    return [f for f in frames(path) if len(f) >= 20 and f[12:14] == b'\x88\xe5']
+def macsec(path, ts=False):
+    return [x for x in frames(path, ts) if len(x[1] if ts else x) >= 20 and (x[1] if ts else x)[12:14] == b'\x88\xe5']
+
+
+def utc(t):
+    return time.strftime('%H:%M:%S', time.gmtime(t)) + ('%.3f' % (t % 1))[1:]
 
 
 def sectag(f):
@@ -54,11 +65,80 @@ def main(a):
     cmd = a[0]
     if cmd == 'list':
         mk = a[2].encode() if len(a) > 2 else None
-        for i, f in enumerate(macsec(a[1]), 1):
+        for i, (tm, f) in enumerate(macsec(a[1], True), 1):
             t = sectag(f)
             extra = ' marker=%d' % (mk in f) if mk else ''
-            print('%d src=%s E=%d C=%d AN=%d PN=%d len=%d sha=%s%s'
-                  % (i, f[6:12].hex(':'), t['E'], t['C'], t['AN'], t['PN'], len(f), short(f), extra))
+            print('%d %s src=%s E=%d C=%d AN=%d PN=%d len=%d sha=%s%s'
+                  % (i, utc(tm), f[6:12].hex(':'), t['E'], t['C'], t['AN'], t['PN'], len(f), short(f), extra))
+    elif cmd == 'an':
+        src = bytes.fromhex(a[2].replace(':', ''))
+        by = {}
+        for tm, f in macsec(a[1], True):
+            if f[6:12] != src:
+                continue
+            t = sectag(f)
+            x = by.setdefault(t['AN'], [0, tm, tm, t['PN'], t['PN']])
+            x[0] += 1; x[2] = tm; x[3] = min(x[3], t['PN']); x[4] = max(x[4], t['PN'])
+        for an, (n, t0, t1, p0, p1) in sorted(by.items(), key=lambda kv: kv[1][1]):
+            print('AN=%d 件数=%d 最初=%s 最後=%s PN=%d〜%d' % (an, n, utc(t0), utc(t1), p0, p1))
+    elif cmd == 'diff':
+        src = bytes.fromhex(a[3].replace(':', ''))
+        def bypn(p):
+            return {sectag(f)['PN']: f for f in macsec(p) if f[6:12] == src}
+        x, y = bypn(a[1]), bypn(a[2])
+        for pn in sorted(set(x) & set(y)):
+            d = [i for i in range(min(len(x[pn]), len(y[pn]))) if x[pn][i] != y[pn][i]]
+            print('PN=%d len=%d/%d 違うバイト=%s sha=%s/%s' % (pn, len(x[pn]), len(y[pn]), d or 'なし', short(x[pn]), short(y[pn])))
+    elif cmd == 'trace':
+        prev = None
+        cur = None
+        def emit(t, st):
+            nonlocal prev
+            key = (st['tx_on'], tuple(sorted((k[0], k[1], v[1], v[2]) for k, v in st['sa'].items())))
+            if key != prev:
+                sas = ' '.join('%s%d(KI=%s…%s %s PN=%d)' % (k[0], k[1], v[2][:8], v[2][-8:], v[1], v[0]) for k, v in sorted(st['sa'].items()))
+                print('%s TX使用中=AN%s %s' % (t, st['tx_on'], sas))
+                prev = key
+        sec = None
+        for ln in open(a[1]):
+            s2 = ln.strip()
+            if s2.startswith('@'):
+                if cur:
+                    emit(cur['t'], cur)
+                cur = {'t': s2.split()[1][:12], 'tx_on': '-', 'sa': {}}
+            elif cur is None:
+                continue
+            elif s2.startswith('TXSC:'):
+                sec = 'TX'
+                cur['tx_on'] = s2.split()[-1]
+            elif s2.startswith('RXSC:'):
+                sec = 'RX'
+            elif s2.split(':')[0].isdigit() and ': PN' in s2:
+                an = int(s2.split(':')[0])
+                pn = int(s2.split('PN ')[1].split(',')[0])
+                state = s2.split('state ')[1].split(',')[0]
+                key = s2.split('key ')[1].strip() if 'key ' in s2 else ''
+                cur['sa'][(sec, an)] = (pn, state, key)
+        if cur:
+            emit(cur['t'], cur)
+    elif cmd == 'pingstat':
+        import re
+        got = {}
+        sent = None
+        for ln in open(a[1]):
+            m = re.match(r'\[(\d+\.\d+)\].*icmp_seq=(\d+)', ln)
+            if m and 'bytes from' in ln:
+                got[int(m.group(2))] = float(m.group(1))
+            m = re.match(r'(\d+) packets transmitted', ln)
+            if m:
+                sent = int(m.group(1))
+        seqs = sorted(got)
+        miss = [q for q in range(1, (sent or (seqs[-1] if seqs else 0)) + 1) if q not in got]
+        ts = sorted(got.values())
+        gaps = [(ts[i + 1] - ts[i], ts[i]) for i in range(len(ts) - 1)]
+        g, at = max(gaps) if gaps else (0, 0)
+        print('送信=%s 受信=%d 欠落=%d 欠落seq=%s 受信の最大間隔=%.3f 秒（%s の後）'
+              % (sent, len(got), len(miss), (miss[:20] or 'なし'), g, utc(at) if at else '-'))
     elif cmd == 'tci':
         import collections
         mk = a[2].encode() if len(a) > 2 else b'RDLAB'

@@ -2,9 +2,9 @@
 
 RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。複数の物理 Linux 機に役割別の配布物を置き、有線 LAN で試験する。この README は、ビルド、配布、各機での設定・起動・停止の手順を扱う。
 
-- 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[テスト仕様書](docs/test-spec.md)（T01〜T10 の操作・観測・判定）、[検査結果](docs/test-results.md)（QEMU 4 台の予備確認）
-- 基準タグ: `baseline-v0.2.2`（`baseline-v0.2.1` の実装のまま、MACsec の追加検査 T08〜T10 と検査結果を足した版。アテステーション導入の比較基準）。`baseline-v0.2.1`（`baseline-v0.2.0` に試験判定用の事象ログと QEMU 4 台の試験・検査結果を足した版。方針は同じ）も固定のまま残す。`baseline-v0.2.0`（Ubuntu 24.04 での役割別ビルド、実機への配布、有線試験手順）は固定のまま残す。前の基本形 `baseline-v0.1.0`（単一機の netns 予備確認まで）は固定のまま残す
-- 範囲: T01〜T10（T04〜T07 は性質と限界を確かめる追加試験、T08〜T10 は MACsec の暗号スイート・完全性検証・リプレイ保護の追加検査）。範囲外: TEAP、独自鍵配送、アテステーション、VLAN/ACL の動的割り当て
+- 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[テスト仕様書](docs/test-spec.md)（T01〜T11 の操作・観測・判定）、[検査結果](docs/test-results.md)（QEMU 4 台の予備確認）
+- 基準タグ: `baseline-v0.2.3`（`baseline-v0.2.2` の実装のまま、T09 の改変点を Switch の中継点に移した検査と、接続中の SAK 世代交代の検査 T11 を足した版）。`baseline-v0.2.2`（`baseline-v0.2.1` の実装のまま、MACsec の追加検査 T08〜T10 と検査結果を足した版。アテステーション導入の比較基準）も固定のまま残す。`baseline-v0.2.1`（`baseline-v0.2.0` に試験判定用の事象ログと QEMU 4 台の試験・検査結果を足した版。方針は同じ）も固定のまま残す。`baseline-v0.2.0`（Ubuntu 24.04 での役割別ビルド、実機への配布、有線試験手順）は固定のまま残す。前の基本形 `baseline-v0.1.0`（単一機の netns 予備確認まで）は固定のまま残す
+- 範囲: T01〜T11（T04〜T07 は性質と限界を確かめる追加試験、T08〜T10 は MACsec の暗号スイート・完全性検証・リプレイ保護、T11 は接続中の SAK 世代交代の追加検査）。範囲外: TEAP、独自鍵配送、アテステーション、VLAN/ACL の動的割り当て
 
 ## 構成
 
@@ -207,7 +207,7 @@ tests/check-secrets.sh SECRETS_DIR LOG_DIR... # ログ・捕捉・git 履歴へ�
 
 ### QEMU 4 台による予備確認
 
-独立した仮想機 4 台（端末 A・B、Linux Switch、RADIUS）に配布物を展開し、T01〜T10 を行う。手順は [tests/qemu4/README.md](tests/qemu4/README.md)、結果は[検査結果](docs/test-results.md)。物理 NIC・ケーブル・商用 Switch の試験の代わりにはならない。
+独立した仮想機 4 台（端末 A・B、Linux Switch、RADIUS）に配布物を展開し、T01〜T11 を行う。手順は [tests/qemu4/README.md](tests/qemu4/README.md)、結果は[検査結果](docs/test-results.md)。物理 NIC・ケーブル・商用 Switch の試験の代わりにはならない。
 
 ## 7. 結果の記録
 

@@ -39,12 +39,16 @@ export E=$PWD/logs/vm4-$(date -u +%Y%m%dT%H%M)          # 証跡（git 管理外
 printf '| 試験ID・変種 | 観点 | 判定 | 観測事実 | 証跡 |\n| --- | --- | --- | --- | --- |\n' > $E/results.md
 tests/qemu4/t0103.sh; tests/qemu4/t04.sh; tests/qemu4/t05.sh; tests/qemu4/t06.sh
 tests/qemu4/t07.sh; tests/qemu4/t07-st05.sh            # ST-05 は端末 A を別の OS インスタンス（a2）で起動し直す
-V021=<T02・T07 の証跡ディレクトリ> tests/qemu4/t08-10.sh   # MACsec の追加検査（T08 は V021 の T02・T07 の証跡も集計する）
+V021=<T02・T07 の証跡ディレクトリ> tests/qemu4/t08-10.sh   # T08・T10（T08 は V021 の T02・T07 の証跡も集計する）。T09_A=1 で v0.2.2 の T09（A 側で改変）も
+tests/qemu4/t09s.sh                                     # T09: Switch の中継点（ens4→ens5 の bridge の forward フック）で改変
+tests/qemu4/t11.sh                                      # T11: 接続中の SAK 世代交代と、対照の再接続（DUR=記録の秒数、既定 40）
 tests/qemu4/secret-scan.sh $E                           # 証跡に秘密の値がないことを確かめる（件数だけ出す）
 tests/qemu4/lab.sh down
 ```
 
 - T06 は 300 秒の観測を含むので、1 変種で 7〜8 分かかる。R2 は `lab.sh mon <機体> 'set_link c3 off'` でケーブル3 の両端を落とす。
 - 復帰は 1 台につき 3 回まで接続を試し、何回目で成功したかを記録する（初回接続の成否とリトライ込みの復帰を分けるため）。
-- T09・T10 は `macsec-frames.py` を端末 A の `/var/tmp` に一時的に置いて送信に使い、終了時に消す。T09 の準備では、端末 B のアクセス NIC の ingress に一時的な nftables のルール（0x88E5 を破棄）を置き、改変フレームを送る前に消す。ゲストのカーネルは `macsec` モジュールのある版にそろえ、自動更新は止めておく（T08〜T10 の前に、端末 B で自動更新が macsec モジュールのないカーネルを入れていた）。
+- T10（と `T09_A=1` の T09）は `macsec-frames.py` を端末 A の `/var/tmp` に一時的に置いて送信に使い、終了時に消す。`T09_A=1` の T09 の準備では、端末 B のアクセス NIC の ingress に一時的な nftables のルール（0x88E5 を破棄）を置き、改変フレームを送る前に消す。
+- `t09s.sh` は、Switch に試験用のテーブル `bridge rdlab_t09s`（priority 50）を変種ごとに置いて消し、消えたことと計数を記録する。比較は `macsec-frames.py diff`。
+- `t11.sh` は、鍵サーバー（端末 A）の送信 SA の次の PN を `ip macsec set … pn 3221225728` で進めて、OSS の PN 枯渇による SAK の更新を起こす（ソフトウェアは変えない）。両端の `ip macsec show` を 0.2 秒ごとに記録し（`macsec-frames.py trace`）、連続 ping（`pingstat`）、Switch の捕捉（`an`）、OSS ログ（sudo で読む）、事象ログを `T11-timeline.txt` に時刻順に並べる。SAK の値は記録しない（`ip macsec show` の `key` は鍵識別子）。ゲストのカーネルは `macsec` モジュールのある版にそろえ、自動更新は止めておく（T08〜T10 の前に、端末 B で自動更新が macsec モジュールのないカーネルを入れていた）。
 - 各スクリプトは `$E/results.md` に 1 行ずつ追記し、各役割のログ（`collect`）、`switch-observe.sh` の差分、パケット捕捉を `$E` に残す。

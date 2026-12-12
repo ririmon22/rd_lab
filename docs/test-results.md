@@ -1,6 +1,6 @@
-# rd_lab 検査結果（QEMU 4 台、`baseline-v0.2.1`〜`baseline-v0.2.2`）
+# rd_lab 検査結果（QEMU 4 台、`baseline-v0.2.1`〜`baseline-v0.2.3`）
 
-[テスト仕様書](test-spec.md)の T01〜T07（`baseline-v0.2.1`）と、MACsec の追加検査 T08〜T10（`baseline-v0.2.2` で追加。6 章）を、構成 B（Linux 4 台）を模した QEMU の仮想機 4 台で実施した結果。物理 NIC・LAN ケーブル・商用 Switch による試験ではない（構成 A・構成 B の実機は未実施）。生の証跡（ログ、パケット捕捉、秘密バンドル）はリポジトリに含めず、試験機の `logs/vm4-20261212T0248/` に置いた（T08〜T10 は `logs/vm4-20261212T0811/`）。この表は、その `results.md` と各ログからの転記である。
+[テスト仕様書](test-spec.md)の T01〜T07（`baseline-v0.2.1`）と、MACsec の追加検査 T08〜T10（`baseline-v0.2.2` で追加。6 章）、Switch の中継点での改変による T09 と接続中の SAK 世代交代 T11（`baseline-v0.2.3` で追加。7 章）を、構成 B（Linux 4 台）を模した QEMU の仮想機 4 台で実施した結果。物理 NIC・LAN ケーブル・商用 Switch による試験ではない（構成 A・構成 B の実機は未実施）。生の証跡（ログ、パケット捕捉、秘密バンドル）はリポジトリに含めず、試験機の `logs/vm4-20261212T0248/` に置いた（T08〜T10 は `logs/vm4-20261212T0811/`、7 章は `logs/vm4-20261212T0849/`）。この表は、その `results.md` と各ログからの転記である。
 
 ## 1. 試験構成
 
@@ -28,8 +28,10 @@
 | T06 | R1、R2 | 既存: 影響なし。新規: タイムアウト | 既存: 維持。新規・再接続: 開かない | 既存: `sa-ready` を維持 | 既存: 300 秒後も双方向に疎通。新規の後の注入は出力 0。復帰はリトライ込み（4 章） | 合格（リトライ込みの復帰） |
 | T07 | ST-00〜ST-06 | すべて成功 | すべて開 | すべて `sa-ready` | すべて疎通。状態の変化は検出されない（5 章） | 観測（基準の限界） |
 | T08 | — | 成功 | 両ポート開 | 両端 GCM-AES-128（ICV 16）、`encrypt on`、`validate strict`、`replay on window 0` | ケーブル2 上の A の MACsec フレームはすべて E=1・C=1、マーカー 0 件（6 章） | 合格 |
-| T09 | 本体改変、ICV 改変 | 成功 | 両ポート開 | 両端 `sa-ready` | 改変フレームは B のアクセス NIC に到達し、`InPktsNotValid` +2 で破棄、上位層に届かない。同じ PN の元のフレームは受理（6 章） | 合格 |
-| T10 | 再提示 3 回 | 成功 | 両ポート開 | 両端 `sa-ready` | 再提示は B のアクセス NIC に到達し、`InPktsLate` +3 で破棄、上位層に届かない。新しい通信は届く（6 章） | 合格 |
+| T09（v0.2.2、A 側で改変） | 本体改変、ICV 改変 | 成功 | 両ポート開 | 両端 `sa-ready` | A のアクセス NIC から送った改変フレームは B のアクセス NIC に到達し、`InPktsNotValid` +2 で破棄、上位層に届かない。同じ PN の元のフレームは受理（6 章。履歴） | 合格 |
+| T09（v0.2.3、Switch の中継点で改変） | P（本体）、I（ICV） | 成功 | 両ポート開 | 両端 `sa-ready` | A は通常どおり送信。Switch の ens4→ens5 の forward フックで 1 バイト書き換えたフレームが B のアクセス NIC にバイト一致で到達し、各変種で `InPktsNotValid` +1・`InPktsLate` +0 で破棄、上位層に届かない。ルールを消した後の同じ経路の正常フレームは受理（7 章） | 合格 |
+| T10 | 再提示 3 回 | 成功 | 両ポート開 | 両端 `sa-ready` | 再提示は B のアクセス NIC に到達し、`InPktsLate` +3 で破棄、上位層に届かない。新しい通信は届く（6 章。7 章の回帰確認でも同じ） | 合格 |
+| T11 | 接続中の更新、対照の再接続 | 記録の間は EAP なし（対照は成功） | 両ポート開のまま | AN0（KN=1）→ AN1（KN=2）に両端が切り替え、約 2.9 秒後に旧 AN0 を両端で退役 | 連続 ping 両方向 720 件ずつで欠落 0、受信の最大間隔 0.101 秒。対照の再接続では A→B で約 13.2 秒途切れた（7 章） | 合格 |
 
 ## 3. T04・T05 の詳細
 
@@ -98,7 +100,7 @@ ST-02〜ST-04 の複製と ST-06 の変更は、試験の後に元に戻し、MA
 | 対象の実装 | `baseline-v0.2.1`（`df14585`）。C ソース・設定・テンプレートは変えていない |
 | 配布物 | ビルド機（Ubuntu 24.04.5、カーネル 6.8.0-155）で、タグの `git archive` から 3 役割を空のビルドディレクトリでビルド（終了コード 0、警告 0 件）。`VERSION` = `baseline-v0.2.1`。SHA-256: rd-supplicant `6f394fb5…`、rd-switch `2e3ea0b8…`、rd-radius `8b905728…` |
 | 試験機 | 1 章と同じ 4 台。カーネルは 4 台とも 6.8.0-147。T01〜T07 の後に端末 B で unattended-upgrades がカーネル 6.8.0-155（macsec モジュールなし）を入れていたので、B の GRUB の既定を 6.8.0-147 に固定し、4 台とも自動更新を止めた。配布物の `MANIFEST.sha256` の照合が通り、時刻のずれは 1 ms 未満 |
-| 手順 | `tests/qemu4/t08-10.sh`（[テスト仕様書の T08〜T10](test-spec.md#t08t10-の-macsec-の追加検査)）。フレームの取り出し・改変・再送と統計の読み取りは `tests/qemu4/macsec-frames.py`（鍵は扱わない） |
+| 手順 | `tests/qemu4/t08-10.sh`（[テスト仕様書の T08〜T10](test-spec.md#t08t11-の-macsec-の追加検査)）。フレームの取り出し・改変・再送と統計の読み取りは `tests/qemu4/macsec-frames.py`（鍵は扱わない） |
 
 ### T08 GCM 暗号スイート
 
@@ -134,12 +136,69 @@ ST-02〜ST-04 の複製と ST-06 の変更は、試験の後に元に戻し、MA
 
 試験の後、静的な近隣エントリ、B の一時ルール、端末 A に置いたツールが残っていないことと、両端 `sa-ready`・双方向の MACsec ping を確かめた。証跡を実際の秘密値と照合し、一致 0 件。
 
-T08〜T10 の範囲: 同じ SA の中での暗号化・完全性検証・リプレイ保護。SAK の世代交代（鍵の更新、PN の枯渇）、CAK/CKN の切り替え、XPN は確かめていない（後続の試験）。改変・再提示フレームは端末 A のアクセス NIC から送ったので、Switch とケーブル2 の間での改変は扱っていない。
+T08〜T10 の範囲: 同じ SA の中での暗号化・完全性検証・リプレイ保護。改変・再提示フレームは端末 A のアクセス NIC から送った。この T09 は、A 側で改変したフレームに対する B の受信検証として履歴に残す。`baseline-v0.2.3` で T09 の改変点を Switch の中継点に移し、SAK の世代交代を T11 として確かめた（7 章）。
 
-## 7. 既知の問題と未実施の項目
+## 7. T09（Switch の中継点）・T11 と、T08・T10 の回帰確認（`baseline-v0.2.3` の検査）
+
+| 項目 | 内容 |
+| --- | --- |
+| 実施日 | 2026-12-12（UTC）、08:49〜08:54。証跡は `logs/vm4-20261212T0849/`（`results.md`、`README.md`。使ったスクリプトの写しは `scripts/`） |
+| 対象の実装 | `baseline-v0.2.2`（`209fb55`）。`baseline-v0.2.3` では C ソース・設定・テンプレートを変えず、検査・資料・試験スクリプトだけを変えた |
+| 配布物 | ビルド機（Ubuntu 24.04.5）で、タグの `git archive` から 3 役割を空のビルドディレクトリでビルド（終了コード 0、警告 0 件）。`VERSION` = `baseline-v0.2.2`。SHA-256: rd-supplicant `f9d7af85…`、rd-switch `800a02ba…`、rd-radius `0f5a0a6a…`（`dist-sha256.txt`） |
+| 試験機 | 6 章と同じ 4 台（カーネル 6.8.0-147）。配布物の `MANIFEST.sha256` の照合が通り、時刻のずれは 1 ms 未満（`guests-precheck.txt`） |
+| 版 | 組み込みの wpa_supplicant 2.12（KaY）、hostapd 2.12.1、FreeRADIUS 3.2.11、Linux カーネル 6.8.0-147 の `macsec`（offload なし）、iproute2 6.1.0 |
+| 手順 | `tests/qemu4/t08-10.sh`（T08・T10）→ `t09s.sh`（T09）→ `t11.sh`（T11 と対照）の順に実施（[テスト仕様書の T08〜T11](test-spec.md#t08t11-の-macsec-の追加検査)）。T09 の v0.2.2 版（A 側で改変）は今回は実施していない（`T09_A=1` で再実行できる） |
+
+### T08・T10 の回帰確認
+
+| 観点 | 判定 | 観測事実 | 証跡 |
+| --- | --- | --- | --- |
+| T08 実際の設定と回線上 | 合格 | 両端 `cipher suite: GCM-AES-128, using ICV length 16`、`encrypt on`、`validate strict`、`replay on window 0`。MACsec ping A→B が届き、ケーブル2 の MACsec フレーム 4 件はすべて E=1・C=1・SC=1・AN=0、マーカー `RDLAB-T08` 0 件 | `t08-macsec-{a,b}.txt`、`t08-sw-out-b.pcap`、`t08-ping.txt` |
+| T10 再受理されない | 合格 | 受理されたフレーム（PN=6、130 バイト）を A のアクセス NIC から 3 回再提示。B のアクセス NIC に同じバイト列 4 件（最初＋3）が届き、RXSC `InPktsLate` +3、`InPktsOK` +0、`InPktsNotValid` +0。B の `IcmpInEchos` +0、MACsec IF のマーカー 1 件（最初だけ）。新しい ping 3 回は届いた（`InPktsOK` +3） | `t10-*`、`T10-switch-diff.txt` |
+
+### T09 MACsec データの完全性検証（改変点: Switch の中継点）
+
+改変点: Linux Switch（rd-sw）の bridge の forward フック。**ポート A（`ens4`、ケーブル1）からポート B（`ens5`、ケーブル2）へ中継する**、送信元 A・EtherType 0x88E5・長さ 130 バイト（bridge で見た長さ 116）のフレームだけを、試験用のテーブル `bridge rdlab_t09s`（chain `mangle_ab`、priority 50。rd-switch の `forward`（priority 0）の後、`obs_out`（priority 100）の前）で 1 バイト書き換えた。端末 A の送信処理・カーネル・鍵は変えていない。各変種で ping 1 回の後にテーブルを消し、残り 0 を確かめた。
+
+| 変種 | 観点 | 判定 | 観測事実 | 証跡 |
+| --- | --- | --- | --- | --- |
+| P（本体） | 改変点 | 記録 | オフセット 71（暗号化された本体）。ルールの計数 1 件 | `t09P-nft.txt` |
+| P | Switch 入口 → 改変点の後 | 合格 | 改変フレーム PN=1: ens4 受信と ens5 送信は長さ 130/130、違うバイト = [71] だけ（SHA-256 先頭 `ac74e107704a` → `496433d0fc21`） | `t09P-sw-in.pcap`、`t09P-sw-out.pcap`、`t09P-diff-sw.txt` |
+| P | 受信端末への到達 | 合格 | ens5 送信と B の ens4 受信はバイト一致（`496433d0fc21`）。Switch: ポート A の MACsec 入力 2、ポート B の MACsec 出力 2 | `t09P-b-in.pcap`、`t09P-diff-b.txt`、`T09-P-switch-diff.txt` |
+| P | 受信側の破棄 | 合格 | B の RXSC `InPktsNotValid` +1、`InPktsLate` +0、`InPktsOK` +0、SecTAG・SCI・SA の異常 +0。改変前の B の RX SA の次の PN = 1、改変フレームの PN = 1（リプレイ判定の対象ではない） | `t09P-s{0,1}-b-ms.txt` |
+| P | 上位層 | 合格 | B の `IcmpInEchos` +0、ping は届かない。B の MACsec IF の捕捉でマーカー `RDLAB-T09P` は 1 件（対照の分だけ） | `t09P-b-up.pcap`、`t09P-s*-b.icmp` |
+| P | 対照（同じ経路の正常フレーム） | 合格 | ルールを消した後の ping（PN=2）: 入口 → 改変点の後 → B の 3 か所でバイト一致（`86aae0f082ab`）。B の `InPktsOK` +1、`InPktsNotValid` +0、`IcmpInEchos` +1、A の `IcmpInEchoReps` +1 | `t09P-ctl-ping.txt`、`t09P-s2-*` |
+| I（ICV） | 改変点 | 記録 | オフセット 129（ICV の最後のバイト）。ルールの計数 1 件 | `t09I-nft.txt` |
+| I | Switch 入口 → 改変点の後 | 合格 | 改変フレーム PN=3: 違うバイト = [129] だけ（`207ad291b997` → `d666fb9d6e86`） | `t09I-sw-{in,out}.pcap`、`t09I-diff-sw.txt` |
+| I | 受信端末への到達 | 合格 | ens5 送信と B の ens4 受信はバイト一致（`d666fb9d6e86`）。Switch: ポート A の MACsec 入力 2、ポート B の MACsec 出力 2 | `t09I-b-in.pcap`、`t09I-diff-b.txt`、`T09-I-switch-diff.txt` |
+| I | 受信側の破棄 | 合格 | `InPktsNotValid` +1、`InPktsLate` +0、`InPktsOK` +0、異常 +0。改変前の次の PN = 3、改変フレームの PN = 3 | `t09I-s{0,1}-b-ms.txt` |
+| I | 上位層 | 合格 | `IcmpInEchos` +0。マーカー `RDLAB-T09I` は 1 件（対照の分だけ） | `t09I-b-up.pcap`、`t09I-s*-b.icmp` |
+| I | 対照 | 合格 | PN=4 の ping が 3 か所でバイト一致（`2f788d6d815b`）。`InPktsOK` +1、`IcmpInEchos` +1、A の `IcmpInEchoReps` +1 | `t09I-ctl-ping.txt`、`t09I-s2-*` |
+| — | T05 の MKA の ICV 不一致との区別 | 記録 | B の端末ログの `Computed ICV is not equal` は前後とも 0 件。書き換えたのは 0x88E5 だけで、EAPOL（0x888E）は書き換えていない | `T09S-b-console.log` |
+
+リプレイ判定との区別: 改変フレームの PN は B の RX SA の次の PN と同じ（新しい PN）で、増えたのは `InPktsNotValid` だけ、`InPktsLate` は増えていない。T10 の再提示では逆に `InPktsLate` だけが増えた。
+
+### T11 接続中の SAK 世代交代
+
+| 観点 | 判定 | 観測事実 | 証跡 |
+| --- | --- | --- | --- |
+| 契機（採用と性質） | 記録 | wpa_supplicant 2.12 の KaY（`src/pae/ieee802_1x_kay.c`）で SAK の更新の契機になるのは、(1) PN 枯渇（鍵サーバーが SAK Use を作るときに、自分の送信 SA の次の PN か受信の最小 PN、または相手の LPN が `pn_exhaustion` = 0xC0000000 を超える）、(2) 鍵サーバーの選出・参加者の変化、(3) 暗号スイートの変更、(4) `ieee802_1x_kay_new_sak()`（2.12 に呼び出し元はない）。(1) を採用した。経路は通常の動作だが、約 32 億フレームの送信を待つ代わりに、鍵サーバー（A、`key_server=yes`）の使用中の送信 SA の次の PN を `ip macsec set macsec0 tx sa 0 pn 3221225728 on`（0xC0000100）で進めた。**試験用の操作で、ソフトウェア（rd-supplicant、組み込みの wpa_supplicant、カーネル）は変えていない** | `results.md`、`T11-after-pnset-a.txt` |
+| 契機の発生 | 確認済み | 08:51:52.857 に PN を設定。A の OSS ログ: 08:51:56.719 `KaY: My OLPN exhaustion`、08:51:58.720 同じ行（その 12 ms 後の 08:51:58.732 に回線上で AN1 が現れた）、08:52:00.721 `Life time has not elapsed since prior SAK distributed`（直前の配布から 6 秒以内なので、続けては作らない） | `T11-a-oss.log`、`T11-timeline.txt` |
+| 新 SA への切り替え | 合格 | 送信の使用中 AN: B は 08:51:58.754、A は 08:51:58.898 の記録で AN0 → AN1。回線上の最初の AN1 は A→B 08:51:58.732、B→A 08:51:58.783。鍵識別子 KI: 旧 `007260eb…01000000` → 新 `007260eb…02000000`（KN 1 → 2、MI は同じ。値は鍵ではない）。新 SA の受信: B の RX AN1 の `InPktsOK` 889、A の RX AN1 の `InPktsOK` 887。rd-supplicant の事象 `段階=MKA/SA` は両端で tx_sa/rx_sa 1 → 2（08:51:58.77〜.80） | `T11-{a,b}-sa-changes.txt`、`T11-post-{a,b}-ms.txt`、`T11-wire-{a2b,b2a}.txt`、`T11-timeline.txt` |
+| 旧 SA の退役 | 合格 | 旧 AN0 の送信 SA・受信 SA は、A で 08:52:01.728、B で 08:52:01.764 の記録までに両端から消えた（切り替えから約 2.9〜3.0 秒。`MKA_SAK_RETIRE_TIME` 3 秒と合う）。回線上の AN0 の最後は A→B 08:51:58.723、B→A 08:51:58.750。事象 `段階=MKA/SA` は両端で 2 → 1（08:52:01.78〜.81）。記録の終わりに旧 AN の SA は 0 | `T11-{a,b}-sa-changes.txt`、`T11-post-*-ms.txt` |
+| 通信への影響 | 合格 | 連続 ping（0.05 秒間隔、変更の 8 秒前から 36 秒）A→B: 送信 720、受信 720、欠落 0、受信の最大間隔 0.100 秒。B→A: 720 / 720、欠落 0、最大間隔 0.101 秒。観測できた通信断はない（ping の間隔 0.05 秒の 2 倍程度の揺らぎだけ） | `T11-{a,b}-flow.txt`、`T11-{a,b}-flow-stat.txt` |
+| 再接続・再認証との区別 | 確認済み | 記録の間に EAP・接続・切断の事象は A・B とも 0 件、RADIUS の判定行 38 → 38、MACsec IF の ifindex A 11 → 11、B 14 → 14（作り直されていない）。SA は一度もすべて消えず、旧と新が重なった | `T11-timeline.txt` |
+| 対照（B の「4) 再接続」） | 記録 | 08:52:48.170 に操作。B: EAPOL-Logoff を送り KaY と MACsec IF を撤去（08:52:48.57）→ EAP-TLS 成功（08:52:57.74）→ 送受信 SA 有効（08:53:00.78）。RADIUS の判定行 38 → 40、B の ifindex 14 → 15、新しい SA は AN2（KI `007260eb…03000000`）。A→B の ping: 720 件中 482 受信、欠落 238、受信の最大間隔 13.221 秒（08:52:48.558 の後）。回線上の A→B も 08:52:48.555 〜 08:53:01.775 の間フレームがない。B→A の ping は作り直す前の MACsec IF に結び付いていて再接続後に送れなかった（受信 166 / 720）ため、B→A の断の時間は測れていない | `T11R-timeline.txt`、`T11R-*` |
+
+T11 の範囲: 鍵サーバーの送信 PN を契機にした 1 回の更新（AN0 → AN1）。鍵サーバーでない側（B）の PN による `Peer LPN exhaustion`、鍵サーバーの再選出による更新、AN の一巡（4 回以上の更新）、実際に PN を使い切るまでの長時間の通信、CAK/CKN の切り替え、XPN は確かめていない。組み込み wpa_supplicant の INFO 水準のログに SA の設定・切り替え・退役の記録はないので、その時刻は 0.2 秒ごとの `ip macsec show` の記録（分解能 0.2 秒）と回線上の捕捉で求めた。SAK の値はどこにも記録していない（KI は MI と鍵番号）。
+
+試験の後、試験用の nft テーブル（`bridge rdlab_t09s`）、静的な近隣エントリ、記録用のプロセスが残っていないことと、両端 `sa-ready`・MACsec ping を確かめた（`post-check.txt`）。証跡を実際の秘密値と照合し、一致 0 件（`secret-scan.txt`）。
+
+## 8. 既知の問題と未実施の項目
 
 - **Switch の RADIUS 件数の持ち越し（既知の集計不具合）**: Switch のイベントログ「802.1X 認証」の「要求・応答・再送の件数」は、認証の成功・失敗の時にだけ 0 に戻す。RADIUS の応答がなくタイムアウトした試行の件数は、次の認証の行に持ち越される（例: T06 の復帰時、`要求 7 件、応答 6 件、再送 3 件`）。判定には使っていない。未修正。
 - **T06 の復帰**: RADIUS 復旧直後の初回接続が失敗する（4 章）。原因の切り分けと、仕様として許すかの判断が残る。
-- **未実施**: 構成 A（商用 Switch）、構成 B の実機（物理 NIC と LAN ケーブル）。ケーブルを抜いたときの認可の扱い、NIC ドライバの影響は、QEMU では確かめていない（R2 は QEMU のリンク断で模擬した）。T08〜T10 も QEMU の virtio NIC（MACsec の offload なし）でだけ確かめた。物理 NIC での MACsec offload、商用 Switch を通した改変・再提示は未検証。SAK の世代交代と CAK/CKN の切り替えは後続の試験。
+- **未実施**: 構成 A（商用 Switch）、構成 B の実機（物理 NIC と LAN ケーブル）。ケーブルを抜いたときの認可の扱い、NIC ドライバの影響は、QEMU では確かめていない（R2 は QEMU のリンク断で模擬した）。T08〜T10 も QEMU の virtio NIC（MACsec の offload なし）でだけ確かめた。物理 NIC での MACsec offload、商用 Switch を通した改変・再提示は未検証。T09 の改変は Linux Switch の中で行ったもので、ケーブルの上や NIC の中での改変ではない。SAK の世代交代は T11 で 1 回（鍵サーバーの送信 PN を契機）だけ確かめた。7 章の T11 の範囲に挙げた更新の契機と、CAK/CKN の切り替えは後続の試験。
+- **T11 の観測不足**: (1) 対照の再接続の B→A の通信断の時間（ping が古い MACsec IF に結び付いていたため）。(2) SA の設定・切り替え・退役の時刻は、組み込み wpa_supplicant のログになく、0.2 秒ごとの `ip macsec show` で求めたので、0.2 秒より細かい順序（受信 SA を入れてから送信を切り替えるまで等）は回線上の捕捉からの推定にとどまる。(3) `Peer LPN exhaustion`（相手の PN による更新）は観測していない。
 - **T08〜T10 の作り直し**: 1 回目は、T09 の準備で一時ルールの `nft` の構文が誤っていて適用されず（生成時の ping が届いた）、生成フレームの捕捉も開始待ちが足りず 0 件だったので、T09 を観測不足とした。スクリプトを直して T08〜T10 を再実施した。1 回目の記録は `logs/vm4-20261212T0811/run1/` に残した。
 - **試験の作り直し**: 最初の T01〜T03（試験スクリプトの不具合で捕捉と証跡名を取れなかった回）、T06 の 1 回目（復帰を 1 回だけ試した回）、T07 の 1 回目（未承認プロセスの数え方と `replay` の読み取りの誤り）は、スクリプトを直して再実施した。結果は再実施の分。1 回目の記録も試験機の証跡に残した。

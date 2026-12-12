@@ -1,20 +1,10 @@
 #!/bin/bash
-# T08 GCM 暗号スイート、T09 MACsec データの完全性検証、T10 MACsec のリプレイ保護。
+# T08 GCM 暗号スイート、T10 MACsec のリプレイ保護（baseline-v0.2.3 では回帰確認に使う）。
+# T09_A=1 のときだけ、baseline-v0.2.2 の T09（端末 A のアクセス NIC から送った改変フレームに対する
+# B の受信検証。履歴）も行う。baseline-v0.2.3 の T09（Switch の中継点での改変）は t09s.sh。
 # 前提: deploy.sh 済み。V021 に baseline-v0.2.1 の証跡ディレクトリ（T02・T07 ST-00/ST-03 を再利用）。
 source "$(dirname "$0")/lib.sh"
 V021=${V021:-}
-MF=$Q/macsec-frames.py
-IPA=198.18.30.11 IPB=198.18.30.12
-# ping -p のマーカー（16 進）: RDLAB-T08 / RDLAB-T09 / RDLAB-T10 / RDLAB-NEW（対照の新しい通信）
-M08=52444c41422d543038 M09=52444c41422d543039 M10=52444c41422d543130 MNEW=52444c41422d4e4557
-mstat() { on "$1" 'ip -s macsec show' > "$E/$2.txt"; python3 -I "$MF" stats "$E/$2.txt" > "$E/$2.kv"; }
-icmp() { on "$1" 'nstat -asz IcmpInEchos IcmpInEchoReps' | awk '$1 ~ /^Icmp/ {printf "%s=%s ", $1, $2}' > "$E/$2.icmp"; }
-val() { tr ' ' '\n' < "$1" | sed -n "s/^$2=//p"; }
-dv() { echo $(( $(val "$E/$2" "$1") - $(val "$E/$3" "$1") )); }   # key new old
-snapall() { mstat b "$1-b-ms"; icmp b "$1-b"; icmp a "$1-a"; }
-icv_mka() { on b 'grep -c "Computed ICV is not equal" /var/tmp/console.log' ; }  # T05 の MKPDU の ICV 不一致（別物）
-ping_m() { local i; i=$(macsec_if "$1"); on "$1" "ping -n -c ${4:-1} -i 0.5 -W 2 -p $3 -I $i $2" > "$E/$5.txt" 2>&1; }
-pinged() { grep -q ' 0% packet loss' "$E/$1.txt" && echo 届いた || echo 届かない; }
 
 log "=== T08〜T10 開始"
 r_start || exit 1; sw_start || exit 1
@@ -50,8 +40,9 @@ t=$(python3 -I "$MF" tci "$E/t08-sw-out-b.pcap" RDLAB-T08 | paste -sd' ')
 ok=$(okms "$E/t08-macsec-a.txt" && okms "$E/t08-macsec-b.txt" && grep -q 'marker_RDLAB-T08=0' <<<"$t" && grep -q 'E=1 C=1' <<<"$t" && ! grep -q 'E=0' <<<"$t" && [ "$(pinged t08-ping)" = 届いた ] && echo 合格 || echo 不合格)
 row T08 "実際の設定と回線上（今回の再確認）" "$ok" "A: $(msline "$E/t08-macsec-a.txt")／B: $(msline "$E/t08-macsec-b.txt")。MACsec ping A→B=$(pinged t08-ping)。ケーブル2: $t" "t08-macsec-{a,b}.txt, t08-sw-out-b.pcap, t08-ping.txt"
 
-# ---------------- T09 完全性検証
-log "--- T09"
+# ---------------- T09（baseline-v0.2.2 の版。端末 A 側で改変）
+if [ "${T09_A:-0}" = 1 ]; then
+log "--- T09（A 側で改変。履歴）"
 n_icv0=$(icv_mka)
 # (1) B が受信したことのない（PN が新しい）フレームを作る: B の ingress（タップの後、MACsec の前）で 0x88E5 を一時的に落とす
 printf '%s\n' 'table netdev rdlab_t09 {' '  chain rx {' '    type filter hook ingress device "ens4" priority 0;' '    ether type 0x88e5 counter drop' '  }' '}' | on b "sudo nft -f -"
@@ -94,6 +85,7 @@ else
   row T09 "対照（同じ PN の元のフレーム）" "$([ "$ok2" = 1 ] && [ "$e2" = 1 ] && [ "$r2" = 1 ] && [ "$nv2" = 0 ] && [ "$lt2" = 0 ] && echo 合格 || echo 観測不足)" "改変していない元のフレームを同じ経路で送ると受理: InPktsOK +$ok2、InPktsNotValid +$nv2、InPktsLate +$lt2、B の IcmpInEchos +$e2、A の IcmpInEchoReps +$r2（改変フレームの PN は新しく、破棄の理由は改変だけ）" "t09-s1-*, t09-s2-*"
   row T09 "対照（新しい正常通信）" "$([ "$(pinged t09-new-ping)" = 届いた ] && [ "$ok3" -ge 3 ] && [ "$e3" = 3 ] && echo 合格 || echo 不合格)" "MACsec ping A→B 3 回=$(pinged t09-new-ping)、InPktsOK +$ok3、B の IcmpInEchos +$e3" "t09-new-ping.txt, t09-s3-*"
   row T09 "T05 の MKA の ICV 不一致との区別" 記録 "B の端末ログの MKPDU の ICV 不一致（Computed ICV is not equal）は試験の前後で $n_icv0 → $n_icv1 件。T09 の破棄はカーネル MACsec のデータフレーム（0x88E5）の受信統計で数え、MKA（EAPOL 0x888E）とは別" "T09 の b-console.log"
+fi
 fi
 
 # ---------------- T10 リプレイ保護

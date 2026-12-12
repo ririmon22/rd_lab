@@ -2,8 +2,8 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | `baseline-v0.2.2`（実装は `baseline-v0.2.1` と同じ。MACsec の追加検査 T08〜T10 の観測方法を足した。`baseline-v0.2.1` は `baseline-v0.2.0` に試験判定用の事象ログを足した版。認証・認可・鍵処理の方針は同じ） |
-| 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[テスト仕様書](test-spec.md)（T01〜T10 の判定基準）、[検査結果](test-results.md) |
+| 版 | `baseline-v0.2.3`（実装は `baseline-v0.2.1` と同じ。`baseline-v0.2.2` で MACsec の追加検査 T08〜T10 の観測方法を、`baseline-v0.2.3` で T09 の Switch の中継点での改変と T11 の SAK の世代交代の観測方法を足した。`baseline-v0.2.1` は `baseline-v0.2.0` に試験判定用の事象ログを足した版。認証・認可・鍵処理の方針は同じ） |
+| 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[テスト仕様書](test-spec.md)（T01〜T11 の判定基準）、[検査結果](test-results.md) |
 | 対象 | `src/common/`、`src/supplicant/`、`src/switch/`、`src/radius/` の C ソース、Makefile、設定例・テンプレート・raddb、`src/common/mkdist.sh`、ルートの `Makefile`、`scripts/pki.sh`、`tests/` |
 
 この文書は、基本設計の振る舞いを内部でどう実現するかを、現行コードを追える粒度で書く。対象はモジュール分割、主要関数、データ、処理の流れ、異常時の処理、資源と秘密の扱い、ビルド成果物と実機に配備したときのパス解決。処理の根拠には `ファイル: 関数名` の形でソースを示す。OSS の関数は、採用版のソースで確認した名前を書く。
@@ -280,7 +280,8 @@ sequenceDiagram
   2. `wpa_state == WPA_COMPLETED`。`auth.conf` の `eapol_flags=0` の有線 802.1X では、COMPLETED にはサプリカントポートの Authorized と同時に入る。
   3. `eapol_sm_failed` が偽。
 - **KaY の起動**（`tick`）: 認証用インターフェースがあり、KaY がまだなく、`auth_authorized()` が真のときに1回だけ `start_kay` を呼ぶ。もう一方の端末の状態は見ない。
-- **MKA の動作**: KaY 用インターフェースを追加すると、wpa_supplicant が `kay.conf` の `mka_cak`/`mka_ckn` から `ieee802_1x_create_preshared_mka` で MKA の参加者を作る。鍵サーバーの選出、SAK の生成と配布、SA の設定は OSS に任せる。ポリシー: `macsec_policy=1`、`macsec_integ_only=0`（暗号化あり）、`macsec_replay_protect=1`、`macsec_replay_window=0`。カーネルの受信検証は strict。暗号スイートは指定しない（`macsec_csindex` 未指定。wpa_supplicant 2.12 の既定 0 = `src/pae/ieee802_1x_kay.c` の `cipher_suite_tbl[0]` = GCM-AES-128、ICV 16 バイト）。暗号化・受信検証・リプレイ判定はカーネルの MACsec（offload なし）が行い、その結果は `ip -s macsec show` の受信統計に出る: 完全性検証の失敗は `InPktsNotValid`、リプレイ判定は `InPktsLate`（復号の前に PN で判定）、受理は `InPktsOK`。rd-supplicant はこれらの統計を読まず、事象ログにも出さない（T09・T10 は試験スクリプトが直接読む）。SAK の世代交代と CAK/CKN の切り替えは OSS の既定のままで、T08〜T10 の対象外。
+- **MKA の動作**: KaY 用インターフェースを追加すると、wpa_supplicant が `kay.conf` の `mka_cak`/`mka_ckn` から `ieee802_1x_create_preshared_mka` で MKA の参加者を作る。鍵サーバーの選出、SAK の生成と配布、SA の設定は OSS に任せる。ポリシー: `macsec_policy=1`、`macsec_integ_only=0`（暗号化あり）、`macsec_replay_protect=1`、`macsec_replay_window=0`。カーネルの受信検証は strict。暗号スイートは指定しない（`macsec_csindex` 未指定。wpa_supplicant 2.12 の既定 0 = `src/pae/ieee802_1x_kay.c` の `cipher_suite_tbl[0]` = GCM-AES-128、ICV 16 バイト）。暗号化・受信検証・リプレイ判定はカーネルの MACsec（offload なし）が行い、その結果は `ip -s macsec show` の受信統計に出る: 完全性検証の失敗は `InPktsNotValid`、リプレイ判定は `InPktsLate`（復号の前に PN で判定）、受理は `InPktsOK`。rd-supplicant はこれらの統計を読まず、事象ログにも出さない（T09・T10 は試験スクリプトが直接読む）。
+- **SAK の世代交代**: OSS（組み込み wpa_supplicant 2.12 の KaY）の既定のままで、rd_lab は契機を足していない。鍵サーバーは、SAK Use を作るたびに自分の送信 SA の次の PN（カーネルから `secy_get_transmit_next_pn` で読む）と受信の最小 PN、相手の SAK Use の LPN を `pn_exhaustion`（0xC0000000）と比べ、超えていれば新しい SAK を作って配る（ログ `KaY: My OLPN exhaustion` / `My LLPN exhaustion` / `Peer LPN exhaustion`）。ほかの契機は鍵サーバーの選出・参加者の変化と暗号スイートの変更で、`ieee802_1x_kay_new_sak()` は 2.12 に呼び出し元がない。直前の配布から `MKA_LIFE_TIME`（6 秒）たつまでは作らない（`Life time has not elapsed since prior SAK distributed`）。新しい SAK は次の AN（0 → 1 → 2 → 3 → 0）に入り、両端は新しい受信 SA を入れて送信の使用中 AN を切り替え、旧 SA を `MKA_SAK_RETIRE_TIME`（3 秒）の後に消す（T11 では 0.2 秒の分解能で、新旧の SA が重なる期間と約 3 秒後の退役を観測した。0.2 秒より細かい順序は確かめていない）。MACsec IF と MKA の参加者（MI）は作り直さない。rd-supplicant の `sa_view` は送受信 SA の数の変化を事象 `段階=MKA/SA`（`tx_sa=1 → 2 → 1`）として出すが、AN・PN・鍵識別子は出さない。T11 はそれらを `ip macsec show` の SA の行で観測する。そこに出る `key` は鍵識別子 KI（鍵サーバーの MI 12 バイト＋鍵番号 KN 4 バイト）で、SAK の値ではない。端末の「4) 再接続」は、KaY と MACsec IF を撤去して EAP-TLS からやり直すので、MKA の参加者と MACsec IF（ifindex）が作り直され、接続中の世代交代とは区別できる。CAK/CKN の切り替えは T11 の対象外。
 - **送受信 SA の成立**: `sa_view` で、有効な送信 SA と受信 SA がどちらも 1 以上なら `sa-ready` とする。
 
 ### 4.4 切断・再接続・終了
@@ -506,7 +507,8 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 | T01 | Switch: 起動時の閉鎖（5.2）、`forward` の drop と両ポート認可条件（5.3）、`on_sta_authorized` のポート単位の反映（5.4）、`eapol_local` による認証 EAPOL の受け入れ。端末: `do_connect`、`auth_authorized`（他端末を待たない） | 「両側未認可: 認可状態」「Aのみ認証（B未起動）: A最終EAP成功・待ち合わせなし」「Aのみ認可: 変化はAポートだけ」「未認可ポートで認証EAPOLが利用可能」「Bのみ認可: 変化はBポートだけ」、各状態での `check_block`（MACsec・平文、双方向）と平文 ping |
 | T02 | 端末: `start_kay`、`sa_view`、`ensure_macsec_addr`、`kay.conf` のポリシー。Switch: 両ポート認可時の MKA・MACsec 転送 | 「両ポート認可」「A/B 送受信SA成立（端末状態）」「A/B カーネルMACsec: 暗号化/strict検証」（`ip macsec show`）「MACsec IF 経由の試験データ」（双方向）「Switch観測点の有効性（認可時の転送出力計数）」「平文迂回（access0 直接）の不達」「lan-a/lan-b 転送出力フレームの保護」（捕捉中の MACsec 以外 0、平文マーカー 0） |
 | T03 | 端末: `do_disconnect(true)`（Logoff、KaY 撤去）。Switch: `sta_authorized_cb(0)` → `port_close`、他ポートの維持、`forward` による転送停止。復帰: `do_connect`、メニュー 4 と `eapol_sm_configure` | (1)「端末A: 送信停止・SA撤去（端末側の観測）」、(2)「Switch: Aポートの認可解除」「Switch: Bポートの認可維持」、(3)「端末Aの送信停止（Switch入力で観測）」（注入なしの 3 秒間）、(4) 注入フレームによる各方向・種別の `check_block`（MKA は宛先 01:80:C2:00:00:03 で注入）と「切断後の平文ping」、「観測スクリプト（tools/switch-observe.sh）の差分とカウンタの一致」（実機の構成 B で使う観測スクリプトの確認）、「EAPOL-Logoff（観測）」「再認証からの復帰（メニュー1）」「再接続（メニュー4, B）」 |
-| T08〜T10 | 端末: `kay.conf` のポリシー（4.3 の MKA の動作）。カーネル MACsec の暗号化・受信検証・リプレイ判定（OSS とカーネルの機能で、rd_lab の C コードは変えない）。Switch: 両ポート認可時の MACsec の中継 | `tests/qemu4/t08-10.sh`（`netns-lab.sh` には含まない）。`ip macsec show`、ケーブル2 の捕捉の SecTAG（E・C ビット）、受信端末の `ip -s macsec show` の差分と `nstat`、受信端末のアクセス NIC と MACsec IF の捕捉 |
+| T08〜T10 | 端末: `kay.conf` のポリシー（4.3 の MKA の動作）。カーネル MACsec の暗号化・受信検証・リプレイ判定（OSS とカーネルの機能で、rd_lab の C コードは変えない）。Switch: 両ポート認可時の MACsec の中継 | `tests/qemu4/t08-10.sh`（T08・T10。`T09_A=1` で `baseline-v0.2.2` の A 側で改変する T09）、`tests/qemu4/t09s.sh`（T09）。`netns-lab.sh` には含まない。`ip macsec show`、ケーブル2 の捕捉の SecTAG（E・C ビット）、受信端末の `ip -s macsec show` の差分と `nstat`、受信端末のアクセス NIC と MACsec IF の捕捉。T09 は Switch の `forward` の後（bridge の forward フック、priority 50）に試験用のテーブル `bridge rdlab_t09s` を一時的に置き、ポート A → ポート B のフレームを書き換える。rd-switch のテーブル `bridge rd_lab` は変えない。観測点は Switch のポート A の入力（改変前）、ポート B の出力（改変後）、端末 B のアクセス NIC と MACsec IF |
+| T11 | 端末: 4.3 の SAK の世代交代（OSS の KaY とカーネル MACsec）、`sa_view` の事象 `段階=MKA/SA`。対照は「4) 再接続」（`do_disconnect` → `do_connect`） | `tests/qemu4/t11.sh`。契機は鍵サーバーの送信 SA の次の PN を `ip macsec set … pn` で進める試験用の操作。両端の `ip macsec show` の 0.2 秒ごとの記録、OSS ログ（時刻を UTC に直す）、事象ログ、Switch の両ポートの出力の捕捉（AN ごと）、連続 ping を時刻で並べる |
 | 追加 | `lease_refresh` とリース切れ。端末のメニュー 0 | 「Linux Switch 異常終了時の閉鎖」（SIGKILL）、「端末A/B メニュー0で終了」 |
 | 共通 | `rd_log_*`、秘密の扱い（7 章）、配布物からの起動（2.3） | 「RADIUS/Switch 非対話起動」「ログ・捕捉への秘密混入なし」。`results.md` の冒頭に、使った配布物の `VERSION` と展開先を記録する |
 
@@ -518,7 +520,7 @@ T03 では、次の3つを別々の確認として判定する: 端末自身の�
 | --- | --- | --- |
 | 構成 A（商用 Switch、B-C） | 未実施 | 機種未選定。T01〜T03 とも未実施 |
 | 構成 B（Linux 4 台、物理 NIC とケーブル） | 未実施 | 物理機を使える環境がなかった。手順はテスト仕様書と README まで整えた |
-| QEMU 4 台の予備確認（`baseline-v0.2.1` の配布物） | 実施 | T01〜T07、T08〜T10（MACsec の追加検査）。[検査結果](test-results.md)。予備確認であり、構成 A・B の結果には転記しない |
+| QEMU 4 台の予備確認（`baseline-v0.2.1`・`baseline-v0.2.2` の配布物） | 実施 | T01〜T07、T08〜T10（MACsec の追加検査）、T09（Switch の中継点での改変）と T11（接続中の SAK 世代交代、`baseline-v0.2.2` の配布物）。[検査結果](test-results.md)。予備確認であり、構成 A・B の結果には転記しない |
 | 配布物の作成と再配置での起動（VM） | 実施 | 下の「配布物の確認」 |
 | netns 予備確認（VM、配布物から起動） | 実施 | 下の「netns 予備確認」。予備確認であり、構成 A・B の結果には転記しない |
 
