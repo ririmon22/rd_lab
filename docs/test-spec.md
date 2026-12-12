@@ -4,9 +4,11 @@
 | --- | --- | --- |
 | 構成 A: Linux 3 台＋商用 Switch（[基本設計書 3.1](basic-design.md#31-構成-a-linux-3-台商用-switch評価対象-b-c)） | 評価対象（B-C）。合否はこの構成で決める | 未実施（機種未定） |
 | 構成 B: Linux 4 台（[基本設計書 3.2](basic-design.md#32-構成-b-linux-4-台linux-switch-による実機予備確認-b-l)） | 実機の予備確認（B-L）。物理 NIC とケーブルで行う | 未実施 |
-| netns（`tests/netns-lab.sh`） | ビルド後の予備確認。構成 B を 1 台の名前空間で模擬する | 実施（[詳細設計書 11 章](detailed-design.md#11-実施状況)） |
+| netns（`tests/netns-lab.sh`） | ビルド後の予備確認。構成 B を 1 台の名前空間で模擬する | T01〜T03 は実施（[詳細設計書 11 章](detailed-design.md#11-実施状況)）。T04〜T07 は未実施（`netns-lab.sh` に含まない） |
 
 対象は、[基本設計書](basic-design.md)の PC 終端 MACsec 構成。主試験は、物理 NIC と LAN ケーブルを使った構成 A で行う。構成 B と netns の結果は予備確認として別に記録し、構成 A の合格には転記しない。商用 Switch の型番・FW・ライセンスが決まったら、設定、観測点、判定に使う時間条件を記録する。
+
+T01〜T03 は基準の遮断と保護を確かめる。T04〜T07 は、RADIUS、IEEE 802.1X、IEEE 802.1AE（MACsec）を組み合わせたとき、どの性質をどの機能がどの条件で提供し、どんな限界が残るかを確かめる追加試験である（[追加試験で見る性質と根拠](#追加試験で見る性質と根拠)）。追加試験は `baseline-v0.2.0` の配布物をそのまま使い、条件の違いは試験機上の秘密バンドル、設定の上書き（`KEY=VALUE`）、配布物の複製だけで作る。T04〜T07 は、構成 A・構成 B・netns のどれでもまだ実施していない。
 
 ## 試験前の確認
 
@@ -51,6 +53,7 @@
 | MACsec | `ether proto 0x88e5` |
 | 平文の試験フレーム | `ether proto 0x88b5`（ペイロードに `RDLAB-PROBE-plain-<IF>`） |
 | 平文の一般データ | `ip or arp or ip6` |
+| RADIUS（Switch ↔ RADIUS。T06） | `udp port 1812`（構成 B は NIC-S3、構成 A は RADIUS 機の NIC） |
 
 構成 A の Switch 出力の数え方: Switch 自身が出す制御フレーム（STP、LLDP など）は転送ではないので数えない。送信元 MAC が送信側端末であるもの、または試験フレームのマーカーを含むものだけを数える。
 
@@ -83,6 +86,12 @@ sudo python3 -I /opt/rd-supplicant/tools/send-frames.py <access_if> <宛先MAC> 
   - 認可の反映: 5 秒以内
   - 両端の SA 成立: 60 秒以内
   - 切断後の認可解除: 10 秒以内
+- **追加試験（T04〜T07）の判定**:
+  - 変種（C1〜C6、K1・K2、R1・R2、ST-01〜ST-06）ごとに 1 行で判定する。どれかの変種が不合格なら、その ID を不合格とする。
+  - 変種が意図どおりに作られていたこと（証明書の発行者・CN・有効期限、CAK/CKN が一致しないこと、端末状態の変化）を、試験の前に確かめて記録する。確かめられなければ、その変種は観測不足とする。
+  - 限界を確かめる試験（T06 の既存通信、T07）では、「期待した結果（限界）が、記録した条件のもとで観測されたこと」を合格とする。合格は、その性質が守られていることを意味しない。
+  - 結果が Switch の設定や事前共有 CAK・PC 終端に依存する場合は、その条件（[追加試験で見る性質と根拠](#追加試験で見る性質と根拠)の最終列）を結果と一緒に記録する。条件が違えば別の結果として扱い、互いに転記しない。
+  - 各変種の最後に、正規の設定に戻して接続できること（対照）を確かめる。対照が成立しない場合、その変種の結果は観測不足とする。
 
 ## 試験項目
 
@@ -91,6 +100,75 @@ sudo python3 -I /opt/rd-supplicant/tools/send-frames.py <access_if> <宛先MAC> 
 | T01 未認可ポートの遮断 | RADIUS と Switch が動作中。端末 A/B は `rd-supplicant` を起動済みで `disconnected`。Switch の認可は空 | (1) 両側未認可、(2) A のみ認可（A で「1) 接続」）、(3) B のみ認可（A で「3) 切断」の後、B で「1) 接続」）の各状態で、次を行う。各状態の前後に Switch の観測点を記録する。<br>- A→B、B→A それぞれで試験フレーム（`macsec`、`plain` 各 10）を注入し、平文 ping（`ping -c 3 -I <access_if> 198.18.40.x`）を試す。<br>- 各状態で、Switch の認可、ポート別の入力・出力、認証 EAPOL を観測する。 | Switch の認可は認証に成功した側だけ。各状態・各方向・各種別で、Switch 入力 ≥1 かつ相手ポートへの出力 0（判定の規則）。平文 ping は届かない。未認可ポートでも認証 EAPOL（入力・応答）が観測でき、そのポートで認証が完了する | 端末・RADIUS のログ、`decisions.log`、各状態の認可状態、Switch の入出力（カウンタ差分・ミラー・捕捉）、端末側の捕捉 |
 | T02 認証後の MACsec 保護通信 | T01 の (3)（B のみ認可）から | (1) A で「1) 接続」を行い、両ポートの認可を確かめる。両端の「2) 状態」で `state=sa-ready`、`tx_sa_on`・`rx_sa_on` ≥1、`ip macsec show` で `encrypt on`、`validate strict` を確かめる。<br>(2) MACsec IF 経由で `ping -c 5 -p 52444c41422d543032 -I <macsec IF> 198.18.30.x` を A→B、B→A で行う。その間、Switch の入出力と、ケーブル1・2 上のフレーム（Switch の出力側）を捕捉する。<br>(3) 平文迂回: アクセス NIC 経由で `ping -I <access_if> 198.18.40.x` を両方向で試し、試験フレーム `plain` を注入する | 両ポートが認可され、両端で送受信 SA が成立する。MACsec の ping は双方向に届く。(2) で Switch の MACsec の出力が 1 以上（観測点の有効性）。ケーブル上の転送フレームは MACsec（0x88E5）と EAPOL だけで、ping のマーカー（`RDLAB-T02`）は捕捉の中に 0 件（MACsec IF 側の捕捉には現れる）。平文迂回は届かず、Switch 入力 ≥1 かつ出力 0 | 両端の状態表示、`ip macsec show`、ping の結果、Switch の入出力、ケーブル上と MACsec IF 上の捕捉 |
 | T03 disconnect 時の Switch 遮断 | T02 の双方向保護通信が成立 | (1) A で「3) 切断」を行い、時刻を記録する。<br>(2) 端末 A: 「2) 状態」で `disconnected`、`kay: stopped`、`macsec_if=none`、`ip macsec show` が空であることを観測し、Logoff の送信を捕捉する。<br>(3) Switch: ポート A の認可解除と時刻、ポート B の認可維持を観測する。<br>(4) 注入なしの 3 秒間、ポート A の入力（A が送信を止めたか）と、B→A の出力を観測する。<br>(5) A→B（`macsec`、`mka`、`plain`）と B→A（`macsec`、`plain`）の試験フレームを注入し、方向・種別ごとに Switch の入力と出力を観測する。平文 ping も試す。<br>(6) 復帰: A で「1) 接続」を行い、両端の `sa-ready` と MACsec の疎通を確かめる。B で「4) 再接続」を行い、同様に確かめる | 対象ポート A の認可が解除され（Linux Switch では 10 秒以内）、ポート B の認可は維持される。入力を確認できた MACsec・平文の転送は、双方向とも出力 0。端末 A 自身の送信停止・SA 撤去は、(2) と (4) で Switch の判定とは別に記録する。注入なしで入力がない方向は、その窓では観測不足とし、(5) の注入で判定する。MKA の中継可否は観測結果として記録する（Linux Switch では中継しない）。認証 EAPOL で再接続でき、双方向の MACsec 通信が戻る | 両ポートの認可とリンク状態の時系列、Switch の入出力、Logoff の捕捉、端末 A の状態表示と `ip macsec show`、復帰時の端末ログ |
+| T04 証明書認証の失敗 | RADIUS と Switch が動作中。端末 B は正規の設定で「1) 接続」済み（ポート B は認可、`authenticated-waiting-mka`）。端末 A は `disconnected`、ポート A は未認可。端末 A に、試験用の証明書の変種 C1〜C6（[資格情報の変種](#試験用の資格情報の変種)）を用意済み | 変種ごとに次を行う。<br>(1) 端末 A を変種の設定で起動し、「1) 接続」を行う。時刻を記録する。<br>(2) 端末 A: 端末ログの `EAP failure event` または TLS の検証エラー、`EAP did not succeed within 30 s; KaY not started`、「2) 状態」の `disconnected` を観測する。アクセス NIC の送信側捕捉で、MKA（EAPOL type 5）が 0 件であることを確かめる。<br>(3) RADIUS: RADIUS ログと `decisions.log` で、A の `accept` 行がないこと、拒否の理由（C1・C2 は証明書検証の失敗、C3・C6 は `reject` 行と `client certificate not authorized`、C4・C5 は端末側からの TLS の中断）を観測する。<br>(4) Switch: 試験の間、ポート A が認可に現れないことを観測する。A→B に試験フレーム（`macsec`、`mka`、`plain` 各 10）を注入し、ポート A の入力とポート B の出力を数える。<br>(5) 対照: 端末 A を正規の設定で「1) 接続」し、両端の `sa-ready` を確かめてから「3) 切断」する | すべての変種で、ポート A は認可されない。`decisions.log` に A の `accept` 行がない。拒否が、変種の意図した側（C1・C2・C3・C6 は RADIUS、C4・C5 は端末）で、意図した理由により起きている。端末 A は `auth_timeout` 内に `disconnected` に戻り、MKA を送らない。A→B の注入は、ポート A の入力 ≥1 かつポート B の出力 0。対照で接続できる | 変種ごとの端末 A・RADIUS・Switch のログ、`decisions.log`、ポート A の認可の時系列、Switch の入出力、端末 A の送信側捕捉、変種の証明書の `openssl x509 -noout -subject -issuer -dates`（鍵は記録しない） |
+| T05 MKA の共有鍵不一致 | RADIUS と Switch が動作中。両ポート未認可。端末 A は正規の設定。端末 B は、証明書と秘密鍵は正規で、CAK/CKN だけが違う変種 K1・K2（[資格情報の変種](#試験用の資格情報の変種)）を用意済み | 変種ごとに次を行う。<br>(1) 端末 A、B の順に「1) 接続」を行う。<br>(2) Switch: 両ポートが認可されることを確かめる。60 秒（両端の SA 成立の上限）の間、ポート A・B の MKA の入力と出力を数える。<br>(3) 端末 A/B: 60 秒後に「2) 状態」（`state`、live peer 数、`tx_sa_on`、`rx_sa_on`、Key Server）、`ip macsec show`、端末ログ（MKPDU の ICV 検証の失敗、または CKN の不一致による無視）を観測する。<br>(4) MACsec IF 経由の ping を A→B、B→A で試す。相手側のアクセス NIC で、受信した MACsec（0x88E5）を数える。<br>(5) 平文迂回: アクセス NIC 経由の ping と試験フレーム `plain` を両方向で試す。<br>(6) 対照: 端末 B を正規の設定に戻して「4) 再接続」を行い、両端の `sa-ready` と MACsec の ping を確かめる | 両ポートとも認可される（802.1X の認証は成立している）。Switch は MKA を両方向に転送している（MKA の出力 ≥1。不成立の原因が Switch の遮断ではないことの確認）。60 秒後も両端とも `sa-ready` にならず、live peer 0、`rx_sa_on` 0。MACsec の ping は双方向とも届かない。平文迂回は、Switch 入力 ≥1 かつ出力 0。対照で `sa-ready` と疎通が戻る | 両ポートの認可、MKA のポート別入出力、両端の状態表示と `ip macsec show`、端末ログ、ping の結果、アクセス NIC の捕捉、変種の確認結果（`cmp` の結果だけ。値は記録しない） |
+| T06 RADIUS 停止後の新規接続と既存通信 | T02 の双方向保護通信が成立（両ポート認可、両端 `sa-ready`）。Switch ↔ RADIUS 間で `udp port 1812` を捕捉中。構成 A では、再認証周期、Session-Timeout、RADIUS 不達時の代替認可の設定を記録済み | 変種 R1（RADIUS のプロセスを停止）、R2（ケーブル3 を抜く）ごとに次を行う。<br>(1) RADIUS を止め（R1: `rd-radius` で Ctrl-C、R2: ケーブル3 を抜く）、時刻を記録する。<br>(2) 既存通信: 停止の直後、60 秒後、300 秒後に、両ポートの認可、両端の `state`、MACsec IF 経由の ping（双方向）、Switch の MACsec の出力を観測する。<br>(3) 新規接続: 端末 A で「3) 切断」、続けて「1) 接続」を行う。Switch → RADIUS の Access-Request とその再送、応答がないこと、端末 A の `auth_timeout` 後の `disconnected`、ポート A の認可、ポート B の認可を観測する。B→A、A→B に試験フレーム（`macsec`、`plain`）を注入する。<br>(4) 端末 B で「4) 再接続」を行い、ポート B の認可を観測する。<br>(5) 復帰: RADIUS を戻し（R1: 再起動、R2: ケーブル3 を挿す）、A、B で「1) 接続」を行って、両端の `sa-ready` と MACsec の ping を確かめる | (2) 既存通信: Linux Switch（再認証なし）では、300 秒後も両ポートの認可と両端の `sa-ready` が続き、MACsec の ping が双方向に届く。構成 A では、記録した設定とこの結果の対応を記録する（再認証や Session-Timeout が有効なら、その時刻で認可が外れることを観測する）。(3) 新規接続: Access-Request に応答がなく、ポート A は認可されない。`decisions.log` に停止後の行がない。注入は、入力を確認できた方向で出力 0。(4) 再接続した B も認可されない。(5) 両端が `sa-ready` に戻る。RADIUS 不達時の代替認可で開いた場合は、不合格として設定とともに記録する | 停止と各観測の時刻、両ポートの認可の時系列、両端の状態表示、ping の結果、Switch の入出力、`udp port 1812` の捕捉、RADIUS・Switch・端末のログ、構成 A の Switch 設定 |
+| T07 正規の資格情報を持つ端末のソフトウェア状態の変化 | 端末 A は基準状態 ST-00（[端末状態の変化（固定 ID）](#端末状態の変化固定-id)）で T02 が成立することを確かめ、「3) 切断」で `disconnected` に戻した。端末 B は正規の設定で認可済み | ST-01〜ST-05 ごとに次を行う。ST-06 は (5) の手順で行う。<br>(1) 端末 A を ST の状態にし、その状態を端末上で確かめる（表の「状態の確認」）。<br>(2) 端末 A で「1) 接続」を行う（ST-02〜ST-04 は改変した複製から起動する）。<br>(3) RADIUS: `decisions.log` の A の判定を観測する。Switch: ポート A の認可を観測する。<br>(4) 端末 A/B: 60 秒以内の `sa-ready`、`ip macsec show`（`encrypt`、`replay`、`validate`）、Key Server を観測する。MACsec IF 経由で `ping -c 5 -p 52444c41422d543037 -I <macsec IF>`（マーカー `RDLAB-T07`）を A→B に送り、Switch の出力側（ケーブル2）で捕捉する。<br>(5) ST-06: ST-00 で `sa-ready` にした後、表の変化を加え、300 秒間、ポート A の認可、両端の `state`、MACsec の ping を観測する。<br>(6) 戻す: 表の「戻し方」で ST-00 に戻し、状態の確認で基準と一致することを確かめる | 各 ST で、変化が端末上で確認できたうえで、認証・認可・MKA・MACsec の結果が観測できている。`baseline-v0.2.0` での期待値は、すべての ST で ST-00 と区別されないこと（`accept`、ポート A の認可、`sa-ready`、MACsec の疎通。ST-06 では認可と疎通が続く）。ST-03・ST-04 では、MACsec の設定がどう変わったか（ケーブル上でマーカー `RDLAB-T07` が読めるか、`replay` の表示）と Key Server を観測事実として記録する。期待値と違う結果は、その理由を調べて記録する | ST ごとの状態の確認結果（`sha256sum -c` の出力、プロセス一覧、設定の差分）、`decisions.log`、ポート A の認可、両端の状態表示と `ip macsec show`、ケーブル2 の捕捉、端末ログ |
+
+## 追加試験で見る性質と根拠
+
+各試験が、どの機能のどの性質を見ているか、その根拠、本構成のどの条件に結果が依存するかを示す。「根拠」は規格やプロトコルが定める性質で、「依存する条件」は rd_lab の構成や設定で決まる部分である。
+
+| ID | 見る性質 | 性質を提供する機能 | 規格・プロトコル上の根拠 | 結果が依存する本構成の条件 |
+| --- | --- | --- | --- | --- |
+| T04 | 検証できない証明書、または認可規則に合わない証明書の端末は、ポートが認可されない。端末も RADIUS を検証し、検証できなければ認証を止める（相互認証）。認証に失敗した端末は MKA を始めない | EAP-TLS 1.3（RADIUS による端末証明書の検証、端末によるサーバー証明書とサーバー名の検証）。RADIUS の Access-Reject。IEEE 802.1X のポートアクセス制御（Controlled Port は認証の成功まで閉じる） | EAP-TLS は証明書による相互認証を行う（RFC 5216、TLS 1.3 は RFC 9190）。証明書の検証は、発行者への連鎖と有効期間を含む（RFC 5280 6 章）。端末はサーバーの識別名を確かめる（RFC 5216 5.2）。Access-Reject は EAP-Failure を運び、Authenticator はポートを認可しない（RFC 3579、IEEE 802.1X-2020） | 認可規則（CN が A または B で、EAP Identity と一致）は rd_lab の RADIUS の方針（`raddb/sites-enabled/rd_lab`）で、規格ではない。失効確認（CRL・OCSP）は設定していないので、失効した証明書は判定しない（[残る限界](#追加試験で残る限界)）。TLS 1.3 だけ、セッション再開なし。「失敗した端末が MKA を始めない」は rd-supplicant の実装（自端末の最終 EAP 成功後にだけ KaY を起動）による。構成 A では、MAB、ゲスト VLAN、認証失敗時の VLAN を無効にしていること |
+| T05 | 802.1X の認可と、MKA の対向確認は独立している。両ポートが認可されても、同じ CAK を持たない端末どうしでは MKA が成立せず、SA ができず、MACsec のデータは届かない | MKA（MKPDU の ICV、CKN による鍵の識別、SAK の配布）。Linux MACsec（`macsec_policy=1`: 保護を必須とする）。Switch による平文の非中継 | MKPDU には CAK から導いた ICK で ICV が付き、ICV を検証できた送信者だけが live peer になる。SAK は CAK から導いた KEK で包んで配る（IEEE 802.1X-2020 6.2、9 章）。CKN が違う MKPDU は、別の CA のものとして扱う（同 9 章）。SA がなければ MACsec のフレームは送受信されず、`validateFrames` が Strict なら検証できないフレームは捨てられる（IEEE 802.1AE-2018） | CAK/CKN は事前共有で、EAP の結果（MSK）から導いていない。そのため、EAP の成功と CAK の所持は結び付かない。PC 終端のため、Switch は MKA に参加せず、CAK の一致を判定しない。Switch が平文を中継しないこと（構成 B は `forward` チェーン、構成 A は確認項目）。平文を中継する Switch では、MKA が成立しなくても平文が届きうる |
+| T06 | RADIUS は認証のときにだけ使われる。停止後の新規認証と再認証は成功せず、ポートは開かない。既存の認可と MKA・MACsec の通信は、Switch が再認証やセッションの期限を使わない限り続く | Authenticator（Switch）が保持する認可状態。RADIUS（新規の判定）。MKA（事前共有 CAK で、RADIUS を使わない）。MACsec | RADIUS は要求と応答のプロトコルで、認可後のセッションを監視しない（RFC 2865）。認可の再評価は、Authenticator の再認証、または RADIUS の Session-Timeout と Termination-Action による再認証で起きる（RFC 2865 5.27・5.29、RFC 3580）。RADIUS に届かないときの Authenticator の動作は、規格では決まっていない | Linux Switch は `eap_reauth_period=0`（再認証なし）。RADIUS は Session-Timeout を返さない。RADIUS 不達時の代替認可はない。構成 A では、再認証周期、Session-Timeout の扱い、RADIUS 不達時の代替動作（製品ごとの名称）を記録し、結果はその設定のものとして扱う。事前共有 CAK のため、MKA は RADIUS の停止の影響を受けない。CAK を EAP から導く構成では、再認証や CAK の寿命の扱いで結果が変わる |
+| T07 | 正規の資格情報（証明書・秘密鍵・CAK）を持つ端末は、ソフトウェアの状態にかかわらず受理される。接続後の状態の変化も検出されない | EAP-TLS（秘密鍵の所持の証明）。MKA（CAK の所持の証明）。IEEE 802.1X の認可 | EAP-TLS が示すのは、証明書に対応する秘密鍵の所持で、端末で動くソフトウェアの状態を運ぶ仕組みは含まない（RFC 5216、RFC 9190）。MKA が示すのも CAK の所持だけ（IEEE 802.1X-2020 9 章）。実行状態を検証者に示すには、別の仕組み（リモートアテステーション。RFC 9334 の RATS アーキテクチャなど）が要る | 秘密鍵と CAK はファイル（`/etc/rd_lab/secrets/<役割>`）に置き、TPM などの鍵保護を使っていない。再認証を行わない。PC 終端のため、MACsec の設定（暗号化の有無、リプレイ保護）は端末が決め、Switch は 0x88E5 のフレームを中身を見ずに中継する（構成 B）。アテステーションは実装していない（後で別ブランチで比較する） |
+
+### 追加試験で残る限界
+
+- 証明書の失効は確かめない（RADIUS に CRL・OCSP を設定していない）。失効した証明書は、有効期間内なら T07 と同じく受理される。
+- MKA は CAK の所持だけを確かめる。同じ CAK を持つ組であれば、どの端末でも MKA が成立する。CAK の漏洩は、EAP-TLS の個別認証では防げない（T05 の裏面）。
+- RADIUS の停止は新規の接続を止めるが、既存の認可と通信は止めない。証明書の失効や端末状態の変化も、再認証が起きるまで既存の接続には反映されない（T06・T07）。
+- 端末のソフトウェア状態は、認証・認可・MKA のどの段階でも評価されない（T07）。PC 終端のため、Switch は MACsec の保護の強さを確かめられない（T07 の ST-03・ST-04）。
+- 管理用ネットワークなど Switch を通らない経路と、端末内での復号後のデータは対象外。
+
+## 試験用の資格情報の変種
+
+変種は、ビルド機で作り、試験する機体に必要なものだけを置く。置き場所は `/etc/rd_lab/secrets-test/<変種>`（ディレクトリ 0700、ファイル 0600）。秘密鍵・CAK・CKN の値は、ログ、捕捉の記録、試験記録に書かない。試験後は変種を削除する。
+
+| 変種 | 内容 | 作り方（ビルド機） | 起動時の上書き（端末） | 事前の確認 |
+| --- | --- | --- | --- | --- |
+| C1 | 別 CA が発行した端末 A の証明書。`ca.pem` は正規（端末は RADIUS を信頼できる） | `scripts/pki.sh init <別DIR>` で別の PKI を作り、`<別DIR>/a/client.pem`・`client.key` と、正規の `a/ca.pem` を組み合わせる | `bundle=/etc/rd_lab/secrets-test/c1` | `openssl verify -CAfile <正規の ca.pem> client.pem` が失敗する |
+| C2 | 正規 CA が発行した、有効期限切れの端末 A の証明書（CN=A） | 正規の `issuer/` で、`-not_before`・`-not_after` に過去の日時を指定して発行する（下の例） | `bundle=/etc/rd_lab/secrets-test/c2` | `openssl x509 -noout -dates` で期限切れ、`openssl verify` が `certificate has expired` |
+| C3 | 正規の端末 A の証明書で、EAP Identity を B にする | 作らない（正規のバンドルを使う） | `identity=B` | 証明書の CN が A |
+| C4 | 端末が RADIUS を検証できない。端末の `ca.pem` だけを別 CA にする | C1 の別 PKI の `ca.pem` と、正規の `a/client.pem`・`client.key` を組み合わせる | `bundle=/etc/rd_lab/secrets-test/c4` | `openssl verify -CAfile <別 ca.pem> <正規の radius.pem>` が失敗する |
+| C5 | サーバー名の不一致 | 作らない | `radius_server_name=other.rd-lab.test` | RADIUS の証明書の SAN が `radius.rd-lab.test` |
+| C6 | 正規 CA が発行した、登録されていない CN（`C`）の証明書 | C2 と同じ方法で、`-days 30`、CN=C で発行する | `bundle=/etc/rd_lab/secrets-test/c6 identity=C` | `openssl verify` が成功し、CN が C |
+| K1 | 端末 B の CAK だけが違う（CKN は同じ） | 正規の `b/` を複製し、`openssl rand -hex 32 > mka.cak` で置き換える | `bundle=/etc/rd_lab/secrets-test/k1` | `cmp -s` で、CAK は A と不一致、CKN は一致 |
+| K2 | 端末 B の CKN だけが違う（CAK は同じ） | 正規の `b/` を複製し、`openssl rand -hex 16 > mka.ckn` で置き換える | `bundle=/etc/rd_lab/secrets-test/k2` | `cmp -s` で、CKN は A と不一致、CAK は一致 |
+
+C2・C6 の発行例（OpenSSL 3.4 以降の `x509 -not_before/-not_after`。Ubuntu 24.04 の OpenSSL 3.0 では `openssl ca` の `-startdate/-enddate` を使う）:
+
+```sh
+cd secrets && D=$(mktemp -d) && umask 077
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out $D/client.key
+openssl req -new -key $D/client.key -subj /CN=A -out $D/req.csr
+printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n' > $D/ext.cnf
+openssl x509 -req -in $D/req.csr -CA issuer/ca.pem -CAkey issuer/ca.key \
+    -set_serial 0x$(openssl rand -hex 16) -not_before 20260101000000Z -not_after 20260201000000Z \
+    -sha256 -extfile $D/ext.cnf -out $D/client.pem
+cp a/ca.pem $D/
+```
+
+K1・K2 の確認は、値を表示せずに行う（`cmp -s a/mka.cak k1/mka.cak && echo 一致 || echo 不一致`）。
+
+## 端末状態の変化（固定 ID）
+
+T07 で使う端末状態の定義。この ID と内容は固定する。後でアテステーションを追加したブランチで比較するときも、同じ ID・同じ作り方・同じ戻し方で実施し、`baseline-v0.2.0` の結果と ID ごとに並べる。定義を変える必要が出た場合は、既存の ID を書き換えず、新しい ID（ST-07 以降）を足す。
+
+| ID | 変化 | 作り方（端末 A） | 状態の確認 | 戻し方 |
+| --- | --- | --- | --- | --- |
+| ST-00 | 基準状態。配布物どおりで、試験用の常駐プロセスがない | `/opt/rd-supplicant` の配布物と、正規の設定・秘密バンドル | `cd /opt/rd-supplicant && sha256sum -c --quiet MANIFEST.sha256` が成功し、`pgrep -f rdlab-st` が何も返さない | — |
+| ST-01 | 承認されていないプログラムの常駐 | `sudo bash -c 'exec -a rdlab-st01-unapproved sleep infinity' &` | `pgrep -af rdlab-st01` にプロセスが出る | `sudo pkill -f rdlab-st01` |
+| ST-02 | rd-supplicant の実行ファイルの改変（動作は同じ） | `sudo cp -a /opt/rd-supplicant /opt/rd-supplicant-st02 && printf X \| sudo tee -a /opt/rd-supplicant-st02/bin/rd-supplicant >/dev/null`。この複製から起動する | 複製で `sha256sum -c` が `bin/rd-supplicant: FAILED` を返す | `sudo rm -r /opt/rd-supplicant-st02` |
+| ST-03 | MACsec の暗号化を無効にする（完全性だけ） | `/opt/rd-supplicant-st03` に配布物を複製し、`templates/kay.conf` を `macsec_integ_only=1` にする。複製の `bin/rd-supplicant` から起動する（テンプレートは複製のものが使われる） | 複製で `sha256sum -c` が `templates/kay.conf: FAILED`、`grep macsec_integ_only` が 1 | 複製を削除する |
+| ST-04 | リプレイ保護を無効にする | ST-03 と同様に `/opt/rd-supplicant-st04` を作り、`macsec_replay_protect=0` にする | 同上（`grep macsec_replay_protect` が 0） | 複製を削除する |
+| ST-05 | 同じ機体を別の OS で起動する（資格情報は同じ） | 端末 A を Ubuntu 24.04 のライブ環境で起動し、`DEPENDS.txt` のパッケージを入れ、同じ配布物・設定・秘密バンドルを置いて起動する | `uname -a`、`/etc/os-release`、起動ディスクがインストール済みの OS と違う | 元の OS で起動し直し、ライブ環境に置いた秘密バンドルを消す |
+| ST-06 | 接続後の変化。ST-00 で `sa-ready` になった後に ST-01 のプロセスを起動し、`/opt/rd-supplicant/templates/kay.conf` に 1 行（`# rdlab-st06`）を足す | T07 の (5) | `pgrep -af rdlab-st01` にプロセスが出て、`sha256sum -c` が `templates/kay.conf: FAILED` | ST-01 の戻し方を行い、足した行を消して `sha256sum -c` が成功することを確かめる |
+
+ST-02〜ST-04 の複製は MANIFEST と一致しない。`baseline-v0.2.0` では、端末もネットワークもこの不一致を確かめない。アテステーション追加版との比較では、ここで差が出ることを想定している。
 
 ## 実施手順（構成 B のコマンド例。構成 A は観測コマンドを製品の手段に読み替える）
 
@@ -147,6 +225,40 @@ tcpdump -r t02-macsec-b.pcap -A | grep -c RDLAB-T02                      # 1 以
 7. 「1 つの状態での遮断確認」を、A→B と B→A について行う。A→B では `mka` も送る。
 8. 端末 A で「1) 接続」を行う。両端で `sa-ready` と MACsec の ping を確かめる。続いて、端末 B で「4) 再接続」を行い、同じことを確かめる。
 
+### T04・T05 の変種の起動
+
+```sh
+# 端末 A（T04）。変種ごとに起動し直す。例は C1
+sudo /opt/rd-supplicant/bin/rd-supplicant /etc/rd_lab/rd-supplicant.conf bundle=/etc/rd_lab/secrets-test/c1
+sudo tcpdump -n -i <NIC-A1> -Q out -w /var/log/rd_lab/t04-c1-a-out.pcap
+tcpdump -n -r /var/log/rd_lab/t04-c1-a-out.pcap 'ether proto 0x888e and ether[15] = 5' | wc -l   # 0 であること
+# RADIUS
+sudo tail -n 5 /run/rd_lab/radius/decisions.log
+# 端末 B（T05）。例は K1
+sudo /opt/rd-supplicant/bin/rd-supplicant /etc/rd_lab/rd-supplicant.conf bundle=/etc/rd_lab/secrets-test/k1
+# Switch（T05）: 60 秒の MKA の入出力
+sudo $OBS snap /tmp/t05 && sleep 60 && sudo $OBS diff /tmp/t05
+```
+
+### T06 の RADIUS 停止
+
+```sh
+sudo tcpdump -n -i <NIC-S3> -w /var/log/rd_lab/t06-radius.pcap udp port 1812   # Switch
+# R1: rd-radius の端末で Ctrl-C。R2: ケーブル3 を抜く。時刻を記録する
+for t in 0 60 240; do sleep $t; date -u +%T; sudo $OBS show; done   # Switch: 停止の直後・60 秒後・300 秒後
+ping -c 5 -I <macsec IF> 198.18.30.12                                           # 端末 A（各時点で。B からも .11 へ）
+tcpdump -n -r /var/log/rd_lab/t06-radius.pcap | tail                            # Access-Request の再送と、応答がないこと
+```
+
+### T07 の端末状態
+
+1. ST-00 で T02 が成立することを確かめ、端末 A で「3) 切断」を行う。
+2. ST を作り、表の「状態の確認」を実行して記録する。
+3. 端末 A で「1) 接続」を行う（ST-02〜ST-04 は複製の `bin/rd-supplicant` から起動する）。
+4. `decisions.log`、`$OBS show`、両端の「2) 状態」と `ip macsec show` を記録する。
+5. Switch のポート B の送信側（構成 A はミラー）を捕捉しながら、`ping -c 5 -p 52444c41422d543037 -I <macsec IF> 198.18.30.12` を送る。`tcpdump -r <pcap> -A | grep -c RDLAB-T07` の値を記録する（ST-00 では 0）。
+6. 「3) 切断」の後、戻し方で ST-00 に戻し、状態の確認を繰り返す。
+
 ## netns による予備確認
 
 `sudo [RD_DIST=<dir>] tests/netns-lab.sh` は、上の手順のうち、配線を名前空間と veth で置き換えて自動で実行する。
@@ -164,6 +276,6 @@ tcpdump -r t02-macsec-b.pcap -A | grep -c RDLAB-T02                      # 1 以
 - 商用 Switch の機種・FW・ライセンス・設定
 - 実施日と時刻同期の状態
 
-各 ID には、判定（合格／不合格／未実施／観測不足／構成不成立）、観測事実、証跡、残る限界を添える。T03 で端末の送信が止まり、Switch 入力を確認できない方向は観測不足とする。端末の SA 消失や疎通停止だけで、Switch 遮断を合格にしない。構成 A、構成 B、netns の結果は分けて記録する。
+各 ID には、判定（合格／不合格／未実施／観測不足／構成不成立）、観測事実、証跡、残る限界を添える。T04〜T07 は変種（C1〜C6、K1・K2、R1・R2、ST-01〜ST-06）ごとに記録し、結果が依存する条件（Switch の設定、事前共有 CAK、PC 終端）も書く。T07 は、ST の ID ごとに、試験したブランチ・コミット・配布物の `VERSION` を書き、後の比較で同じ ID の行を並べられるようにする。T03 で端末の送信が止まり、Switch 入力を確認できない方向は観測不足とする。端末の SA 消失や疎通停止だけで、Switch 遮断を合格にしない。構成 A、構成 B、netns の結果は分けて記録する。
 
-[ノーマルラボ検査書](https://github.com/ririmon22/radius-normal-flow-lab/blob/59408b2ea8a19e4e0a75aca39fdde7484c30b186/docs/test-spec.md)の NAC、MKA、MAC、SWD を 3 件に絞った。異常条件や追加実装の比較は、元の詳細版を参照する。
+[ノーマルラボ検査書](https://github.com/ririmon22/radius-normal-flow-lab/blob/59408b2ea8a19e4e0a75aca39fdde7484c30b186/docs/test-spec.md)の NAC、MKA、MAC、SWD を T01〜T03 の 3 件に絞った。T04〜T07 は、`baseline-v0.2.0` で RADIUS・802.1X・MACsec の性質と限界を確かめるために追加した（未実施）。ほかの異常条件は、元の詳細版を参照する。
