@@ -39,10 +39,12 @@ export E=$PWD/logs/vm4-$(date -u +%Y%m%dT%H%M)          # 証跡（git 管理外
 printf '| 試験ID・変種 | 観点 | 判定 | 観測事実 | 証跡 |\n| --- | --- | --- | --- | --- |\n' > $E/results.md
 tests/qemu4/t0103.sh; tests/qemu4/t04.sh; tests/qemu4/t05.sh; tests/qemu4/t06.sh
 tests/qemu4/t07.sh; tests/qemu4/t07-st05.sh            # ST-05 は端末 A を別の OS インスタンス（a2）で起動し直す
+V021=<T02・T07 の証跡ディレクトリ> tests/qemu4/t08-10.sh   # MACsec の追加検査（T08 は V021 の T02・T07 の証跡も集計する）
 tests/qemu4/secret-scan.sh $E                           # 証跡に秘密の値がないことを確かめる（件数だけ出す）
 tests/qemu4/lab.sh down
 ```
 
 - T06 は 300 秒の観測を含むので、1 変種で 7〜8 分かかる。R2 は `lab.sh mon <機体> 'set_link c3 off'` でケーブル3 の両端を落とす。
 - 復帰は 1 台につき 3 回まで接続を試し、何回目で成功したかを記録する（初回接続の成否とリトライ込みの復帰を分けるため）。
+- T09・T10 は `macsec-frames.py` を端末 A の `/var/tmp` に一時的に置いて送信に使い、終了時に消す。T09 の準備では、端末 B のアクセス NIC の ingress に一時的な nftables のルール（0x88E5 を破棄）を置き、改変フレームを送る前に消す。ゲストのカーネルは `macsec` モジュールのある版にそろえ、自動更新は止めておく（T08〜T10 の前に、端末 B で自動更新が macsec モジュールのないカーネルを入れていた）。
 - 各スクリプトは `$E/results.md` に 1 行ずつ追記し、各役割のログ（`collect`）、`switch-observe.sh` の差分、パケット捕捉を `$E` に残す。
