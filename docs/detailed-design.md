@@ -109,9 +109,9 @@ flowchart TB
 
 | 解決するもの | 方法 | 根拠 |
 | --- | --- | --- |
-| `<prefix>` | `realpath("/proc/self/exe")` の 2 つ上のディレクトリ（`<prefix>/bin/<実行ファイル>`） | `rd_prefix` |
-| 既定のテンプレート・raddb・ライブラリ・辞書・ログ | `<prefix>/templates`、`<prefix>/raddb`、`<prefix>/lib`、`<prefix>/share/freeradius`、`<prefix>/var/log`（設定で上書きしなかった場合） | `rd_prefix_path`。呼び出しは各 `main` |
-| 設定ファイル中の相対パス | その設定ファイルのあるディレクトリ基準。起動引数 `KEY=VALUE` の相対パスは作業ディレクトリ基準 | `rd_conf_load`（項目ごとに基準を保存）、`rd_conf_path` |
+| `<prefix>` | `realpath("/proc/self/exe")` の 2 つ上のディレクトリ（`<prefix>/bin/<実行ファイル>`） | `rd_install_prefix` |
+| 既定のテンプレート・raddb・ライブラリ・辞書・ログ | `<prefix>/templates`、`<prefix>/raddb`、`<prefix>/lib`、`<prefix>/share/freeradius`、`<prefix>/var/log`（設定で上書きしなかった場合） | `rd_install_path`。呼び出しは各 `main` |
+| 設定ファイル中の相対パス | その設定ファイルのあるディレクトリ基準。起動引数 `KEY=VALUE` の相対パスは作業ディレクトリ基準 | `rd_config_load`（項目ごとに基準を保存）、`rd_config_get_path` |
 | `rd-radius` が読む共有ライブラリ | 実行ファイルの RUNPATH `$ORIGIN/../lib`。同梱ライブラリどうしは RUNPATH `$ORIGIN` | `src/radius/Makefile` |
 | rlm_* モジュール | `libdir`（既定 `<prefix>/lib`）を raddb の `libdir = $ENV{RD_RADIUS_LIBDIR}` で渡す。FreeRADIUS の `fr_dlopenext` は `FR_LIBRARY_PATH` を `libdir` より優先するので、`rd-radius` は起動時に `unsetenv("FR_LIBRARY_PATH")` を呼ぶ | `src/radius/main.c: main` |
 | 辞書 | `main_config.dictionary_dir` に `dictdir`（既定 `<prefix>/share/freeradius`） | `src/radius/main.c: main` |
@@ -124,29 +124,29 @@ flowchart TB
 
 | 区分 | 関数 | 入力 | 出力・作用 |
 | --- | --- | --- | --- |
-| 設定 | `rd_conf_load` | 設定ファイルのパス、`KEY=VALUE` 引数 | ファイルの `key=value` 行（`#` で始まる行と空行は無視）を読み、引数で上書きする。最大 64 キー。項目ごとに相対パスの基準（ファイルのディレクトリ、または作業ディレクトリ）を保存する。形式誤りは `-1` |
-| 設定 | `rd_conf`、`rd_conf_req`、`rd_conf_int` | キー、既定値 | 値を返す。`rd_conf_req` は未設定、`rd_conf_int` は数値でない・負の値のとき、メッセージを出して `exit(2)` |
-| 設定 | `rd_conf_path` | キー、既定値（絶対パス） | 相対パスを、その項目の基準ディレクトリで絶対パスに変換して返す。未設定なら既定値（NULL なら必須として `exit(2)`） |
-| 配備 | `rd_prefix`、`rd_prefix_path` | —、`<prefix>` からの相対パス | 実行ファイルの位置から `<prefix>` を求め、その下のパスを返す（2.3） |
-| ネットワーク | `rd_if_has_addr` | IF 名、IPv4 アドレス | `getifaddrs` で、その IF にアドレスがあるかを返す |
-| ネットワーク | `rd_route_source` | 宛先 IPv4、ポート | UDP ソケットを `connect` し（パケットは送らない）、`getsockname` で、カーネルが選ぶ送信元アドレスを返す |
-| ログ | `rd_log_tee` | ディレクトリ、名前 | stdout/stderr をパイプに付け替え、tee スレッド（`tee_main`）が端末と `<dir>/<name>-<時刻>.log`（0600）へ写す。OSS の出力も含む。`rd-switch` と `rd-radius` が使う |
-| ログ | `rd_log_dual` | ディレクトリ、名前 | ログファイルだけを開く。`rd_log` の行を端末とファイルへ書く。`rd-supplicant` が使う（OSS のログは別ファイル） |
+| 設定 | `rd_config_load` | 設定ファイルのパス、`KEY=VALUE` 引数 | ファイルの `key=value` 行（`#` で始まる行と空行は無視）を読み、引数で上書きする。最大 64 キー。項目ごとに相対パスの基準（ファイルのディレクトリ、または作業ディレクトリ）を保存する。形式誤りは `-1` |
+| 設定 | `rd_config_get`、`rd_config_get_required`、`rd_config_get_int` | キー、既定値 | 値を返す。`rd_config_get_required` は未設定、`rd_config_get_int` は数値でない・負の値のとき、メッセージを出して `exit(2)` |
+| 設定 | `rd_config_get_path` | キー、既定値（絶対パス） | 相対パスを、その項目の基準ディレクトリで絶対パスに変換して返す。未設定なら既定値（NULL なら必須として `exit(2)`） |
+| 配備 | `rd_install_prefix`、`rd_install_path` | —、`<prefix>` からの相対パス | 実行ファイルの位置から `<prefix>` を求め、その下のパスを返す（2.3） |
+| ネットワーク | `rd_interface_has_ipv4` | IF 名、IPv4 アドレス | `getifaddrs` で、その IF にアドレスがあるかを返す |
+| ネットワーク | `rd_route_source_address` | 宛先 IPv4、ポート | UDP ソケットを `connect` し（パケットは送らない）、`getsockname` で、カーネルが選ぶ送信元アドレスを返す |
+| ログ | `rd_log_start_tee` | ディレクトリ、名前 | stdout/stderr をパイプに付け替え、tee スレッド（`tee_thread_main`）が端末と `<dir>/<name>-<時刻>.log`（0600）へ写す。OSS の出力も含む。`rd-switch` と `rd-radius` が使う |
+| ログ | `rd_log_start_dual` | ディレクトリ、名前 | ログファイルだけを開く。`rd_log` の行を端末とファイルへ書く。`rd-supplicant` が使う（OSS のログは別ファイル） |
 | ログ | `rd_log` | タグ、書式 | `YYYY-mm-ddTHH:MM:SS.uuuuuu [タグ] 本文` の1行を書く |
 | ログ | `rd_event` | タグ、段階、対象、結果、理由の書式 | 判定用の事象ログを、`rd_log` の1行として `事象 段階=… 対象=… 結果=… 理由=…` の形で書く（3.3） |
-| ログ | `rd_log_close` | — | tee を止めて（`tee_stop` パイプに1バイト書き、スレッドを join）、ログファイルを閉じる。`atexit` でも呼ばれる。fork した子プロセス（`tee_pid` と異なる PID）では何もしない |
-| 秘密 | `rd_read_secret` | パス、バッファ | ファイルを読み、末尾の改行を除く。group/world の権限があるファイルや空のファイルは拒否する |
-| 秘密 | `rd_wipe` | ポインタ、長さ | `volatile` 経由で 0 を書き、最適化で消されないようにする |
-| 秘密 | `rd_is_hex` | 文字列、最小長・最大長 | 偶数長の 16 進文字列かを判定する（CAK 32〜64 文字、CKN 2〜64 文字） |
-| テンプレート | `rd_render_file` | テンプレートのパス、`struct rd_var` 配列 | `@NAME@`（英大文字・数字・`_`）を値に置換した文字列を返す。未定義の名前はエラーで、途中結果は消去する。形式に合わない `@` はそのまま出す |
-| テンプレート | `rd_memfd` | 名前、内容 | `memfd_create(MFD_CLOEXEC)` に内容を書いて先頭に戻し、fd を返す。パスには `/proc/self/fd/N` が入る |
-| その他 | `rd_mkdir_private` | パス | `mkdir -p` 相当。作るディレクトリのモードは 0700 |
+| ログ | `rd_log_close` | — | tee を止めて（`tee_stop_pipe` パイプに1バイト書き、スレッドを join）、ログファイルを閉じる。`atexit` でも呼ばれる。fork した子プロセス（`tee_owner_pid` と異なる PID）では何もしない |
+| 秘密 | `rd_read_secret_file` | パス、バッファ | ファイルを読み、末尾の改行を除く。group/world の権限があるファイルや空のファイルは拒否する |
+| 秘密 | `rd_secure_wipe` | ポインタ、長さ | `explicit_bzero`（glibc）で 0 を書き、最適化で消されないようにする |
+| 秘密 | `rd_is_hex_string` | 文字列、最小長・最大長 | 偶数長の 16 進文字列かを判定する（CAK 32〜64 文字、CKN 2〜64 文字） |
+| テンプレート | `rd_render_template_file` | テンプレートのパス、`struct rd_template_var` 配列 | `@NAME@`（英大文字・数字・`_`）を値に置換した文字列を返す。未定義の名前はエラーで、途中結果は消去する。形式に合わない `@` はそのまま出す |
+| テンプレート | `rd_create_memfd_file` | 名前、内容 | `memfd_create(MFD_CLOEXEC)` に内容を書いて先頭に戻し、fd を返す。パスには `/proc/self/fd/N` が入る |
+| その他 | `rd_make_private_directories` | パス | `mkdir -p` 相当。作るディレクトリのモードは 0700 |
 
 ### 3.2 ログの排他と終了処理
 
 - tee スレッドとメインスレッドは、ログファイルへの書き込みを `log_lock`（pthread mutex）で排他する。
-- `tee_main` は `poll` で、データ用パイプ（`tee_pipe[0]`）と停止用パイプ（`tee_stop[0]`）を待つ。停止要求を受けると、読み取り側を非ブロックにしてバッファ済みの分だけを写して終わる。組み込みライブラリが書き込み側の複製を持ち続けても終了できるようにするため。
-- FreeRADIUS は起動時に、デバッガの有無を調べるため子プロセスを fork する（`fr_store_debug_state`）。その子が `exit()` しても、`rd_log_close` は `tee_pid` を見て親の tee を止めない。
+- `tee_thread_main` は `poll` で、データ用パイプ（`tee_data_pipe[0]`）と停止用パイプ（`tee_stop_pipe[0]`）を待つ。停止要求を受けると、読み取り側を非ブロックにしてバッファ済みの分だけを写して終わる。組み込みライブラリが書き込み側の複製を持ち続けても終了できるようにするため。
+- FreeRADIUS は起動時に、デバッガの有無を調べるため子プロセスを fork する（`fr_store_debug_state`）。その子が `exit()` しても、`rd_log_close` は `tee_owner_pid` を見て親の tee を止めない。
 
 ### 3.3 事象ログ（試験の判定用）
 
@@ -164,7 +164,7 @@ flowchart TB
 | 端末 | EAP-TLS サーバー証明書検証 | wpa_supplicant の `CTRL-EVENT-EAP-STATUS`（remote certificate verification）と `CTRL-EVENT-EAP-TLS-CERT-ERROR`（reason、depth、subject、err）。成功時は確認した内容 |
 | 端末 | EAP-TLS | 成功（EAP-Success）。失敗（端末が拒否した理由、送受信した TLS アラート。理由を取れない場合は「TLS 交換の後に EAP-Failure」という事実）。タイムアウト（EAP 開始・EAP-Failure の回数、サーバー証明書の検証の到達、wpa_state、最後の理由） |
 | 端末 | ポート認可（端末側）、MKA | 最終 EAP 成功の確認、KaY の起動・起動失敗 |
-| 端末 | MKA/SA | live/potential peer 数、Key Server、送受信 SA 数が変わったとき（200 ms ごとの `tick` で比べる）。KaY 起動から 60 秒たっても送受信 SA がそろわないとき 1 回だけ「タイムアウト」（動作は変えない。OSS ログ中の ICV 不一致の件数を添える） |
+| 端末 | MKA/SA | live/potential peer 数、Key Server、送受信 SA 数が変わったとき（200 ms ごとの `on_periodic_tick` で比べる）。KaY 起動から 60 秒たっても送受信 SA がそろわないとき 1 回だけ「タイムアウト」（動作は変えない。OSS ログ中の ICV 不一致の件数を添える） |
 | 端末 | 切断 | Logoff 送信・停止の別、契機（メニュー、認証タイムアウト、シグナル）、直前の状態と SA 数 |
 | Switch | 802.1X、802.1X 認証 | hostapd のログ通知（`hostapd_logger` のコールバック）から分類する。EAPOL-Logoff の受信、認証の成功・失敗と、その認証での RADIUS 要求・応答・再送の件数 |
 | Switch | ポート認可 | 認可（開）・解除（閉）と契機（802.1X 認証成功、EAPOL-Logoff、hostapd による削除、リース更新の失敗） |
@@ -198,7 +198,7 @@ flowchart TB
 2026-12-12T05:47:04.404929 [supplicant A] 事象 段階=MKA/SA 対象=A/52:54:00:a0:00:01 結果=送受信SA有効 理由=live=1 potential=0 key_server=yes tx_sa=1 rx_sa=1（前: live=1 tx_sa=0 rx_sa=0）
 ```
 
-既知の集計不具合: Switch の「802.1X 認証」の RADIUS 要求・応答・再送の件数（`struct port` の `rad_sent`、`rad_recv`、`rad_resent`）は、認証の成功・失敗の事象を出したときにだけ 0 に戻す。RADIUS の応答がないまま端末側がタイムアウトした試行の件数は、そのポートの次の認証の行に足される（QEMU 4 台の T06 復帰時に `要求 7 件、応答 6 件、再送 3 件` などを観測）。判定には使っておらず、未修正。直すときは、Authenticator が新しい認証を始めた時点（EAP-Request/Identity の送信、または `deauthenticated` の事象）で 0 に戻す。
+既知の集計不具合: Switch の「802.1X 認証」の RADIUS 要求・応答・再送の件数（`struct access_port` の `radius_requests_sent`、`radius_responses_received`、`radius_retransmissions`）は、認証の成功・失敗の事象を出したときにだけ 0 に戻す。RADIUS の応答がないまま端末側がタイムアウトした試行の件数は、そのポートの次の認証の行に足される（QEMU 4 台の T06 復帰時に `要求 7 件、応答 6 件、再送 3 件` などを観測）。判定には使っておらず、未修正。直すときは、Authenticator が新しい認証を始めた時点（EAP-Request/Identity の送信、または `deauthenticated` の事象）で 0 に戻す。
 
 `decisions.log` の行頭（`<時刻> accept|reject user=… nas=… nas_ip=… nas_port_id=… calling=…`）は変えていない。認可の理由の分類は `check-eap-tls` の中で `control:Tmp-String-0/1` に入れるだけで、判定の条件は変えていない。
 
@@ -233,20 +233,20 @@ flowchart TB
 
 | 関数 | 処理 | 呼び出す OSS・OS の機能 |
 | --- | --- | --- |
-| `main` | 設定読み込み → `rd_log_dual` → `access_if` の存在確認（`if_nametoindex`。なければ `access_if ... not found` で終了）→ wpa_supplicant の初期化 → メッセージコールバックと標準入力の登録 → 200 ms 周期の `tick` を登録 → メニュー表示 → イベントループ → 後始末 | `wpa_supplicant_init`、`wpa_msg_register_cb`、`eloop_register_read_sock`、`eloop_register_timeout`、`wpa_supplicant_run`、`wpa_supplicant_deinit` |
-| `add_iface` | テンプレートを展開し、memfd 経由で wpa_supplicant にインターフェースを追加する。展開した文字列は消去し、fd は追加後に閉じる | `rd_render_file`、`rd_memfd`、`wpa_supplicant_add_iface` |
-| `do_connect` | 認証用インターフェース（driver `wired`、`auth.conf`）を追加し、EAPOL-Start の再送を設定する | `if_up`（`SIOCSIFFLAGS`）、`eapol_sm_configure` |
-| `start_kay` | `mka.cak`、`mka.ckn` を読んで検査し、KaY 用インターフェース（driver `macsec_linux`、`kay.conf`）を追加する。CAK のバッファは消去する | `rd_read_secret`、`rd_is_hex`、`wpa_supplicant_add_iface`（内部で `ieee802_1x_create_preshared_mka`） |
-| `do_disconnect(logoff)` | `logoff` が真なら EAPOL-Logoff を送る。KaY、認証の順にインターフェースを外す | `eapol_sm_notify_logoff`、`wpa_supplicant_remove_iface` |
-| `on_msg` | 認証用インターフェースのイベントだけを見る。`CTRL-EVENT-EAP-STARTED` で成功フラグを下ろし、`-SUCCESS` で立て、`-FAILURE` で下ろす | `wpa_msg_register_cb` のコールバック |
-| `tick` | 最終 EAP 成功の判定と KaY の起動、認証タイムアウト、MACsec IF のアドレス付与、状態の更新を行い、200 ms 後に自身を再登録する | `os_get_reltime`、`os_reltime_expired` |
-| `auth_authorized` | 最終 EAP 成功を判定する（4.3） | `eapol_sm_failed` |
-| `sa_view` | KaY の principal 参加者について、`live_peers` の数、有効な送信 SA（`in_use && enable_transmit`）、有効な受信 SA（`in_use && enable_receive`）を数える | `ieee802_1x_kay_i.h` の `participant_list`、`txsc->sa_list`、`rxsc_list` |
-| `current_state`、`update_state` | 4 状態を判定し、変化したら `state: X -> Y` をログに出す | — |
-| `find_macsec_if` | `/sys/class/net/*/lower_<access_if>` があり、`uevent` が `DEVTYPE=macsec` の IF を探す | sysfs |
-| `ensure_macsec_addr` | MACsec IF に設定のアドレスがなければ付与して up にする | `SIOCGIFADDR`、`SIOCSIFADDR`、`SIOCSIFNETMASK` |
-| `do_status` | 状態ブロックを表示する（4.6） | `eapol_sm_get_method_name`、`wpa_supplicant_state_txt` |
-| `on_stdin`、`show_menu` | 行単位で番号を読み、操作を呼ぶ。EOF でメニューを無効にする | `eloop_unregister_read_sock` |
+| `main` | 設定読み込み → `rd_log_start_dual` → `access_if` の存在確認（`if_nametoindex`。なければ `access_if ... not found` で終了）→ wpa_supplicant の初期化 → メッセージコールバックと標準入力の登録 → 200 ms 周期の `on_periodic_tick` を登録 → メニュー表示 → イベントループ → 後始末 | `wpa_supplicant_init`、`wpa_msg_register_cb`、`eloop_register_read_sock`、`eloop_register_timeout`、`wpa_supplicant_run`、`wpa_supplicant_deinit` |
+| `add_wpa_interface` | テンプレートを展開し、memfd 経由で wpa_supplicant にインターフェースを追加する。展開した文字列は消去し、fd は追加後に閉じる | `rd_render_template_file`、`rd_create_memfd_file`、`wpa_supplicant_add_iface` |
+| `connect_access_port` | 認証用インターフェース（driver `wired`、`auth.conf`）を追加し、EAPOL-Start の再送を設定する | `bring_interface_up`（`SIOCSIFFLAGS`）、`eapol_sm_configure` |
+| `start_kay` | `mka.cak`、`mka.ckn` を読んで検査し、KaY 用インターフェース（driver `macsec_linux`、`kay.conf`）を追加する。CAK のバッファは消去する | `rd_read_secret_file`、`rd_is_hex_string`、`wpa_supplicant_add_iface`（内部で `ieee802_1x_create_preshared_mka`） |
+| `disconnect_access_port(mode)` | `mode` が `DISCONNECT_LOGOFF` なら EAPOL-Logoff を送る。KaY、認証の順にインターフェースを外す | `eapol_sm_notify_logoff`、`wpa_supplicant_remove_iface` |
+| `on_wpa_message` | 認証用インターフェースのイベントだけを見る。`CTRL-EVENT-EAP-STARTED` で成功フラグを下ろし、`-SUCCESS` で立て、`-FAILURE` で下ろす | `wpa_msg_register_cb` のコールバック |
+| `on_periodic_tick` | 最終 EAP 成功の判定と KaY の起動、認証タイムアウト、MACsec IF のアドレス付与、状態の更新を行い、200 ms 後に自身を再登録する | `os_get_reltime`、`os_reltime_expired` |
+| `is_port_authorized` | 最終 EAP 成功を判定する（4.3） | `eapol_sm_failed` |
+| `collect_mka_sa_summary` | KaY の principal 参加者について、`live_peers` の数、有効な送信 SA（`in_use && enable_transmit`）、有効な受信 SA（`in_use && enable_receive`）を数える | `ieee802_1x_kay_i.h` の `participant_list`、`txsc->sa_list`、`rxsc_list` |
+| `derive_connection_state`、`update_connection_state` | 4 状態を判定し、変化したら `state: X -> Y` をログに出す | — |
+| `find_kay_macsec_interface` | `/sys/class/net/*/lower_<access_if>` があり、`uevent` が `DEVTYPE=macsec` の IF を探す | sysfs |
+| `ensure_macsec_interface_address` | MACsec IF に設定のアドレスがなければ付与して up にする | `SIOCGIFADDR`、`SIOCSIFADDR`、`SIOCSIFNETMASK` |
+| `print_status` | 状態ブロックを表示する（4.6） | `eapol_sm_get_method_name`、`wpa_supplicant_state_txt` |
+| `on_stdin_readable`、`print_menu` | 行単位で番号を読み、操作を呼ぶ。EOF でメニューを無効にする | `eloop_unregister_read_sock` |
 
 `eapol_sm_get_status` は、上流では `CONFIG_CTRL_IFACE` のときだけビルドされる。制御インターフェースを含めない構成では使えないため、最終 EAP 成功の判定には使わない。
 
@@ -259,53 +259,53 @@ sequenceDiagram
     participant W as 組み込み wpa_supplicant
     participant K as Linux カーネル
     M->>W: wpa_supplicant_init（INFO、ログファイル）
-    M->>W: wpa_msg_register_cb(on_msg)
+    M->>W: wpa_msg_register_cb(on_wpa_message)
     U->>M: 1) 接続
-    M->>W: add_iface("wired", auth.conf を memfd で)
+    M->>W: add_wpa_interface("wired", auth.conf を memfd で)
     M->>W: eapol_sm_configure(startPeriod, maxStart)
-    W-->>M: on_msg: CTRL-EVENT-EAP-STARTED
-    W-->>M: on_msg: CTRL-EVENT-EAP-SUCCESS
-    loop tick（200 ms）
-        M->>M: auth_authorized()?
+    W-->>M: on_wpa_message: CTRL-EVENT-EAP-STARTED
+    W-->>M: on_wpa_message: CTRL-EVENT-EAP-SUCCESS
+    loop on_periodic_tick（200 ms）
+        M->>M: is_port_authorized()?
     end
-    M->>W: start_kay: add_iface("macsec_linux", kay.conf を memfd で)
+    M->>W: start_kay: add_wpa_interface("macsec_linux", kay.conf を memfd で)
     W->>K: MACsec IF（macsec0）と SC/SA を作成
-    M->>K: ensure_macsec_addr
-    W-->>M: sa_view: 送信 SA・受信 SA が有効
+    M->>K: ensure_macsec_interface_address
+    W-->>M: collect_mka_sa_summary: 送信 SA・受信 SA が有効
     M->>M: state: authenticated-waiting-mka -> sa-ready
 ```
 
-- **最終 EAP 成功の判定**（`auth_authorized`）: 次の3条件をすべて満たすこと。
+- **最終 EAP 成功の判定**（`is_port_authorized`）: 次の3条件をすべて満たすこと。
   1. `eap_success_seen` が真。
   2. `wpa_state == WPA_COMPLETED`。`auth.conf` の `eapol_flags=0` の有線 802.1X では、COMPLETED にはサプリカントポートの Authorized と同時に入る。
   3. `eapol_sm_failed` が偽。
-- **KaY の起動**（`tick`）: 認証用インターフェースがあり、KaY がまだなく、`auth_authorized()` が真のときに1回だけ `start_kay` を呼ぶ。もう一方の端末の状態は見ない。
+- **KaY の起動**（`on_periodic_tick`）: 認証用インターフェースがあり、KaY がまだなく、`is_port_authorized()` が真のときに1回だけ `start_kay` を呼ぶ。もう一方の端末の状態は見ない。
 - **MKA の動作**: KaY 用インターフェースを追加すると、wpa_supplicant が `kay.conf` の `mka_cak`/`mka_ckn` から `ieee802_1x_create_preshared_mka` で MKA の参加者を作る。鍵サーバーの選出、SAK の生成と配布、SA の設定は OSS に任せる。ポリシー: `macsec_policy=1`、`macsec_integ_only=0`（暗号化あり）、`macsec_replay_protect=1`、`macsec_replay_window=0`。カーネルの受信検証は strict。暗号スイートは指定しない（`macsec_csindex` 未指定。wpa_supplicant 2.12 の既定 0 = `src/pae/ieee802_1x_kay.c` の `cipher_suite_tbl[0]` = GCM-AES-128、ICV 16 バイト）。暗号化・受信検証・リプレイ判定はカーネルの MACsec（offload なし）が行い、その結果は `ip -s macsec show` の受信統計に出る: 完全性検証の失敗は `InPktsNotValid`、リプレイ判定は `InPktsLate`（復号の前に PN で判定）、受理は `InPktsOK`。rd-supplicant はこれらの統計を読まず、事象ログにも出さない（T09・T10 は試験スクリプトが直接読む）。
-- **SAK の世代交代**: OSS（組み込み wpa_supplicant 2.12 の KaY）の既定のままで、rd_lab は契機を足していない。鍵サーバーは、SAK Use を作るたびに自分の送信 SA の次の PN（カーネルから `secy_get_transmit_next_pn` で読む）と受信の最小 PN、相手の SAK Use の LPN を `pn_exhaustion`（0xC0000000）と比べ、超えていれば新しい SAK を作って配る（ログ `KaY: My OLPN exhaustion` / `My LLPN exhaustion` / `Peer LPN exhaustion`）。ほかの契機は鍵サーバーの選出・参加者の変化と暗号スイートの変更で、`ieee802_1x_kay_new_sak()` は 2.12 に呼び出し元がない。直前の配布から `MKA_LIFE_TIME`（6 秒）たつまでは作らない（`Life time has not elapsed since prior SAK distributed`）。新しい SAK は次の AN（0 → 1 → 2 → 3 → 0）に入り、両端は新しい受信 SA を入れて送信の使用中 AN を切り替え、旧 SA を `MKA_SAK_RETIRE_TIME`（3 秒）の後に消す（T11 では 0.2 秒の分解能で、新旧の SA が重なる期間と約 3 秒後の退役を観測した。0.2 秒より細かい順序は確かめていない）。MACsec IF と MKA の参加者（MI）は作り直さない。rd-supplicant の `sa_view` は送受信 SA の数の変化を事象 `段階=MKA/SA`（`tx_sa=1 → 2 → 1`）として出すが、AN・PN・鍵識別子は出さない。T11 はそれらを `ip macsec show` の SA の行で観測する。そこに出る `key` は鍵識別子 KI（鍵サーバーの MI 12 バイト＋鍵番号 KN 4 バイト）で、SAK の値ではない。端末の「4) 再接続」は、KaY と MACsec IF を撤去して EAP-TLS からやり直すので、MKA の参加者と MACsec IF（ifindex）が作り直され、接続中の世代交代とは区別できる。CAK/CKN の切り替えは T11 の対象外。
-- **送受信 SA の成立**: `sa_view` で、有効な送信 SA と受信 SA がどちらも 1 以上なら `sa-ready` とする。
+- **SAK の世代交代**: OSS（組み込み wpa_supplicant 2.12 の KaY）の既定のままで、rd_lab は契機を足していない。鍵サーバーは、SAK Use を作るたびに自分の送信 SA の次の PN（カーネルから `secy_get_transmit_next_pn` で読む）と受信の最小 PN、相手の SAK Use の LPN を `pn_exhaustion`（0xC0000000）と比べ、超えていれば新しい SAK を作って配る（ログ `KaY: My OLPN exhaustion` / `My LLPN exhaustion` / `Peer LPN exhaustion`）。ほかの契機は鍵サーバーの選出・参加者の変化と暗号スイートの変更で、`ieee802_1x_kay_new_sak()` は 2.12 に呼び出し元がない。直前の配布から `MKA_LIFE_TIME`（6 秒）たつまでは作らない（`Life time has not elapsed since prior SAK distributed`）。新しい SAK は次の AN（0 → 1 → 2 → 3 → 0）に入り、両端は新しい受信 SA を入れて送信の使用中 AN を切り替え、旧 SA を `MKA_SAK_RETIRE_TIME`（3 秒）の後に消す（T11 では 0.2 秒の分解能で、新旧の SA が重なる期間と約 3 秒後の退役を観測した。0.2 秒より細かい順序は確かめていない）。MACsec IF と MKA の参加者（MI）は作り直さない。rd-supplicant の `collect_mka_sa_summary` は送受信 SA の数の変化を事象 `段階=MKA/SA`（`tx_sa=1 → 2 → 1`）として出すが、AN・PN・鍵識別子は出さない。T11 はそれらを `ip macsec show` の SA の行で観測する。そこに出る `key` は鍵識別子 KI（鍵サーバーの MI 12 バイト＋鍵番号 KN 4 バイト）で、SAK の値ではない。端末の「4) 再接続」は、KaY と MACsec IF を撤去して EAP-TLS からやり直すので、MKA の参加者と MACsec IF（ifindex）が作り直され、接続中の世代交代とは区別できる。CAK/CKN の切り替えは T11 の対象外。
+- **送受信 SA の成立**: `collect_mka_sa_summary` で、有効な送信 SA と受信 SA がどちらも 1 以上なら `sa-ready` とする。
 
 ### 4.4 切断・再接続・終了
 
 | 操作・事象 | 処理（`src/supplicant/main.c`） | Logoff |
 | --- | --- | --- |
-| 3) 切断 | `do_disconnect(true)`: `eapol_sm_notify_logoff(auth->eapol, true)` → `remove_iface(&st.kay)`（MACsec IF と SA はドライバが削除する） → MACsec IF が残っていないかログに出す → `remove_iface(&st.auth)` | 送る |
-| 4) 再接続 | `do_disconnect(true)` の後に `do_connect()` | 送る |
-| 0) 終了 | `do_disconnect(false)` → `eloop_terminate` | 送らない |
-| SIGINT / SIGTERM | `wpa_supplicant_run` が終わった後、`main` が `do_disconnect(false)` → `wpa_supplicant_deinit` → `rd_log_close` | 送らない |
-| 認証タイムアウト | `tick` が `do_disconnect(false)` | 送らない |
-| 標準入力の EOF | `on_stdin` が読み取りを外し、ログを出して動き続ける | — |
+| 3) 切断 | `disconnect_access_port(DISCONNECT_LOGOFF)`: `eapol_sm_notify_logoff(auth->eapol, true)` → `remove_wpa_interface(&supplicant.kay)`（MACsec IF と SA はドライバが削除する） → MACsec IF が残っていないかログに出す → `remove_wpa_interface(&supplicant.auth)` | 送る |
+| 4) 再接続 | `disconnect_access_port(DISCONNECT_LOGOFF)` の後に `connect_access_port()` | 送る |
+| 0) 終了 | `disconnect_access_port(DISCONNECT_STOP)` → `eloop_terminate` | 送らない |
+| SIGINT / SIGTERM | `wpa_supplicant_run` が終わった後、`main` が `disconnect_access_port(DISCONNECT_STOP)` → `wpa_supplicant_deinit` → `rd_log_close` | 送らない |
+| 認証タイムアウト | `on_periodic_tick` が `disconnect_access_port(DISCONNECT_STOP)` | 送らない |
+| 標準入力の EOF | `on_stdin_readable` が読み取りを外し、ログを出して動き続ける | — |
 
-Logoff の直後は、Authenticator が前のセッションを片付けている途中のことがある。hostapd は Logoff の数秒後に端末の情報を消すので、その間に届いた最初の EAPOL-Start は捨てられることがある。このため `do_connect` は、`eapol_sm_configure(sm, -1, -1, eapol_start_period, auth_timeout / eapol_start_period + 1)` で、`auth_timeout` 内に EAPOL-Start を再送させる。
+Logoff の直後は、Authenticator が前のセッションを片付けている途中のことがある。hostapd は Logoff の数秒後に端末の情報を消すので、その間に届いた最初の EAPOL-Start は捨てられることがある。このため `connect_access_port` は、`eapol_sm_configure(sm, -1, -1, eapol_start_period, auth_timeout / eapol_start_period + 1)` で、`auth_timeout` 内に EAPOL-Start を再送させる。
 
 ### 4.5 タイムアウトと失敗
 
 | 事象 | 処理 |
 | --- | --- |
-| `auth_timeout` 秒以内に最終 EAP 成功がない | `tick`: `EAP did not succeed within N s; KaY not started` を出して `do_disconnect(false)` |
-| EAP-Failure | `on_msg`: 成功フラグを下ろしてログを出す。再試行は wpa_supplicant に任せ、上限は `auth_timeout` |
+| `auth_timeout` 秒以内に最終 EAP 成功がない | `on_periodic_tick`: `EAP did not succeed within N s; KaY not started` を出して `disconnect_access_port(DISCONNECT_STOP)` |
+| EAP-Failure | `on_wpa_message`: 成功フラグを下ろしてログを出す。再試行は wpa_supplicant に任せ、上限は `auth_timeout` |
 | CAK/CKN ファイルが不正（権限、空、16 進でない、長さ） | `start_kay`: `KaY not started: invalid CAK file` などを出し、KaY を起動しない（状態は `authenticated-waiting-mka` のまま） |
-| テンプレートの未定義プレースホルダ、memfd の失敗、インターフェース追加の失敗 | `add_iface` が NULL を返す。`connect: failed to start EAP-TLS interface` または `KaY failed to start` を出す |
-| 必須設定の欠落 | `rd_conf_req` が `exit(2)` |
+| テンプレートの未定義プレースホルダ、memfd の失敗、インターフェース追加の失敗 | `add_wpa_interface` が NULL を返す。`connect: failed to start EAP-TLS interface` または `KaY failed to start` を出す |
+| 必須設定の欠落 | `rd_config_get_required` が `exit(2)` |
 
 ### 4.6 状態表示（メニュー 2）
 
@@ -337,22 +337,22 @@ status: state=<disconnected|authenticating|authenticated-waiting-mka|sa-ready>
 | `template_dir` | `<prefix>/templates` | `hostapd.conf`、`port.nft` の場所 |
 | `log_dir` | `<prefix>/var/log`（例の設定では `/var/log/rd_lab`） | ログの出力先 |
 
-ポートごとの状態は `struct port`（`name`、カウンタ名用の `label`、`iface`、認可済み端末数 `authorized`、開閉 `open`）に持つ。
+ポートごとの状態は `struct access_port`（`ifname`、カウンタ名用の `label`、`iface`、認可済み端末数 `authorized_stations`、開閉 `is_open`）に持つ。
 
 ### 5.2 初期化の順序（`main`）
 
-0. **NIC と経路の確認**（`check_topology`）。次のどれかを満たさなければ、nft にもブリッジにも触れずに終了コード 1 で終わる。
+0. **NIC と経路の確認**（`check_network_topology`）。次のどれかを満たさなければ、nft にもブリッジにも触れずに終了コード 1 で終わる。
    - `port_a`・`port_b`・`radius_if` が存在し（`if_nametoindex`）、互いに異なり、ブリッジ名とも異なること。
-   - `rd_if_has_addr(radius_if, nas_addr)` が真であること。
-   - `rd_route_source(radius_addr)` が `nas_addr` と一致すること。
+   - `rd_interface_has_ipv4(radius_if, nas_addr)` が真であること。
+   - `rd_route_source_address(radius_addr)` が `nas_addr` と一致すること。
 
    満たせば、`access NICs A=... B=...; RADIUS ... via ... from ...` をログに出す。
-1. **ポートを閉じる**: `build_ruleset` が `port.nft` に、カウンタ定義と観測用ルールを差し込む。`nft_run`（`nft_run_cmd_from_buffer`）で、テーブル `bridge rd_lab` を一括で作り直す。`auth_ports` は空で、`forward` チェーンの policy は drop。どのポートもブリッジに入れる前に、この状態にする。
+1. **ポートを閉じる**: `build_ruleset` が `port.nft` に、カウンタ定義と観測用ルールを差し込む。`run_nft_command`（`nft_run_cmd_from_buffer`）で、テーブル `bridge rd_lab` を一括で作り直す。`auth_ports` は空で、`forward` チェーンの policy は drop。どのポートもブリッジに入れる前に、この状態にする。
 2. **ブリッジ**（`setup_bridge`）: `SIOCBRADDBR` で作成し、`group_fwd_mask=8`（PAE グループアドレスを転送対象にし、可否は nft で決める）、`stp_state=0`、IPv6 無効を設定する。`SIOCBRADDIF` で2ポートを加え、`SIOCSIFFLAGS` で up にする。
-3. **hostapd**: `hostapd_logger_register_cb(on_logger)`、`eap_server_register_methods`、`eloop_init`、`random_init`、`eloop_register_signal_terminate(handle_term)` を呼ぶ。`struct hapd_interfaces` に `hostapd_config_read`、`hostapd_reload_config`、`hostapd_for_each_interface`、自作の `driver_init` を設定する。
-4. **ポートごとの NAS**（`port_iface`）: `hostapd.conf` を展開する（`PORT`、`NAS_ADDR`、`RADIUS_ADDR`、`RADIUS_PORT`、`RADIUS_SECRET`、`RADIUS_IF`）。テンプレートの `radius_client_addr` と `radius_client_dev` により、hostapd の RADIUS ソケットは `nas_addr` に bind され、`radius_if` に `SO_BINDTODEVICE` される（上流 `src/radius/radius_client.c`）。memfd で `hostapd_init` に渡し、`bss[0]->sta_authorized_cb = on_sta_authorized` を設定する。展開した文字列と秘密のバッファは消去する。
-5. **ドライバと起動**: `driver_init` が wired ドライバの `hapd_init`（`use_pae_group_addr`、IF 名、自 MAC）と `get_capa` を呼ぶ。これは hostapd main.c の static な `hostapd_driver_init` のうち、MLD を使わない有線ポートに当てはまる部分。その後、`hostapd_setup_interface` を呼ぶ。
-6. リース更新タイマー（`lease_refresh`、`lease/3` 秒ごと）を登録して `ready: embedded hostapd ...` を出し、`eloop_run` に入る。
+3. **hostapd**: `hostapd_logger_register_cb(on_hostapd_log)`、`eap_server_register_methods`、`eloop_init`、`random_init`、`eloop_register_signal_terminate(on_terminate_signal)` を呼ぶ。`struct hapd_interfaces` に `hostapd_config_read`、`hostapd_reload_config`、`hostapd_for_each_interface`、自作の `init_wired_driver` を `driver_init` に設定する。
+4. **ポートごとの NAS**（`create_port_interface`）: `hostapd.conf` を展開する（`PORT`、`NAS_ADDR`、`RADIUS_ADDR`、`RADIUS_PORT`、`RADIUS_SECRET`、`RADIUS_IF`）。テンプレートの `radius_client_addr` と `radius_client_dev` により、hostapd の RADIUS ソケットは `nas_addr` に bind され、`radius_if` に `SO_BINDTODEVICE` される（上流 `src/radius/radius_client.c`）。memfd で `hostapd_init` に渡し、`bss[0]->sta_authorized_cb = on_station_authorized` を設定する。展開した文字列と秘密のバッファは消去する。
+5. **ドライバと起動**: `init_wired_driver` が wired ドライバの `hapd_init`（`use_pae_group_addr`、IF 名、自 MAC）と `get_capa` を呼ぶ。これは hostapd main.c の static な `hostapd_driver_init` のうち、MLD を使わない有線ポートに当てはまる部分。その後、`hostapd_setup_interface` を呼ぶ。
+6. リース更新タイマー（`on_lease_refresh`、`lease/3` 秒ごと）を登録して `ready: embedded hostapd ...` を出し、`eloop_run` に入る。
 
 ### 5.3 nftables のルール（`src/switch/templates/port.nft` と `build_ruleset`）
 
@@ -366,7 +366,7 @@ status: state=<disconnected|authenticating|authenticated-waiting-mka|sa-ready>
 - 種別の判定: `eapol` は `0x888e @ll,120,8 != 5`、`mka` は `0x888e @ll,120,8 5`、`macsec` は `0x88e5`、`plain` は `!= { 0x888e, 0x88e5 }`。
 - 出力を forward の後段で数えるのは、ブリッジの postrouting では入力デバイスがなく、転送したフレームとブリッジ自身のフレームを区別できないため。
 
-### 5.4 認可の反映（`on_sta_authorized`、`lease_refresh`）
+### 5.4 認可の反映（`on_station_authorized`、`on_lease_refresh`）
 
 ```mermaid
 sequenceDiagram
@@ -386,19 +386,19 @@ sequenceDiagram
 ```
 
 - ポートごとに認可済み端末数を数え、0 → 1 で開き、1 → 0 で閉じる。開くのに失敗したらログを出して閉じたままにする。
-- 閉じる操作（`port_close`）が失敗したら `close_all_ports`（`flush set`）で全ポートを閉じる。リース更新が失敗したポートも閉じる。
+- 閉じる操作（`close_port`）が失敗したら `close_all_ports`（`flush set`）で全ポートを閉じる。リース更新が失敗したポートも閉じる。
 - `rd-switch` が異常終了すると更新が止まり、各要素は `lease` 秒後に nft から消える（fail-closed）。
 
 ### 5.5 終了と資源の解放
 
-`eloop_run` が SIGINT/SIGTERM（`handle_term`）で終わると、次の順で解放する。
+`eloop_run` が SIGINT/SIGTERM（`on_terminate_signal`）で終わると、次の順で解放する。
 
 1. `close_all_ports`（`ports closed (forward policy drop remains)`）。テーブルと drop の policy は残す。
-2. `eloop_cancel_timeout(lease_refresh)`。
+2. `eloop_cancel_timeout(on_lease_refresh)`。
 3. 各 IF について `hostapd_interface_deinit_free`。
 4. ドライバの `global_deinit`、`random_deinit`、`eloop_destroy`、`eap_server_unregister_methods`、`nft_ctx_free`、`os_program_deinit`。
 
-起動途中の失敗（ルールの読み込み、ブリッジ、秘密、hostapd の設定や起動）でも、ポートを閉じてから終了コード 1 で終わる。`check_topology` の失敗は、ルールを読み込む前なので nft に触れない。
+起動途中の失敗（ルールの読み込み、ブリッジ、秘密、hostapd の設定や起動）でも、ポートを閉じてから終了コード 1 で終わる。`check_network_topology` の失敗は、ルールを読み込む前なので nft に触れない。
 
 ## 6. radius（`src/radius/main.c`）
 
@@ -408,7 +408,7 @@ sequenceDiagram
 | --- | --- | --- |
 | `raddb` | `<prefix>/raddb` | `set_radius_dir` と `$ENV{RD_RADDB}` |
 | `bundle` | 必須 | `$ENV{RD_RADIUS_BUNDLE}`（サーバー証明書・鍵・CA） |
-| `listen_if` | 任意 | 指定すると、`listen_addr` がその NIC にあることを起動時に確かめる（`rd_if_has_addr`） |
+| `listen_if` | 任意 | 指定すると、`listen_addr` がその NIC にあることを起動時に確かめる（`rd_interface_has_ipv4`） |
 | `listen_addr`、`port` | 必須、1812 | `$ENV{RD_RADIUS_LISTEN_ADDR}`、`$ENV{RD_RADIUS_PORT}` |
 | `nas_addr` | 必須 | `$ENV{RD_NAS_ADDR}`（唯一のクライアント） |
 | `run_dir` | `<prefix>/var/run` | `$ENV{RD_RUN_DIR}`（pid、`decisions.log`） |
@@ -429,15 +429,15 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 
 `radiusd -f -l stdout -n radiusd -d RADDB` と同じ初期化を、固定の順序で行う。上流の `src/main/radiusd.c` の `main` に対応する。
 
-1. 設定を読み、`run_dir` を作り、`rd_log_tee` を開始する。`unsetenv("FR_LIBRARY_PATH")` を呼び、`listen_if` を指定していれば `listen_addr` を確かめる。`listen ...; NAS ...; libdir ...; dictdir ...; raddb ...` をログに出す。秘密を読み、`RD_*` の環境変数を設定してから、秘密のバッファを消去する。
+1. 設定を読み、`run_dir` を作り、`rd_log_start_tee` を開始する。`unsetenv("FR_LIBRARY_PATH")` を呼び、`listen_if` を指定していれば `listen_addr` を確かめる。`listen ...; NAS ...; libdir ...; dictdir ...; raddb ...` をログに出す。秘密を読み、`RD_*` の環境変数を設定してから、秘密のバッファを消去する。
 2. `talloc_init`、`set_radius_dir`、`main_config` の初期値を設定する（デーモン化なし、辞書のディレクトリ）。`fr_log_fp = stdout` と `default_log` を stdout に向ける。
 3. `fr_check_lib_magic`、`rad_check_lib_magic`、`ssl_check_consistency` を呼ぶ。続いて `talloc_disable_null_tracking`、`fr_store_debug_state`、`tls_global_init`。
 4. `main_config_init` で raddb を解析した直後に、`unsetenv("RD_RADIUS_SECRET")` を呼ぶ（失敗時も同じ）。
 5. `fr_talloc_fault_setup`、`radius_event_init`、`modules_init`（rlm_eap、rlm_linelog などを dlopen）、`radlog_init`、`radius_event_start` を呼ぶ。
-6. `fr_set_signal(SIGTERM/SIGINT, sig_fatal)` を設定し、SIGHUP と SIGPIPE は無視する。続いて `radius_stats_init`、`fr_state_init`。
+6. `fr_set_signal(SIGTERM/SIGINT, on_fatal_signal)` を設定し、SIGHUP と SIGPIPE は無視する。続いて `radius_stats_init`、`fr_state_init`。
 7. `radius_event_process` を回す。戻り値 `0x80`（HUP）は無視して続ける。
 
-`sig_fatal` は、自プロセスなら `radius_signal_self(RADIUS_SIGNAL_SELF_TERM)` でイベントループを止める。子プロセスなら `_exit` で終わる。上流の radiusd 本体が定義するグローバル変数（`radacct_dir`、`radlog_dir`、`log_stripped_names`、`radiusd_version`）は `src/radius/main.c` で定義する。
+`on_fatal_signal` は、自プロセスなら `radius_signal_self(RADIUS_SIGNAL_SELF_TERM)` でイベントループを止める。子プロセスなら `_exit` で終わる。上流の radiusd 本体が定義するグローバル変数（`radacct_dir`、`radlog_dir`、`log_stripped_names`、`radiusd_version`）は `src/radius/main.c` で定義する。
 
 ### 6.3 終了と資源の解放
 
@@ -454,14 +454,14 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 | 秘密 | 発行時の置き場所 → 配布先 | 読む役割 | OSS への渡し方 | メモリ上の後始末 |
 | --- | --- | --- | --- | --- |
 | 端末の秘密鍵 `client.key` | `secrets/<a|b>/` → 端末 A/B の `bundle`（例 `/etc/rd_lab/secrets/a`） | supplicant | `auth.conf` の `private_key` にパスだけを書く。鍵は OpenSSL が読む | OSS が保持 |
-| CAK `mka.cak`、CKN `mka.ckn` | `secrets/<a|b>/` → 同上 | supplicant | `kay.conf` を展開し、memfd（`/proc/self/fd/N`）で渡す | 展開した文字列と CAK のバッファを `rd_wipe`。memfd は解析後に閉じる |
-| RADIUS 共有秘密 `radius.secret` | `secrets/switch/` → Linux Switch の `secret_file`（構成 A では商用 Switch に手で設定）。`secrets/radius/` → RADIUS の `bundle` | switch、radius | switch: `hostapd.conf` を展開して memfd で渡す。radius: 環境変数 `RD_RADIUS_SECRET` | switch: 展開した文字列と秘密のバッファを `rd_wipe`。radius: 秘密のバッファを `rd_wipe`、解析後に `unsetenv` |
+| CAK `mka.cak`、CKN `mka.ckn` | `secrets/<a|b>/` → 同上 | supplicant | `kay.conf` を展開し、memfd（`/proc/self/fd/N`）で渡す | 展開した文字列と CAK のバッファを `rd_secure_wipe`。memfd は解析後に閉じる |
+| RADIUS 共有秘密 `radius.secret` | `secrets/switch/` → Linux Switch の `secret_file`（構成 A では商用 Switch に手で設定）。`secrets/radius/` → RADIUS の `bundle` | switch、radius | switch: `hostapd.conf` を展開して memfd で渡す。radius: 環境変数 `RD_RADIUS_SECRET` | switch: 展開した文字列と秘密のバッファを `rd_secure_wipe`。radius: 秘密のバッファを `rd_secure_wipe`、解析後に `unsetenv` |
 | RADIUS サーバーの秘密鍵 `radius.key` | `secrets/radius/` → RADIUS の `bundle` | radius | `mods-enabled/eap` の `private_key_file` にパスを書く | OSS が保持 |
 | CA の秘密鍵 | `secrets/issuer/`（配布しない） | どの実行ファイルも読まない | — | 発行用ホストに残す |
 
 - 発行: `scripts/pki.sh init` は、EC P-256 の鍵、有効期間 `PKI_DAYS`（既定 90 日）、RADIUS 共有秘密（128 bit の hex）、CAK（256 bit）、CKN（128 bit）を作る。`umask 077` と `chmod -R go-rwx` で保護し、値は表示しない。
 - 配布: 秘密は配布物（tar）に入れない。秘密バンドルは役割ごとに別にコピーする（README 2 章）。設定例（`etc/*.conf.example`）には秘密のパスだけを書く。`mkdist.sh` は配布物の中身を固定のファイル一覧から作り、`secrets/` を参照しない。
-- 読み込み: `rd_read_secret` は、group/world の権限があるファイルを拒否する。
+- 読み込み: `rd_read_secret_file` は、group/world の権限があるファイルを拒否する。
 - ログ: wpa_supplicant と hostapd のログ水準は `MSG_INFO` に固定し、`-K` 相当の鍵の出力はしない。FreeRADIUS は `rad_debug_lvl = 0` にする。
 - 検査: `tests/check-secrets.sh` が、証跡ファイルと git の全履歴に、共有秘密、CAK、秘密鍵の base64 行がないことを調べる。
 - 制限: 環境変数の文字列とプロセスのヒープは、`unsetenv` の後もすぐには上書きされない。ディスクに書かないことと、ログに出さないことまでを保証の範囲とする。
@@ -470,10 +470,10 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 
 | 項目 | 値 | 根拠 |
 | --- | --- | --- |
-| 端末の認証上限 | `auth_timeout`（30 秒） | `src/supplicant/main.c: tick` |
-| EAPOL-Start の再送 | `eapol_start_period`（5 秒）、回数 `auth_timeout/period + 1` | `src/supplicant/main.c: do_connect` |
-| 端末の周期処理 | 200 ms | `src/supplicant/main.c: tick` |
-| Switch のリース | `lease`（10 秒、最小 3）、更新は `lease/3` 秒ごと | `src/switch/main.c: port_open`、`lease_refresh` |
+| 端末の認証上限 | `auth_timeout`（30 秒） | `src/supplicant/main.c: on_periodic_tick` |
+| EAPOL-Start の再送 | `eapol_start_period`（5 秒）、回数 `auth_timeout/period + 1` | `src/supplicant/main.c: connect_access_port` |
+| 端末の周期処理 | 200 ms | `src/supplicant/main.c: on_periodic_tick` |
+| Switch のリース | `lease`（10 秒、最小 3）、更新は `lease/3` 秒ごと | `src/switch/main.c: open_port_with_lease`、`refresh_port_lease`、`on_lease_refresh` |
 | hostapd の再認証 | なし（`eap_reauth_period=0`） | `src/switch/templates/hostapd.conf` |
 | RADIUS の要求処理上限 | `max_request_time = 30` | `src/radius/raddb/radiusd.conf` |
 | EAP セッションの保持 | `timer_expire = 60` | `src/radius/raddb/mods-enabled/eap` |
@@ -504,12 +504,12 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 
 | ID | 確認する実装 | 観測（`tests/netns-lab.sh` の確認名） |
 | --- | --- | --- |
-| T01 | Switch: 起動時の閉鎖（5.2）、`forward` の drop と両ポート認可条件（5.3）、`on_sta_authorized` のポート単位の反映（5.4）、`eapol_local` による認証 EAPOL の受け入れ。端末: `do_connect`、`auth_authorized`（他端末を待たない） | 「両側未認可: 認可状態」「Aのみ認証（B未起動）: A最終EAP成功・待ち合わせなし」「Aのみ認可: 変化はAポートだけ」「未認可ポートで認証EAPOLが利用可能」「Bのみ認可: 変化はBポートだけ」、各状態での `check_block`（MACsec・平文、双方向）と平文 ping |
-| T02 | 端末: `start_kay`、`sa_view`、`ensure_macsec_addr`、`kay.conf` のポリシー。Switch: 両ポート認可時の MKA・MACsec 転送 | 「両ポート認可」「A/B 送受信SA成立（端末状態）」「A/B カーネルMACsec: 暗号化/strict検証」（`ip macsec show`）「MACsec IF 経由の試験データ」（双方向）「Switch観測点の有効性（認可時の転送出力計数）」「平文迂回（access0 直接）の不達」「lan-a/lan-b 転送出力フレームの保護」（捕捉中の MACsec 以外 0、平文マーカー 0） |
-| T03 | 端末: `do_disconnect(true)`（Logoff、KaY 撤去）。Switch: `sta_authorized_cb(0)` → `port_close`、他ポートの維持、`forward` による転送停止。復帰: `do_connect`、メニュー 4 と `eapol_sm_configure` | (1)「端末A: 送信停止・SA撤去（端末側の観測）」、(2)「Switch: Aポートの認可解除」「Switch: Bポートの認可維持」、(3)「端末Aの送信停止（Switch入力で観測）」（注入なしの 3 秒間）、(4) 注入フレームによる各方向・種別の `check_block`（MKA は宛先 01:80:C2:00:00:03 で注入）と「切断後の平文ping」、「観測スクリプト（tools/switch-observe.sh）の差分とカウンタの一致」（実機の構成 B で使う観測スクリプトの確認）、「EAPOL-Logoff（観測）」「再認証からの復帰（メニュー1）」「再接続（メニュー4, B）」 |
+| T01 | Switch: 起動時の閉鎖（5.2）、`forward` の drop と両ポート認可条件（5.3）、`on_station_authorized` のポート単位の反映（5.4）、`eapol_local` による認証 EAPOL の受け入れ。端末: `connect_access_port`、`is_port_authorized`（他端末を待たない） | 「両側未認可: 認可状態」「Aのみ認証（B未起動）: A最終EAP成功・待ち合わせなし」「Aのみ認可: 変化はAポートだけ」「未認可ポートで認証EAPOLが利用可能」「Bのみ認可: 変化はBポートだけ」、各状態での `check_block`（MACsec・平文、双方向）と平文 ping |
+| T02 | 端末: `start_kay`、`collect_mka_sa_summary`、`ensure_macsec_interface_address`、`kay.conf` のポリシー。Switch: 両ポート認可時の MKA・MACsec 転送 | 「両ポート認可」「A/B 送受信SA成立（端末状態）」「A/B カーネルMACsec: 暗号化/strict検証」（`ip macsec show`）「MACsec IF 経由の試験データ」（双方向）「Switch観測点の有効性（認可時の転送出力計数）」「平文迂回（access0 直接）の不達」「lan-a/lan-b 転送出力フレームの保護」（捕捉中の MACsec 以外 0、平文マーカー 0） |
+| T03 | 端末: `disconnect_access_port(DISCONNECT_LOGOFF)`（Logoff、KaY 撤去）。Switch: `sta_authorized_cb(0)` → `close_port`、他ポートの維持、`forward` による転送停止。復帰: `connect_access_port`、メニュー 4 と `eapol_sm_configure` | (1)「端末A: 送信停止・SA撤去（端末側の観測）」、(2)「Switch: Aポートの認可解除」「Switch: Bポートの認可維持」、(3)「端末Aの送信停止（Switch入力で観測）」（注入なしの 3 秒間）、(4) 注入フレームによる各方向・種別の `check_block`（MKA は宛先 01:80:C2:00:00:03 で注入）と「切断後の平文ping」、「観測スクリプト（tools/switch-observe.sh）の差分とカウンタの一致」（実機の構成 B で使う観測スクリプトの確認）、「EAPOL-Logoff（観測）」「再認証からの復帰（メニュー1）」「再接続（メニュー4, B）」 |
 | T08〜T10 | 端末: `kay.conf` のポリシー（4.3 の MKA の動作）。カーネル MACsec の暗号化・受信検証・リプレイ判定（OSS とカーネルの機能で、rd_lab の C コードは変えない）。Switch: 両ポート認可時の MACsec の中継 | `tests/qemu4/t08-10.sh`（T08・T10。`T09_A=1` で `baseline-v0.2.2` の A 側で改変する T09）、`tests/qemu4/t09s.sh`（T09）。`netns-lab.sh` には含まない。`ip macsec show`、ケーブル2 の捕捉の SecTAG（E・C ビット）、受信端末の `ip -s macsec show` の差分と `nstat`、受信端末のアクセス NIC と MACsec IF の捕捉。T09 は Switch の `forward` の後（bridge の forward フック、priority 50）に試験用のテーブル `bridge rdlab_t09s` を一時的に置き、ポート A → ポート B のフレームを書き換える。rd-switch のテーブル `bridge rd_lab` は変えない。観測点は Switch のポート A の入力（改変前）、ポート B の出力（改変後）、端末 B のアクセス NIC と MACsec IF |
-| T11 | 端末: 4.3 の SAK の世代交代（OSS の KaY とカーネル MACsec）、`sa_view` の事象 `段階=MKA/SA`。対照は「4) 再接続」（`do_disconnect` → `do_connect`） | `tests/qemu4/t11.sh`。契機は鍵サーバーの送信 SA の次の PN を `ip macsec set … pn` で進める試験用の操作。両端の `ip macsec show` の 0.2 秒ごとの記録、OSS ログ（時刻を UTC に直す）、事象ログ、Switch の両ポートの出力の捕捉（AN ごと）、連続 ping を時刻で並べる |
-| 追加 | `lease_refresh` とリース切れ。端末のメニュー 0 | 「Linux Switch 異常終了時の閉鎖」（SIGKILL）、「端末A/B メニュー0で終了」 |
+| T11 | 端末: 4.3 の SAK の世代交代（OSS の KaY とカーネル MACsec）、`collect_mka_sa_summary` の事象 `段階=MKA/SA`。対照は「4) 再接続」（`disconnect_access_port` → `connect_access_port`） | `tests/qemu4/t11.sh`。契機は鍵サーバーの送信 SA の次の PN を `ip macsec set … pn` で進める試験用の操作。両端の `ip macsec show` の 0.2 秒ごとの記録、OSS ログ（時刻を UTC に直す）、事象ログ、Switch の両ポートの出力の捕捉（AN ごと）、連続 ping を時刻で並べる |
+| 追加 | `on_lease_refresh` とリース切れ。端末のメニュー 0 | 「Linux Switch 異常終了時の閉鎖」（SIGKILL）、「端末A/B メニュー0で終了」 |
 | 共通 | `rd_log_*`、秘密の扱い（7 章）、配布物からの起動（2.3） | 「RADIUS/Switch 非対話起動」「ログ・捕捉への秘密混入なし」。`results.md` の冒頭に、使った配布物の `VERSION` と展開先を記録する |
 
 T03 では、次の3つを別々の確認として判定する: 端末自身の送信停止・SA 撤去（(1)、(3)）、Switch の認可解除（(2)）、Switch の転送停止（(4)）。端末 A が送信を止めた A→B 方向は、注入なしの時間帯では Switch の入力がない。そのため、その時間帯は観測不足として記録し、注入フレームで判定する（[テスト仕様書](test-spec.md#結果の記録)）。
@@ -563,14 +563,14 @@ T03 では、次の3つを別々の確認として判定する: 端末自身の�
 
 証跡（`results.md`、各ログ、パケット捕捉、ビルドと再配置確認の出力）は `logs/vm-physdeploy-final-*` に置き、git の管理外とする。表の値は、それらからの転記である。
 
-この最終確認の前にも、同じ手順の途中版で 4 回の netns 予備確認を行い、すべて合格した。その後、`rd_conf_path` から呼ぶ `conf_set` の解放順序の誤り（相対パスの設定を解決するときに、解放済みの基準パスを複製する）を直した。上表は修正後のソースによる結果である。`baseline-v0.1.0` の時点の VM 予備確認は旧配置（`build/bin/`、`config/`）によるもので、このタグのコミットに記録がある。物理 NIC、ケーブル、NIC ドライバ、リンクの上げ下げに関わる挙動は、netns では確認していない。
+この最終確認の前にも、同じ手順の途中版で 4 回の netns 予備確認を行い、すべて合格した。その後、`rd_conf_path`（現在の `rd_config_get_path`）から呼ぶ `conf_set`（現在の `config_set_entry`）の解放順序の誤り（相対パスの設定を解決するときに、解放済みの基準パスを複製する）を直した。上表は修正後のソースによる結果である。`baseline-v0.1.0` の時点の VM 予備確認は旧配置（`build/bin/`、`config/`）によるもので、このタグのコミットに記録がある。物理 NIC、ケーブル、NIC ドライバ、リンクの上げ下げに関わる挙動は、netns では確認していない。
 
 ## 12. 既知の制約と、OSS の版を上げるときの確認点
 
 | 項目 | 内容 |
 | --- | --- |
-| KaY の内部構造体 | `sa_view` と `do_status` は `pae/ieee802_1x_kay_i.h` の内部構造体（参加者、SC、SA、`macsec_*` の各値）を直接読む。wpa_supplicant の版を上げるときは、メンバー名と意味を確認する |
-| hostapd main.c の再現 | `driver_init` と `struct hapd_interfaces` の初期化は、上流 `hostapd/main.c`（static 関数）の該当部分を再現したもの。版を上げるときは差分を確認する |
+| KaY の内部構造体 | `collect_mka_sa_summary` と `print_status` は `pae/ieee802_1x_kay_i.h` の内部構造体（参加者、SC、SA、`macsec_*` の各値）を直接読む。wpa_supplicant の版を上げるときは、メンバー名と意味を確認する |
+| hostapd main.c の再現 | `init_wired_driver` と `struct hapd_interfaces` の初期化は、上流 `hostapd/main.c`（static 関数）の該当部分を再現したもの。版を上げるときは差分を確認する |
 | radiusd.c の再現 | `src/radius/main.c: main` の起動と終了の手順は、上流 `src/main/radiusd.c` の `main` を固定の引数で再現したもの。版を上げるときは差分を確認する |
 | 設定の再読み込み | `rd-radius` は SIGHUP を無視する。`rd-switch` と `rd-supplicant` にも再読み込みはなく、設定変更は再起動で行う |
 | 端末の識別名 | A/B は `sites-enabled/rd_lab` の条件に固定で書く。`scripts/pki.sh` の CN と合わせる |
