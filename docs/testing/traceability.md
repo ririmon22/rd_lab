@@ -1,0 +1,137 @@
+# rd_lab 要求と試験のトレーサビリティ表
+
+| 項目 | 内容 |
+| --- | --- |
+| 版 | 1.0（2026-12-13） |
+| 対象 | [システム試験設計書](test-design.md)の要求（REQ）・リスク（RISK）・評価目的（OBJ）と、[システム試験仕様書](test-specification.md)・[性能試験計画書](performance-plan.md)のケース（TC） |
+| 結果の状態 | この体系のケースはどれも実行していない（NOT_RUN）。「既存の実行」の列は、既存の T01〜T11 を ENV-Q で実行した結果（[既存の検査結果](../test-results.md)、[リファクタリング報告書](../refactoring-report.md)の回帰）で、この体系のケースの判定ではない。条件・反復数・判定の語が違うので、部分的な証拠としてだけ扱う |
+
+## 1. 要求 → 試験
+
+| 要求 ID | 根拠 | リスク | 評価 ID | ケース | 既存の実行（ENV-Q、部分的な証拠） | この体系での結果 | 未評価の範囲 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| REQ-FUN-001 | BD 2・4・5.1 | — | OBJ-FUN-01 | TC-FUN-001、TC-FUN-005、TC-PRF-001 | T02 合格（2026-12-12、`baseline-v0.2.1` の配布物。`fbacc7a` の配布物の回帰でも合格） | NOT_RUN | ENV-L・ENV-C |
+| REQ-FUN-002 | BD 4・6.3・7 | RISK-01 | OBJ-FUN-02 | TC-FUN-002、TC-FUN-001 | T01 合格 | NOT_RUN | 両端同時の接続（O3）、ENV-L・ENV-C |
+| REQ-FUN-003 | BD 4、`port.nft` | RISK-01 | OBJ-FUN-02 | TC-FUN-002、TC-SEC-001、TC-SEC-014 | T01 合格（未認可ポートでの認証） | NOT_RUN | 認証用 EAPOL を相手端末へ転送しないこと（TC-SEC-014 の F6） |
+| REQ-FUN-004 | BD 5.1・7 | RISK-02〜04 | OBJ-SEC-02 | TC-SEC-004、TC-SEC-005、TC-SEC-006、TC-SEC-007、TC-FUN-005 | T04 合格（MKA 0 件） | NOT_RUN | タイムアウトの経路の状態遷移（TC-FUN-005） |
+| REQ-FUN-005 | BD 4・6.1 | — | OBJ-FUN-01 | TC-FUN-001 | T02 合格 | NOT_RUN | ENV-L・ENV-C |
+| REQ-FUN-006 | BD 1・6.1 | — | OBJ-FUN-01 | TC-FUN-001、TC-REL-007 | T02 合格 | NOT_RUN | 長時間（TC-REL-007） |
+| REQ-FUN-007 | BD 9、DD 4.3 | RISK-22 | OBJ-FUN-04 | TC-FUN-004、TC-REL-006、TC-PRF-003 | T11 合格（1 回、鍵サーバーの契機） | NOT_RUN | 非鍵サーバーの契機、AN の一巡、閾値の手前 |
+| REQ-FUN-008 | BD 5.1・6.3 | RISK-14 | OBJ-FUN-03 | TC-FUN-003、TC-FUN-005 | T03 合格 | NOT_RUN | 各状態からの切断（TC-FUN-005） |
+| REQ-FUN-009 | BD 6.3 | RISK-14 | OBJ-FUN-03 | TC-FUN-003、TC-PRF-002 | T03 合格（約 1 秒で解除） | NOT_RUN | 解除の時間の分布 |
+| REQ-FUN-010 | BD 6.1・6.3 | RISK-22 | OBJ-FUN-03 | TC-FUN-003、TC-REL-003、TC-REL-004 | T03 合格 | NOT_RUN | 異常終了・リンク断・Switch の再起動の後 |
+| REQ-FUN-011 | BD 5.1・6.2 | — | OBJ-FUN-05 | TC-FUN-005 | T02・T03 で状態表示を観測に使った（遷移の網羅はない） | NOT_RUN | 状態×イベントの表の全セル |
+| REQ-FUN-012 | BD 3.2・7 | RISK-15 | OBJ-FUN-06 | TC-FUN-006 | なし | NOT_RUN | 全体 |
+| REQ-SEC-001 | BD 4・6.1 | RISK-01 | OBJ-SEC-01 | TC-SEC-001、TC-SEC-014、TC-REL-003、TC-REL-006 | T01 合格（MACsec・平文） | NOT_RUN | MKA の注入、タグ付き・別種別、Switch の再起動の直後 |
+| REQ-SEC-002 | BD 4 | RISK-11 | OBJ-SEC-01 | TC-SEC-002、TC-SEC-014、TC-SEC-015、TC-REL-004 | T02 (3)・T05 (5) 合格 | NOT_RUN | タグ付きの平文、便乗、異常終了の後 |
+| REQ-SEC-003 | BD 6.3 | RISK-14 | OBJ-SEC-01 | TC-SEC-003、TC-PRF-002 | T03 合格 | NOT_RUN | 解除までの残留の時間（D-LEAK） |
+| REQ-SEC-004 | BD 7 | RISK-02 | OBJ-SEC-02 | TC-SEC-004 | T04 C1・C2 合格 | NOT_RUN | 期限前（C7）、期間の境界（C9） |
+| REQ-SEC-005 | `sites-enabled/rd_lab` | RISK-03 | OBJ-SEC-02 | TC-SEC-005 | T04 C3・C6 合格 | NOT_RUN | 別のポートでの正規の資格情報（C10、限界） |
+| REQ-SEC-006 | `auth.conf` | RISK-04 | OBJ-SEC-02 | TC-SEC-006 | T04 C4・C5 合格 | NOT_RUN | 期限切れのサーバー証明書（C8） |
+| REQ-SEC-007 | `auth.conf`、`mods-enabled/eap` | RISK-05 | OBJ-SEC-02 | TC-SEC-007、TC-CMP-003 | なし | NOT_RUN | 全体 |
+| REQ-SEC-008 | BD 9 | RISK-06 | OBJ-SEC-03 | TC-SEC-008、TC-SEC-015 | T05 合格 | NOT_RUN | 便乗機器の MKA（TC-SEC-015） |
+| REQ-SEC-009 | `kay.conf` | RISK-07 | OBJ-SEC-04 | TC-SEC-009、TC-REL-005、TC-CMP-003 | T08 合格（A→B） | NOT_RUN | B→A の方向、MKA の欠落の最中 |
+| REQ-SEC-010 | `kay.conf` | RISK-08 | OBJ-SEC-04 | TC-SEC-010、TC-SEC-015 | T09 合格（Switch の中継点、P・I） | NOT_RUN | ケーブル上・NIC の中での改変 |
+| REQ-SEC-011 | `kay.conf` | RISK-09 | OBJ-SEC-04 | TC-SEC-011 | T10 合格 | NOT_RUN | SA をまたぐ再提示（TC-SEC-012） |
+| REQ-SEC-012 | 派生（OI-07） | RISK-10 | OBJ-SEC-04 | TC-SEC-012、TC-REL-005 | なし | NOT_RUN | 全体 |
+| REQ-SEC-013 | `clients.conf` | RISK-16 | OBJ-SEC-06 | TC-SEC-013、TC-CMP-003 | なし | NOT_RUN | 全体 |
+| REQ-SEC-014 | BD 7・10 | RISK-15 | OBJ-REL-01、OBJ-REL-03 | TC-REL-001、TC-REL-003、TC-FUN-006 | T06 合格（代替認可なし）、netns の Switch の SIGKILL（リース切れで閉）合格 | NOT_RUN | 正常停止、再起動、認証の途中の停止 |
+| REQ-SEC-015 | BD 5.4、DD 7 | RISK-17 | OBJ-SEC-07 | TC-SEC-017、TC-FUN-006 | 証跡の走査で一致 0 件 | NOT_RUN | 権限の誤った秘密ファイルの拒否、配布物の走査 |
+| REQ-SEC-016 | BD 5.3、DD 3.3 | RISK-21 | OBJ-SEC-08 | TC-SEC-018 | T04・T06 の判定に事象ログを使った（追跡できること自体の判定はない） | NOT_RUN | 全体 |
+| REQ-REL-001 | BD 7 | RISK-15 | OBJ-REL-01 | TC-REL-001 | T06 R1・R2 合格 | NOT_RUN | 認証の途中の停止（R3） |
+| REQ-REL-002 | BD 7 | RISK-22 | OBJ-REL-01 | TC-REL-001 | T06 R1・R2 合格（300 秒） | NOT_RUN | ENV-C の再認証の設定での結果 |
+| REQ-REL-003 | TS（復帰） | RISK-22 | OBJ-REL-02 | TC-REL-002、TC-PRF-004 | T06 リトライ込みで合格（R1・R2 とも初回接続は失敗。復帰まで 88・89 秒） | NOT_RUN | 初回の失敗の頻度と原因（OI-04） |
+| REQ-CMP-001 | BD 10 | RISK-01、11 | OBJ-CMP-01 | TC-CMP-001 | なし（構成 A は未実施） | NOT_RUN（BLOCKED の見込み: OI-02） | 全体 |
+| REQ-CMP-002 | BD 2・9 | — | OBJ-CMP-02 | TC-CMP-002 | VM への配布物の再配置での起動（物理 PC ではない） | NOT_RUN（BLOCKED の見込み: OI-03） | 物理 PC と NIC |
+
+### 1.1 網羅と実行の集計
+
+| 指標 | 分子 / 分母 | 値 |
+| --- | --- | --- |
+| 要求網羅率（ケースに対応づいた適用要求の数 / 適用要求の総数） | 33 / 33 | 100% |
+| この体系のケースの実行率（実行したケース / 全ケース 40。試験仕様書 35、性能 5） | 0 / 40 | 0% |
+| 既存の実行による部分的な証拠がある要求 / 適用要求 | 27 / 33 | 82% |
+| 既存の実行による証拠がない要求 | 6 / 33 | REQ-FUN-012、REQ-SEC-007、REQ-SEC-012、REQ-SEC-013、REQ-CMP-001、REQ-CMP-002 |
+
+要求網羅率 100% は、どの要求にもケースが対応づいていることを示すだけで、要求が満たされていることも、リスクがないことも意味しない。1 つの要求に複数のケースがあるとき、要求の充足は、対応する全ケースの結果が出るまで判断しない。
+
+## 2. 試験 → 要求（逆方向）
+
+| ケース | 要求 | 評価 ID | リスク | 既存との対応 |
+| --- | --- | --- | --- | --- |
+| TC-FUN-001 | REQ-FUN-001・002・004・005・006 | OBJ-FUN-01 | — | T02 |
+| TC-FUN-002 | REQ-FUN-002・003 | OBJ-FUN-02 | RISK-01 | T01 |
+| TC-FUN-003 | REQ-FUN-008・009・010 | OBJ-FUN-03 | RISK-14 | T03 |
+| TC-FUN-004 | REQ-FUN-007 | OBJ-FUN-04 | RISK-22 | T11 |
+| TC-FUN-005 | REQ-FUN-011・001・004・008 | OBJ-FUN-05 | — | 新規 |
+| TC-FUN-006 | REQ-FUN-012、REQ-SEC-014・015 | OBJ-FUN-06 | RISK-15、17 | 新規 |
+| TC-SEC-001 | REQ-SEC-001、REQ-FUN-003 | OBJ-SEC-01 | RISK-01 | T01 |
+| TC-SEC-002 | REQ-SEC-002 | OBJ-SEC-01 | RISK-11 | T02 (3) |
+| TC-SEC-003 | REQ-SEC-003 | OBJ-SEC-01 | RISK-14 | T03 |
+| TC-SEC-004 | REQ-SEC-004、REQ-FUN-004 | OBJ-SEC-02 | RISK-02 | T04 C1・C2 |
+| TC-SEC-005 | REQ-SEC-005 | OBJ-SEC-02 | RISK-03 | T04 C3・C6 |
+| TC-SEC-006 | REQ-SEC-006 | OBJ-SEC-02 | RISK-04 | T04 C4・C5 |
+| TC-SEC-007 | REQ-SEC-007 | OBJ-SEC-02 | RISK-05 | 新規 |
+| TC-SEC-008 | REQ-SEC-008 | OBJ-SEC-03 | RISK-06 | T05 |
+| TC-SEC-009 | REQ-SEC-009 | OBJ-SEC-04 | RISK-07 | T08、T02 |
+| TC-SEC-010 | REQ-SEC-010 | OBJ-SEC-04 | RISK-08 | T09 |
+| TC-SEC-011 | REQ-SEC-011 | OBJ-SEC-04 | RISK-09 | T10 |
+| TC-SEC-012 | REQ-SEC-012、REQ-FUN-007 | OBJ-SEC-04 | RISK-10 | 新規 |
+| TC-SEC-013 | REQ-SEC-013 | OBJ-SEC-06 | RISK-16 | 新規 |
+| TC-SEC-014 | REQ-SEC-001・002 | OBJ-SEC-05 | RISK-12 | 新規 |
+| TC-SEC-015 | REQ-SEC-002・008・010（限界の観測を含む） | OBJ-SEC-05 | RISK-13、19 | 新規 |
+| TC-SEC-016 | なし（限界） | OBJ-SEC-09 | RISK-18 | T07 |
+| TC-SEC-017 | REQ-SEC-015 | OBJ-SEC-07 | RISK-17 | 走査（既存）＋新規 |
+| TC-SEC-018 | REQ-SEC-016 | OBJ-SEC-08 | RISK-21 | 新規 |
+| TC-REL-001 | REQ-REL-001・002、REQ-SEC-014 | OBJ-REL-01 | RISK-15 | T06 R1・R2＋R3 |
+| TC-REL-002 | REQ-REL-003 | OBJ-REL-02 | RISK-22 | T06 (5) |
+| TC-REL-003 | REQ-SEC-014・001、REQ-FUN-010 | OBJ-REL-03 | RISK-15 | netns の SIGKILL＋新規 |
+| TC-REL-004 | REQ-SEC-002、REQ-FUN-010（観測が主） | OBJ-REL-04 | RISK-13、14 | 新規 |
+| TC-REL-005 | REQ-SEC-009・012（観測が主） | OBJ-REL-05 | RISK-22 | 新規 |
+| TC-REL-006 | REQ-SEC-001、REQ-FUN-007（観測が主） | OBJ-REL-06 | RISK-22 | 新規 |
+| TC-REL-007 | REQ-FUN-006・007（観測） | OBJ-REL-07 | RISK-22 | 新規 |
+| TC-CMP-001 | REQ-CMP-001 | OBJ-CMP-01 | RISK-01、11 | BD 10 |
+| TC-CMP-002 | REQ-CMP-002 | OBJ-CMP-02 | — | 新規 |
+| TC-CMP-003 | REQ-SEC-007・009・013 | OBJ-CMP-03 | RISK-05、07、16 | 新規 |
+| TC-CMP-004 | なし（候補） | OBJ-CMP-04 | — | 新規 |
+| TC-PRF-001 | （G-06） | OBJ-PRF-01 | — | 新規 |
+| TC-PRF-002 | （G-06）、REQ-SEC-003 の観点 | OBJ-PRF-02 | RISK-14 | 新規 |
+| TC-PRF-003 | （G-06）、REQ-FUN-007 | OBJ-PRF-03 | RISK-22 | T11 の一部 |
+| TC-PRF-004 | （G-06）、REQ-REL-003 | OBJ-PRF-04 | RISK-22 | T06 の復帰時間の一部 |
+| TC-PRF-005 | （G-06） | OBJ-PRF-05 | — | 新規 |
+
+ケースの数は、TC-FUN 6、TC-SEC 18、TC-REL 7、TC-CMP 4（以上が試験仕様書の 35 件）、TC-PRF 5（性能試験計画書）。要求に対応しないケース（TC-SEC-016、TC-CMP-004、TC-PRF-001・005）は、限界の記録・特性評価・候補として、評価目的とリスクに対応づけている。
+
+## 3. リスク → 試験
+
+| リスク | 優先度 | ケース | 残留リスク |
+| --- | --- | --- | --- |
+| RISK-01 未認証機器 | 高 | TC-SEC-001、TC-FUN-002、TC-CMP-001 | ENV-C での成立は未確認 |
+| RISK-02 不正な証明書 | 高 | TC-SEC-004 | 失効は扱わない（RISK-20） |
+| RISK-03 なりすまし | 高 | TC-SEC-005 | ポートと端末の結び付けがない（C10） |
+| RISK-04 偽サーバー | 中 | TC-SEC-006 | — |
+| RISK-05 TLS 版の引き下げ | 中 | TC-SEC-007、TC-CMP-003 | TLS 1.3 の暗号スイートは固定していない（OI-15） |
+| RISK-06 CAK なしでの MKA 参加 | 高 | TC-SEC-008、TC-SEC-015 | CAK の漏洩（RISK-19） |
+| RISK-07 盗聴 | 高 | TC-SEC-009 | 相手の暗号化なしを受け入れる（OI-09） |
+| RISK-08 改変 | 高 | TC-SEC-010 | ケーブル上・NIC の中の改変は未評価 |
+| RISK-09 再送 | 高 | TC-SEC-011 | — |
+| RISK-10 退役・未知の SA | 中 | TC-SEC-012 | 要求は派生（OI-07） |
+| RISK-11 平文迂回 | 高 | TC-SEC-002 | Switch を通らない経路は対象外 |
+| RISK-12 タグ・別種別での迂回 | 高 | TC-SEC-014 | 列挙した形式に限る |
+| RISK-13 便乗 | 中 | TC-SEC-015、TC-REL-004 | ポート単位の認可のため、MKA・MACsec は転送される（OI-16） |
+| RISK-14 切断後の残留 | 高 | TC-SEC-003、TC-FUN-003、TC-PRF-002、TC-REL-004 | Logoff のない停止の後の認可（OI-05） |
+| RISK-15 障害時の fail-open | 高 | TC-REL-001、TC-REL-003、TC-FUN-006 | — |
+| RISK-16 RADIUS の偽造 | 中 | TC-SEC-013 | RADIUS の属性の機密性は範囲外 |
+| RISK-17 秘密の漏洩 | 高 | TC-SEC-017 | メモリ上の消去は範囲外 |
+| RISK-18 乗っ取られた正規端末 | 中（限界） | TC-SEC-016 | 対策なし（限界として記録） |
+| RISK-19 CAK の漏洩 | 中（限界） | TC-SEC-015、TC-SEC-008 | 対策なし |
+| RISK-20 失効した証明書 | 中（限界） | なし（機能なし） | 対策なし（OI-08） |
+| RISK-21 追跡不能 | 中 | TC-SEC-018 | ログの改ざん防止は範囲外 |
+| RISK-22 鍵更新・障害後の不通 | 中 | TC-FUN-004、TC-REL-002・004〜007、TC-PRF-003・004 | 復旧の要求がない（OI-05・06・14） |
+
+## 4. 実行結果の記録の形式
+
+実行したら、次の表に 1 行ずつ足す（規約 12.3）。この版では行がない。
+
+| 実行 ID | ケース ID / 版 | 実行日時（UTC） | 環境 / 配布物の `VERSION` / Git SHA | 実測の結果 | 判定 | 証拠のパス | 不具合 ID | 制約 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
