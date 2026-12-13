@@ -1,0 +1,17 @@
+# 自作 C コード（src/common、src/*/main.c、tests/unit）の整形規則。
+# AI_CODING_GUIDELINES.md 9 章の案。組み込む OSS（wpa_supplicant、hostapd、FreeRADIUS）
+# のソースはこのリポジトリに含まず、この規則の対象外とする。
+BasedOnStyle: LLVM
+Language: Cpp
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+BreakBeforeBraces: Allman
+ColumnLimit: 100
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+PointerAlignment: Right
+DerivePointerAlignment: false
+SpaceBeforeParens: ControlStatements
+SortIncludes: Never
