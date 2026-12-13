@@ -335,6 +335,12 @@ static void test_secure_wipe(void)
         nonzero += memory[i] != 0;
     }
     CHECK_INT(0, nonzero);
+
+    /* 長さ 0 なら NULL でもよい（何もしない）。 */
+    rd_secure_wipe(NULL, 0);
+    memset(memory, 0xA5, sizeof(memory));
+    rd_secure_wipe(memory, 0);
+    CHECK_INT(0xA5, memory[0]);
 }
 
 /**

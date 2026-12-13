@@ -839,6 +839,11 @@ void rd_log(const char *tag, const char *format, ...)
 
 void rd_secure_wipe(void *memory, size_t length)
 {
+    /* explicit_bzero は memset と同じく NULL を許さないので、長さ 0 は何もしない。 */
+    if (length == 0)
+    {
+        return;
+    }
     explicit_bzero(memory, length);
 }
 

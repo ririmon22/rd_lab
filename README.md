@@ -210,7 +210,7 @@ tests/check-secrets.sh SECRETS_DIR LOG_DIR... # ログ・捕捉・git 履歴へ�
 `src/common/rd_common.c`（設定、秘密ファイル、テンプレート、memfd、ディレクトリ、経路、ログの書式）を、OSS を使わずにホストで確かめる。root 権限は不要で、ループバックだけを使う。
 
 ```sh
-make -C tests/unit              # 82 項目。失敗した項目は条件・期待値・実測値を出す
+make -C tests/unit              # 83 項目。失敗した項目は条件・期待値・実測値を出す
 make -C tests/unit SANITIZE=1   # ASan・UBSan を有効にする
 ```
 
