@@ -45,17 +45,15 @@ int rd_log_tee(const char *dir, const char *name);
 int rd_log_dual(const char *dir, const char *name);
 void rd_log_close(void);
 const char *rd_log_path(void);
-void rd_log(const char *tag, const char *fmt, ...)
-	__attribute__((format(printf, 2, 3)));
+void rd_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 /*
  * 試験判定用の事象ログ（日本語）。1 行で、端末・RADIUS・Switch のログを
  * 時刻と対象（端末名・ポート・端末 MAC）で突き合わせられる形にする:
  *   <時刻> [TAG] 事象 段階=STAGE 対象=TARGET 結果=RESULT 理由=<FMT の展開>
  * 理由を取得できない場合は、観測できた事実を FMT に書く。秘密の値は渡さない。
  */
-void rd_event(const char *tag, const char *stage, const char *target,
-	      const char *result, const char *fmt, ...)
-	__attribute__((format(printf, 5, 6)));
+void rd_event(const char *tag, const char *stage, const char *target, const char *result,
+              const char *fmt, ...) __attribute__((format(printf, 5, 6)));
 void rd_now(char *buf, size_t len);
 void rd_stamp(char *buf, size_t len); /* 形式 YYYYmmddTHHMMSS */
 
@@ -65,12 +63,12 @@ void rd_wipe(void *p, size_t len);
 bool rd_is_hex(const char *s, size_t min_len, size_t max_len);
 
 /* テンプレート展開: @NAME@ を vars[i].value で置換する。未知の名前はエラー。 */
-struct rd_var {
-	const char *name;
-	const char *value;
+struct rd_var
+{
+    const char *name;
+    const char *value;
 };
-char *rd_render_file(const char *template_path, const struct rd_var *vars,
-		     size_t nvars);
+char *rd_render_file(const char *template_path, const struct rd_var *vars, size_t nvars);
 
 /*
  * パスを要求する OSS パーサへ、秘密を含みうる設定を渡すためのメモリ上の
