@@ -205,6 +205,15 @@ tests/check-secrets.sh SECRETS_DIR LOG_DIR... # ログ・捕捉・git 履歴へ�
 - `rd-radius` は `FR_LIBRARY_PATH` に存在しないパスを入れて起動する。配布物の `lib/` だけからモジュールを読むことを確かめるため。
 - 試験用の秘密はその場で作り、終了時に削除する。
 
+### 共通処理の単体試験
+
+`src/common/rd_common.c`（設定、秘密ファイル、テンプレート、memfd、ディレクトリ、経路、ログの書式）を、OSS を使わずにホストで確かめる。root 権限は不要で、ループバックだけを使う。
+
+```sh
+make -C tests/unit              # 82 項目。失敗した項目は条件・期待値・実測値を出す
+make -C tests/unit SANITIZE=1   # ASan・UBSan を有効にする
+```
+
 ### QEMU 4 台による予備確認
 
 独立した仮想機 4 台（端末 A・B、Linux Switch、RADIUS）に配布物を展開し、T01〜T11 を行う。手順は [tests/qemu4/README.md](tests/qemu4/README.md)、結果は[検査結果](docs/test-results.md)。物理 NIC・ケーブル・商用 Switch の試験の代わりにはならない。

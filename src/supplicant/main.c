@@ -409,7 +409,7 @@ static void update_state(void)
 /* ------------------------------------------------------------ インターフェース */
 
 static struct wpa_supplicant *add_iface(const char *driver, const char *template,
-                                        const struct rd_var *vars, size_t nvars)
+                                        const struct rd_template_var *vars, size_t nvars)
 {
     struct wpa_interface iface;
     struct wpa_supplicant *wpa_s;
@@ -417,13 +417,13 @@ static struct wpa_supplicant *add_iface(const char *driver, const char *template
     int fd;
 
     os_snprintf(tpath, sizeof(tpath), "%s/%s", st.template_dir, template);
-    text = rd_render_file(tpath, vars, nvars);
+    text = rd_render_template_file(tpath, vars, nvars);
     if (!text)
     {
         return NULL;
     }
-    fd = rd_memfd(template, text, cpath, sizeof(cpath));
-    rd_wipe(text, os_strlen(text));
+    fd = rd_create_memfd_file(template, text, cpath, sizeof(cpath));
+    rd_secure_wipe(text, os_strlen(text));
     free(text);
     if (fd < 0)
     {
@@ -441,7 +441,7 @@ static struct wpa_supplicant *add_iface(const char *driver, const char *template
 static void do_connect(void)
 {
     char ca[300], cert[300], key[300];
-    struct rd_var vars[] = {
+    struct rd_template_var vars[] = {
         {"IDENTITY", st.identity},
         {"CA_CERT", ca},
         {"CLIENT_CERT", cert},
@@ -492,31 +492,31 @@ static void do_connect(void)
 static void start_kay(void)
 {
     char path[300], cak[128], ckn[128];
-    struct rd_var vars[] = {
+    struct rd_template_var vars[] = {
         {"MKA_CAK", cak},
         {"MKA_CKN", ckn},
     };
 
     os_snprintf(path, sizeof(path), "%s/mka.cak", st.bundle);
-    if (rd_read_secret(path, cak, sizeof(cak)) < 0 || !rd_is_hex(cak, 32, 64))
+    if (rd_read_secret_file(path, cak, sizeof(cak)) < 0 || !rd_is_hex_string(cak, 32, 64))
     {
         rd_log(st.tag, "KaY not started: invalid CAK file");
         rd_event(st.tag, "MKA", st.target, "開始失敗",
                  "CAK ファイルを読めない、または形式が不正（値は出力しない）");
-        rd_wipe(cak, sizeof(cak));
+        rd_secure_wipe(cak, sizeof(cak));
         return;
     }
     os_snprintf(path, sizeof(path), "%s/mka.ckn", st.bundle);
-    if (rd_read_secret(path, ckn, sizeof(ckn)) < 0 || !rd_is_hex(ckn, 2, 64))
+    if (rd_read_secret_file(path, ckn, sizeof(ckn)) < 0 || !rd_is_hex_string(ckn, 2, 64))
     {
         rd_log(st.tag, "KaY not started: invalid CKN file");
         rd_event(st.tag, "MKA", st.target, "開始失敗",
                  "CKN ファイルを読めない、または形式が不正（値は出力しない）");
-        rd_wipe(cak, sizeof(cak));
+        rd_secure_wipe(cak, sizeof(cak));
         return;
     }
     st.kay = add_iface("macsec_linux", "kay.conf", vars, ARRAY_SIZE(vars));
-    rd_wipe(cak, sizeof(cak));
+    rd_secure_wipe(cak, sizeof(cak));
     if (!st.kay)
     {
         rd_log(st.tag, "KaY failed to start");
@@ -862,28 +862,28 @@ int main(int argc, char *argv[])
         fprintf(stderr, "usage: %s CONFIG [KEY=VALUE...]\n", argv[0]);
         return 2;
     }
-    if (rd_conf_load(argv[1], argc - 2, argv + 2) < 0)
+    if (rd_config_load(argv[1], argc - 2, argv + 2) < 0)
     {
         return 2;
     }
-    st.identity = rd_conf_req("identity");
-    st.ifname = rd_conf_req("access_if");
-    st.macsec_addr = rd_conf_req("macsec_addr");
-    st.server_name = rd_conf_req("radius_server_name");
-    st.bundle = rd_conf_path("bundle", NULL);
-    st.template_dir = rd_conf_path("template_dir", rd_prefix_path("templates"));
-    st.auth_timeout = rd_conf_int("auth_timeout", 30);
-    st.start_period = rd_conf_int("eapol_start_period", 5);
+    st.identity = rd_config_get_required("identity");
+    st.ifname = rd_config_get_required("access_if");
+    st.macsec_addr = rd_config_get_required("macsec_addr");
+    st.server_name = rd_config_get_required("radius_server_name");
+    st.bundle = rd_config_get_path("bundle", NULL);
+    st.template_dir = rd_config_get_path("template_dir", rd_install_path("templates"));
+    st.auth_timeout = rd_config_get_int("auth_timeout", 30);
+    st.start_period = rd_config_get_int("eapol_start_period", 5);
     if (st.start_period < 1)
     {
         st.start_period = 1;
     }
-    log_dir = rd_conf_path("log_dir", rd_prefix_path("var/log"));
+    log_dir = rd_config_get_path("log_dir", rd_install_path("var/log"));
     os_strlcpy(st.state, "disconnected", sizeof(st.state));
     os_snprintf(st.tag, sizeof(st.tag), "supplicant %s", st.identity);
 
     os_snprintf(name, sizeof(name), "supplicant-%s", st.identity);
-    if (rd_log_dual(log_dir, name) < 0)
+    if (rd_log_start_dual(log_dir, name) < 0)
     {
         return 1;
     }
@@ -895,7 +895,7 @@ int main(int argc, char *argv[])
         return 1;
     }
     if_mac_target();
-    rd_stamp(stamp, sizeof(stamp));
+    rd_format_file_timestamp(stamp, sizeof(stamp));
     os_snprintf(st.oss_log, sizeof(st.oss_log), "%s/supplicant-%s-wpa-%s.log", log_dir, st.identity,
                 stamp);
 
@@ -911,7 +911,7 @@ int main(int argc, char *argv[])
     }
     wpa_msg_register_cb(on_msg);
     rd_log(st.tag, "embedded wpa_supplicant %s ready; log %s, OSS log %s", VERSION_STR,
-           rd_log_path(), st.oss_log);
+           rd_log_file_path(), st.oss_log);
     st.menu = eloop_register_read_sock(STDIN_FILENO, on_stdin, NULL, NULL) == 0;
     eloop_register_timeout(0, 200000, tick, NULL, NULL);
     show_menu();

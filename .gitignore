@@ -6,3 +6,5 @@
 /logs/
 # OSS のソース、オブジェクト、rd-* 実行ファイル（make の生成物）。
 /build/
+# 単体試験の生成物（make -C tests/unit）。
+/tests/unit/build/

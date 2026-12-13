@@ -178,11 +178,11 @@ static char *build_ruleset(const char *template_path)
     }
     os_snprintf(lease, sizeof(lease), "%d", sw.lease);
     {
-        struct rd_var vars[] = {
+        struct rd_template_var vars[] = {
             {"PORT_A", sw.port[0].name}, {"PORT_B", sw.port[1].name}, {"COUNTERS", counters},
             {"OBS_IN", obs_in},          {"OBS_OUT", obs_out},
         };
-        return rd_render_file(template_path, vars, ARRAY_SIZE(vars));
+        return rd_render_template_file(template_path, vars, ARRAY_SIZE(vars));
     }
 }
 
@@ -530,26 +530,26 @@ static int driver_init(struct hostapd_iface *iface)
 
 static struct hostapd_iface *port_iface(struct port *p, const char *tdir, const char *secret)
 {
-    struct rd_var vars[] = {
+    struct rd_template_var vars[] = {
         {"PORT", p->name},
-        {"NAS_ADDR", rd_conf_req("nas_addr")},
-        {"RADIUS_ADDR", rd_conf_req("radius_addr")},
-        {"RADIUS_PORT", rd_conf("radius_port", "1812")},
+        {"NAS_ADDR", rd_config_get_required("nas_addr")},
+        {"RADIUS_ADDR", rd_config_get_required("radius_addr")},
+        {"RADIUS_PORT", rd_config_get("radius_port", "1812")},
         {"RADIUS_SECRET", secret},
-        {"RADIUS_IF", rd_conf_req("radius_if")},
+        {"RADIUS_IF", rd_config_get_required("radius_if")},
     };
     char tpath[512], cpath[64], *text;
     struct hostapd_iface *iface;
     int fd;
 
     os_snprintf(tpath, sizeof(tpath), "%s/hostapd.conf", tdir);
-    text = rd_render_file(tpath, vars, ARRAY_SIZE(vars));
+    text = rd_render_template_file(tpath, vars, ARRAY_SIZE(vars));
     if (!text)
     {
         return NULL;
     }
-    fd = rd_memfd("hostapd.conf", text, cpath, sizeof(cpath));
-    rd_wipe(text, os_strlen(text));
+    fd = rd_create_memfd_file("hostapd.conf", text, cpath, sizeof(cpath));
+    rd_secure_wipe(text, os_strlen(text));
     free(text);
     if (fd < 0)
     {
@@ -573,9 +573,9 @@ static struct hostapd_iface *port_iface(struct port *p, const char *tdir, const 
  */
 static int check_topology(void)
 {
-    const char *radius_if = rd_conf_req("radius_if");
-    const char *nas = rd_conf_req("nas_addr");
-    const char *radius = rd_conf_req("radius_addr");
+    const char *radius_if = rd_config_get_required("radius_if");
+    const char *nas = rd_config_get_required("nas_addr");
+    const char *radius = rd_config_get_required("radius_addr");
     char src[INET_ADDRSTRLEN];
     int i, r;
 
@@ -602,13 +602,14 @@ static int check_topology(void)
         rd_log("switch", "radius_if %s not found or is the bridge", radius_if);
         return -1;
     }
-    r = rd_if_has_addr(radius_if, nas);
+    r = rd_interface_has_ipv4(radius_if, nas);
     if (r != 1)
     {
         rd_log("switch", "nas_addr %s is not assigned to radius_if %s", nas, radius_if);
         return -1;
     }
-    if (rd_route_source(radius, rd_conf_int("radius_port", 1812), src, sizeof(src)) < 0)
+    if (rd_route_source_address(radius, rd_config_get_int("radius_port", 1812), src, sizeof(src)) <
+        0)
     {
         rd_log("switch", "no route to RADIUS %s", radius);
         return -1;
@@ -641,23 +642,23 @@ int main(int argc, char *argv[])
         fprintf(stderr, "usage: %s CONFIG [KEY=VALUE...]\n", argv[0]);
         return 2;
     }
-    if (rd_conf_load(argv[1], argc - 2, argv + 2) < 0)
+    if (rd_config_load(argv[1], argc - 2, argv + 2) < 0)
     {
         return 2;
     }
-    sw.port[0].name = rd_conf_req("port_a");
+    sw.port[0].name = rd_config_get_required("port_a");
     sw.port[0].label = "a";
-    sw.port[1].name = rd_conf_req("port_b");
+    sw.port[1].name = rd_config_get_required("port_b");
     sw.port[1].label = "b";
-    sw.bridge = rd_conf("bridge", "br0");
-    sw.lease = rd_conf_int("lease", 10);
+    sw.bridge = rd_config_get("bridge", "br0");
+    sw.lease = rd_config_get_int("lease", 10);
     if (sw.lease < 3)
     {
         sw.lease = 3;
     }
-    tdir = rd_conf_path("template_dir", rd_prefix_path("templates"));
-    log_dir = rd_conf_path("log_dir", rd_prefix_path("var/log"));
-    if (rd_log_tee(log_dir, "switch") < 0)
+    tdir = rd_config_get_path("template_dir", rd_install_path("templates"));
+    log_dir = rd_config_get_path("log_dir", rd_install_path("var/log"));
+    if (rd_log_start_tee(log_dir, "switch") < 0)
     {
         return 1;
     }
@@ -698,7 +699,7 @@ int main(int argc, char *argv[])
         return 1;
     }
     rd_log("switch", "bridge %s ports %s %s up; all ports unauthorized; log %s", sw.bridge,
-           sw.port[0].name, sw.port[1].name, rd_log_path());
+           sw.port[0].name, sw.port[1].name, rd_log_file_path());
 
     /* 2. hostapd ライブラリ: イベントループ、ドライバ、ポートごとに1つの NAS。 */
     hostapd_logger_register_cb(on_logger);
@@ -728,7 +729,7 @@ int main(int argc, char *argv[])
 #endif
     sw.interfaces.iface = os_calloc(NPORTS, sizeof(struct hostapd_iface *));
 
-    if (rd_read_secret(rd_conf_path("secret_file", NULL), secret, sizeof(secret)) < 0)
+    if (rd_read_secret_file(rd_config_get_path("secret_file", NULL), secret, sizeof(secret)) < 0)
     {
         close_all_ports();
         return 1;
@@ -742,7 +743,7 @@ int main(int argc, char *argv[])
         }
         sw.interfaces.iface[sw.interfaces.count++] = sw.port[i].iface;
     }
-    rd_wipe(secret, sizeof(secret));
+    rd_secure_wipe(secret, sizeof(secret));
     sw.interfaces.terminate_on_error = sw.interfaces.count;
     sw.exit_code = sw.interfaces.count == NPORTS ? 0 : 1;
     for (i = 0; sw.exit_code == 0 && i < sw.interfaces.count; i++)
@@ -756,8 +757,8 @@ int main(int argc, char *argv[])
     {
         eloop_register_timeout(sw.lease / 3 > 0 ? sw.lease / 3 : 1, 0, lease_refresh, NULL, NULL);
         rd_log("switch", "ready: embedded hostapd %s NAS on %s %s (RADIUS %s:%s)", VERSION_STR,
-               sw.port[0].name, sw.port[1].name, rd_conf_req("radius_addr"),
-               rd_conf("radius_port", "1812"));
+               sw.port[0].name, sw.port[1].name, rd_config_get_required("radius_addr"),
+               rd_config_get("radius_port", "1812"));
         eloop_run();
     }
     else

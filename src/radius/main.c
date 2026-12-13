@@ -73,22 +73,22 @@ int main(int argc, char *argv[])
         fprintf(stderr, "usage: %s CONFIG [KEY=VALUE...]\n", argv[0]);
         return 2;
     }
-    if (rd_conf_load(argv[1], argc - 2, argv + 2) < 0)
+    if (rd_config_load(argv[1], argc - 2, argv + 2) < 0)
     {
         return 2;
     }
-    raddb = rd_conf_path("raddb", rd_prefix_path("raddb"));
-    run_dir = rd_conf_path("run_dir", rd_prefix_path("var/run"));
-    log_dir = rd_conf_path("log_dir", rd_prefix_path("var/log"));
-    bundle = rd_conf_path("bundle", NULL);
-    libdir = rd_conf_path("libdir", rd_prefix_path("lib"));
-    dictdir = rd_conf_path("dictdir", rd_prefix_path("share/freeradius"));
-    if (rd_mkdir_private(run_dir) < 0)
+    raddb = rd_config_get_path("raddb", rd_install_path("raddb"));
+    run_dir = rd_config_get_path("run_dir", rd_install_path("var/run"));
+    log_dir = rd_config_get_path("log_dir", rd_install_path("var/log"));
+    bundle = rd_config_get_path("bundle", NULL);
+    libdir = rd_config_get_path("libdir", rd_install_path("lib"));
+    dictdir = rd_config_get_path("dictdir", rd_install_path("share/freeradius"));
+    if (rd_make_private_directories(run_dir) < 0)
     {
         fprintf(stderr, "cannot create %s\n", run_dir);
         return 1;
     }
-    if (rd_log_tee(log_dir, "radius") < 0)
+    if (rd_log_start_tee(log_dir, "radius") < 0)
     {
         return 1;
     }
@@ -98,23 +98,23 @@ int main(int argc, char *argv[])
      * libdir より優先するので、外から渡された値は消しておく。
      */
     unsetenv("FR_LIBRARY_PATH");
-    listen_addr = rd_conf_req("listen_addr");
-    listen_if = rd_conf("listen_if", NULL);
-    if (listen_if && *listen_if && rd_if_has_addr(listen_if, listen_addr) != 1)
+    listen_addr = rd_config_get_required("listen_addr");
+    listen_if = rd_config_get("listen_if", NULL);
+    if (listen_if && *listen_if && rd_interface_has_ipv4(listen_if, listen_addr) != 1)
     {
         rd_log("radius", "listen_addr %s is not assigned to listen_if %s", listen_addr, listen_if);
         return 1;
     }
     rd_log("radius", "listen %s%s%s; NAS %s; libdir %s; dictdir %s; raddb %s", listen_addr,
-           listen_if ? " on " : "", listen_if ? listen_if : "", rd_conf_req("nas_addr"), libdir,
-           dictdir, raddb);
+           listen_if ? " on " : "", listen_if ? listen_if : "", rd_config_get_required("nas_addr"),
+           libdir, dictdir, raddb);
 
     /* 静的な raddb 用のサイト固有値（$ENV{...}）。 */
     {
         char path[PATH_MAX];
 
         snprintf(path, sizeof(path), "%s/radius.secret", bundle);
-        if (rd_read_secret(path, secret, sizeof(secret)) < 0)
+        if (rd_read_secret_file(path, secret, sizeof(secret)) < 0)
         {
             return 1;
         }
@@ -124,10 +124,10 @@ int main(int argc, char *argv[])
     set_env("RD_RADIUS_BUNDLE", bundle);
     set_env("RD_RADIUS_LIBDIR", libdir);
     set_env("RD_RADIUS_LISTEN_ADDR", listen_addr);
-    set_env("RD_RADIUS_PORT", rd_conf("port", "1812"));
-    set_env("RD_NAS_ADDR", rd_conf_req("nas_addr"));
+    set_env("RD_RADIUS_PORT", rd_config_get("port", "1812"));
+    set_env("RD_NAS_ADDR", rd_config_get_required("nas_addr"));
     set_env("RD_RADIUS_SECRET", secret);
-    rd_wipe(secret, sizeof(secret));
+    rd_secure_wipe(secret, sizeof(secret));
 
     /* radiusd -f -l stdout -n radiusd -d RADDB と同等の初期化 */
     autofree = talloc_init("main");
@@ -165,7 +165,7 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 #endif
-    INFO("rd-radius: %s, raddb %s, log %s", radiusd_version, raddb, rd_log_path());
+    INFO("rd-radius: %s, raddb %s, log %s", radiusd_version, raddb, rd_log_file_path());
     if (main_config_init() < 0)
     {
         unsetenv("RD_RADIUS_SECRET");
