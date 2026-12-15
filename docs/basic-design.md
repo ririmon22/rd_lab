@@ -5,7 +5,7 @@
 | 版 | `feature/tpm-attestation`（`baseline-v0.2.3` から分岐。初回接続時のダミーアテステーションを EAP-TEAP のトンネル内に足した版。レビュー前で、タグは付けていない）。1〜12 章は `baseline-v0.2.3` の記述で、この版で変わる点は [13 章](#13-初回接続時のダミーアテステーションfeaturetpm-attestation)にまとめ、1〜12 章の該当箇所には参照を置く |
 | 実装 | 役割別の C 実行ファイル `rd-supplicant`、`rd-radius`、`rd-switch`。ソースは `src/<役割>/`。役割ごとに配布物（tar）を作り、各物理 Linux 機に展開して起動する（[詳細設計書](detailed-design.md)） |
 | 評価の状態 | 構成 A（商用 Switch）: 機種未選定で未実施。構成 B（Linux Switch 4 台構成）: 実機は未実施。予備確認として、VM の netns（T01〜T03）と QEMU 4 台（T01〜T11、[検査結果](test-results.md)）を実施（[詳細設計書 11 章](detailed-design.md#11-実施状況)） |
-| 試験仕様 | [テスト仕様書](test-spec.md)（T01〜T13）、[検査結果](test-results.md) |
+| 試験仕様 | [テスト仕様書](test-spec.md)（T01〜T13 の手順）、[検査結果](test-results.md)。要求・リスクから導いたシステム試験の体系は [docs/testing/](testing/test-design.md) |
 
 この文書は、外から見た振る舞いを定める。対象は、物理構成と配線、機器間のやり取り、操作、状態、ログ、試験との対応。内部の関数や処理手順、配布物のパス解決は[詳細設計書](detailed-design.md)に書く。
 
