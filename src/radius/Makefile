@@ -60,14 +60,19 @@ $(OBJ)/rd_common.o: $(COMMON)/rd_common.c $(COMMON)/rd_common.h $(VARS)
 	mkdir -p $(OBJ)
 	cd $(FR) && $(CC) $(FR_CFLAGS) -c -o $@ $<
 
+# RDATTEST の TLV の符号化と探索（Verifier と rlm_rd_attest が使う。OSS に依存しない）。
+$(OBJ)/rd_attest_tlv.o: $(COMMON)/rd_attest_tlv.c $(COMMON)/rd_attest_tlv.h $(COMMON)/rd_attest_proto.h $(VARS)
+	mkdir -p $(OBJ)
+	cd $(FR) && $(CC) $(FR_CFLAGS) -I$(COMMON) -c -o $@ $<
+
 # Verifier（ダミーアテステーション）。実行ファイルに組み込む。
-$(OBJ)/verifier.o: $(HERE)/verifier.c $(HERE)/verifier.h $(COMMON)/rd_attest_proto.h $(COMMON)/rd_common.h $(VARS)
+$(OBJ)/verifier.o: $(HERE)/verifier.c $(HERE)/verifier.h $(COMMON)/rd_attest_proto.h $(COMMON)/rd_attest_tlv.h $(COMMON)/rd_common.h $(VARS)
 	mkdir -p $(OBJ)
 	cd $(FR) && $(CC) $(FR_CFLAGS) -I$(COMMON) -c -o $@ $<
 
 # FreeRADIUS のモジュール rlm_rd_attest（Verifier を接続処理につなぐ）。
-# Verifier の関数は実行ファイルが公開するシンボルを使う。
-$(OBJ)/rlm_rd_attest.so: $(HERE)/rlm_rd_attest.c $(HERE)/verifier.h $(COMMON)/rd_attest_proto.h $(VARS)
+# Verifier と rd_attest_tlv の関数は実行ファイルが公開するシンボルを使う。
+$(OBJ)/rlm_rd_attest.so: $(HERE)/rlm_rd_attest.c $(HERE)/verifier.h $(COMMON)/rd_attest_proto.h $(COMMON)/rd_attest_tlv.h $(VARS)
 	mkdir -p $(OBJ)
 	cd $(FR) && $(CC) $(FR_CFLAGS) -fPIC -I$(COMMON) -c -o $(OBJ)/rlm_rd_attest.o $<
 	$(CC) -shared -o $@ $(OBJ)/rlm_rd_attest.o -L$(FR_PREFIX)/lib \
@@ -75,9 +80,11 @@ $(OBJ)/rlm_rd_attest.so: $(HERE)/rlm_rd_attest.c $(HERE)/verifier.h $(COMMON)/rd
 
 # ビルド時はインストール先のライブラリにリンクし、実行時は $ORIGIN/../lib
 # （配布物の lib/）から読む。ビルド機の絶対パスは埋め込まない。
-$(STAGE)/bin/rd-radius: $(OBJ)/main.o $(OBJ)/rd_common.o $(OBJ)/verifier.o $(VARS)
+RD_OBJS = $(OBJ)/main.o $(OBJ)/rd_common.o $(OBJ)/verifier.o $(OBJ)/rd_attest_tlv.o
+
+$(STAGE)/bin/rd-radius: $(RD_OBJS) $(VARS)
 	mkdir -p $(dir $@)
-	$(CC) -o $@ $(OBJ)/main.o $(OBJ)/rd_common.o $(OBJ)/verifier.o $(FR_OBJS) \
+	$(CC) -o $@ $(RD_OBJS) $(FR_OBJS) \
 		-L$(FR_PREFIX)/lib -Wl,-rpath,'$$ORIGIN/../lib' -Wl,-export-dynamic \
 		-lfreeradius-server -lfreeradius-radius -lfreeradius-eap \
 		$(FR_LIBS) -lcrypt

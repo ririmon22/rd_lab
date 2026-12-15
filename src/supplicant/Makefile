@@ -45,15 +45,21 @@ $(OBJ)/rd_common.o: $(COMMON)/rd_common.c $(COMMON)/rd_common.h $(VARS)
 
 # TEAP の内側 EAP 方式 RDATTEST と、ダミーの証拠生成処理（差し替え口は
 # attest_evidence.h）。wpa_supplicant と同じ CFLAGS でコンパイルする。
-$(OBJ)/attest_peer.o: $(HERE)/attest_peer.c $(HERE)/attest_peer.h $(HERE)/attest_evidence.h $(COMMON)/rd_attest_proto.h $(VARS)
+$(OBJ)/attest_peer.o: $(HERE)/attest_peer.c $(HERE)/attest_peer.h $(HERE)/attest_evidence.h $(COMMON)/rd_attest_proto.h $(COMMON)/rd_attest_tlv.h $(COMMON)/rd_common.h $(VARS)
 	mkdir -p $(OBJ)
 	$(CC) $(WPA_CFLAGS) -I$(WPA) -I$(COMMON) -c -o $@ $<
 
-$(OBJ)/evidence_dummy.o: $(HERE)/evidence_dummy.c $(HERE)/attest_evidence.h $(COMMON)/rd_attest_proto.h $(VARS)
+$(OBJ)/evidence_dummy.o: $(HERE)/evidence_dummy.c $(HERE)/attest_evidence.h $(COMMON)/rd_attest_proto.h $(COMMON)/rd_attest_tlv.h $(VARS)
 	mkdir -p $(OBJ)
 	$(CC) $(WPA_CFLAGS) -I$(COMMON) -c -o $@ $<
 
-RD_OBJS = $(OBJ)/main.o $(OBJ)/rd_common.o $(OBJ)/attest_peer.o $(OBJ)/evidence_dummy.o
+# RDATTEST の TLV の符号化と探索（内側方式と証拠生成処理が使う。OSS に依存しない）。
+$(OBJ)/rd_attest_tlv.o: $(COMMON)/rd_attest_tlv.c $(COMMON)/rd_attest_tlv.h $(COMMON)/rd_attest_proto.h $(VARS)
+	mkdir -p $(OBJ)
+	$(CC) $(WPA_CFLAGS) -I$(COMMON) -c -o $@ $<
+
+RD_OBJS = $(OBJ)/main.o $(OBJ)/rd_common.o $(OBJ)/attest_peer.o $(OBJ)/evidence_dummy.o \
+	$(OBJ)/rd_attest_tlv.o
 
 $(STAGE)/bin/rd-supplicant: $(RD_OBJS) $(WPA_OBJ)/.built
 	mkdir -p $(dir $@)
