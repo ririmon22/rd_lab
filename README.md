@@ -212,10 +212,10 @@ tests/check-secrets.sh SECRETS_DIR LOG_DIR... # ログ・捕捉・git 履歴へ�
 
 ### 共通処理の単体試験
 
-`src/common/rd_common.c`（設定、秘密ファイル、テンプレート、memfd、ディレクトリ、経路、ログの書式）を、OSS を使わずにホストで確かめる。root 権限は不要で、ループバックだけを使う。
+`src/common/rd_common.c`（設定、秘密ファイル、テンプレート、memfd、ディレクトリ、経路、ログの書式、単調時計）と `src/common/rd_attest_tlv.c`（RDATTEST の TLV の符号化と探索。境界と不正な長さを含む）を、OSS を使わずにホストで確かめる。root 権限は不要で、ループバックだけを使う。
 
 ```sh
-make -C tests/unit              # 83 項目。失敗した項目は条件・期待値・実測値を出す
+make -C tests/unit              # rd_common 86 項目、rd_attest_tlv 37 項目。失敗した項目は条件・期待値・実測値を出す
 make -C tests/unit SANITIZE=1   # ASan・UBSan を有効にする
 ```
 

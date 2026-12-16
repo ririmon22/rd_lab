@@ -4,7 +4,7 @@
 - 変更前: `eca1141`（baseline-v0.2.3）。変更後: `fbacc7a`（コードの最終。本報告はその次のコミット）
 - 実施日: 2026-12-13
 - 目的: 機能・仕様・セキュリティ特性・通信動作を変えずに、可読性・保守性・変更容易性・テスト容易性を上げる。
-- 対象外: 組み込む OSS（wpa_supplicant 2.12、hostapd 2.12.1、FreeRADIUS 3.2.11。リポジトリには含まない）、`feature/tpm-attestation` ブランチ（変更も取り込みもしていない）、シェル・Python の試験スクリプトと Makefile（理由は 6 章）。
+- 対象外: 組み込む OSS（wpa_supplicant 2.12、hostapd 2.12.1、FreeRADIUS 3.2.11。リポジトリには含まない）、`feature/tpm-attestation` ブランチ（この報告の 1〜11 章の時点では変更も取り込みもしていない。後で取り込んだ。12 章）、シェル・Python の試験スクリプトと Makefile（理由は 6 章）。
 
 ## 1. 変更前の問題点
 
@@ -243,3 +243,104 @@ rd_common の内部: `conf[]`/`conf_n`/`conf_set`/`conf_line` → `config_entrie
 - **試験の網羅性**: 既存試験は端末・Switch・RADIUS の主要な経路を通るが、`rd-supplicant` のメニューの不正入力・長すぎる行、`rd-switch` のリース更新の失敗、`rd-radius` の内部エラーによる終了などは、既存試験に含まれない。
 - **OSS の内部構造への依存**: `collect_mka_sa_summary` と `print_status` は `ieee802_1x_kay_i.h` の内部構造体を読み、`init_wired_driver` は hostapd の static 関数を再現している（変更前と同じ）。OSS の版を上げるときに確認が必要。
 - **実機**: QEMU と netns の結果であり、物理 NIC・ケーブル・商用 Switch では確かめていない（9 章）。
+
+## 12. `feature/tpm-attestation` への取り込みとアテステーションのコードの整理
+
+- 対象: `feature/tpm-attestation` ブランチ。取り込み前の製品コードは `31873b8`（ブランチの先頭は `153098a` で、その後のコミットは文書だけ）。
+- 実施日: 2026-12-15
+- 目的: (1) main のリファクタリング（1〜11 章、`eca1141..a38997b`）をこのブランチに取り込み、main との差分がアテステーションの変更だけになるようにする。(2) ブランチだけにあるアテステーションのコードを [AI_CODING_GUIDELINES.md](../AI_CODING_GUIDELINES.md) に沿って整理する。どちらも外から見える動作（プロトコル、判定、ログ・事象ログの文言）は変えない。
+- 方法: `git merge main`（リベースは強制プッシュが要るので使わない）。衝突した 5 つの C ファイルは main の版を土台にして、ブランチの変更（アテステーション、計測）を新しい名前・書式で入れ直した。`docs/testing/` はこのブランチの版を残し、取り込みで事実と合わなくなった記述（評価対象、単体試験）を直した。
+
+### 12.1 取り込み（衝突の解消）
+
+| ファイル | ブランチの変更 | 取り込み後 |
+| --- | --- | --- |
+| `src/common/rd_common.{h,c}` | `long long rd_mono_us(void)` を追加 | `int64_t rd_monotonic_time_us(void)`（EMB-01。`clock_gettime` の失敗は 0 =「未計測」を返す。ERR-03）。単体試験を 3 項目追加 |
+| `src/supplicant/main.c` | 内側方式の登録、設定、試行 ID、計測、`no_response` の送信停止、段階名 `EAP-TEAP` | main の構造に合わせて分けた: `load_attestation_settings`、`start_connection_trial`、`log_connection_timing`、`handle_eap_method`、通知先 4 つ（`on_attest_challenge` など）、`mute_eapol_transmit`／`unmute_eapol_transmit`。計測の時刻は `struct connection_timing` にまとめた |
+| `src/switch/main.c` | EAPOL-Start 受信の単調時刻と、認可・認証成功の事象への経過時間 | `access_port.eapol_start_us`、`elapsed_since_eapol_start_ms`、定数 `HAPD_EAPOL_START` |
+| `src/radius/main.c` | Verifier の起動と停止 | `main` で `rd_verifier_start`、`shutdown_radius_server` で `rd_verifier_stop` |
+| `README.md`、`docs/basic-design.md` | 文書の対応表の行 | ブランチの行（T01〜T13、`docs/testing` のブランチ版） |
+| `docs/testing/*` | ブランチ版の試験設計 | ブランチ版を残した |
+
+### 12.2 アテステーションのコードの整理
+
+| 区分 | 変更前（`31873b8`） | 変更後 | 規則 |
+| --- | --- | --- | --- |
+| 書式・ヘッダ | Linux カーネル形式（タブ）。ファイル・関数のコメントは一部だけ | Allman・4 スペース（`.clang-format`）。全ファイルに Doxygen のファイルヘッダ、公開 API の契約はヘッダ、内部関数は `.c` に。区切りの順（定数→型・状態→内部関数→公開関数） | FMT-01、6.1〜6.3 |
+| 重複の除去 | TLV の探索が 2 か所（`verifier.c: tlv`、`attest_peer.c: tlv_find`）、符号化が 2 か所（`evidence_dummy.c: attest_tlv_put`、`rlm_rd_attest.c: put_tlv`。後者は容量を確かめない） | `src/common/rd_attest_tlv.{h,c}`（`rd_attest_tlv_put`、`rd_attest_tlv_find`）に一本化。単体試験 `tests/unit/test_rd_attest_tlv.c`（37 項目） | DES-06、SEC-01、TST-02 |
+| 名前 | `V`、`struct vsess`、`enum vstate`（`V_NONCE` など）、`by_calling(calling, bool create)`、`reset`、`set_ng`、`hex`、`ms`、`same`、`rd_cert_info`（`cn`）、`ops`、`fail`、`rdattest_*` | `verifier`、`struct attest_session`、`enum attest_state`（`ATTEST_NONCE_ISSUED` など）、`find_session`／`find_or_create_session`（真偽値の引数をやめた）、`start_eap_session`、`mark_failed`、`format_hex`、`elapsed_ms`、`bytes_equal_constant_time`、`rd_verifier_cert_info`（`common_name`）、`peer_ops`、`finish_without_evidence`、`attest_method_*` | FMT-04、FMT-05、4 章 |
+| 公開 API | `rd_verifier_init`、`_outer_request`、`_outer_challenge`、`_outer_final`、`_begin`、`_evidence`（int 1/0）、`_fail`。`rd_attest_fault_parse` は未知の値で `(enum) -1` を返す。`rd_evidence_dummy`。通知先 `trial`、`mute`、時刻は `long long` | `rd_verifier_start`、`_on_outer_eap_response`、`_on_outer_challenge`、`_check_final_decision`、`_issue_challenge`、`_verify_evidence`（bool）、`_record_failure`。`bool rd_attest_fault_parse(name, &fault)`。`rd_evidence_dummy_producer`。通知先 `current_trial_id`、`mute_eapol_transmit`、時刻は `int64_t`。すべての公開 API に引数・NULL 可否・戻り値・副作用の契約を書いた | 4 章、EMB-01 |
+| 関数の分割 | `rd_verifier_evidence`（約 80 行）、`rd_verifier_begin`、`mod_authenticate`（約 100 行）、`rdattest_process`（約 90 行） | `parse_evidence`・`record_evidence_metadata`・`judge_evidence`・`record_evidence_verdict`、`authorize_certificate`、`describe_final_state`、`handle_inner_identity`・`handle_inner_evidence`・`build_challenge`・`refuse_access_accept`、`build_evidence_tlvs`。すべて 60 行以下 | DES-02、FMT-07 |
+| 名前付き定数 | `0xffffffffLL`、`0x01`、`200000`、`8`、`4`、EAP の符号・種別の数値（`2`、`1`、`55`）、ベンダー属性 `16`・`17`、ヘッダ内の位置 `4`・`5`・`1`・`2` | `UINT32_MAX`、`BAD_NONCE_FLIP_MASK`、`SWEEP_INTERVAL_US`、`NONCE_HINT_BYTES`、`MEASUREMENT_HINT_BYTES`、`EAP_CODE_RESPONSE`・`EAP_TYPE_IDENTITY`・`EAP_TYPE_TEAP`、`MS_MPPE_SEND_KEY`・`MS_MPPE_RECV_KEY`、`RD_ATTEST_VERSION_OFFSET`・`RD_ATTEST_OP_OFFSET`・`EAP_ID_OFFSET`・`EAP_LENGTH_OFFSET` など | FMT-06 |
+| 並行性 | 監視スレッドを止める旗 `V.running` を、ロックなしの `bool` で読み書きする（データ競合） | `atomic_bool`（`atomic_exchange` で停止を 1 回に） | EMB-03 |
+| 書式の検査 | `decision()` の書式は検査されない | `append_decision` に `__attribute__((format(printf, 3, 4)))` | 9 章 |
+| 再利用 | 端末の 16 進の解析を自作（`hex_to_bytes`） | wpa_supplicant の `hexstr2bin`（長さの検査は残す） | DES-06 |
+
+### 12.3 挙動に関わる変更（不正な入力だけ。正しい入力では同じ）
+
+整理の途中で見つけた、信頼しない入力の扱いの穴を直した。正しい形式の入力では、判定・ログは変わらない。
+
+| 場所 | 変更前 | 変更後 | 理由 |
+| --- | --- | --- | --- |
+| `rlm_rd_attest.c: mod_authenticate` | 内側の EAP ヘッダの長さ欄が 5 未満（種別を含まない）でも受け付ける。このとき `len - 5` が桁あふれし、Identity の写しは受信バッファの古い内容を 63 バイト読み、EVIDENCE の検査は桁あふれした長さで進む | 長さ欄が 5 未満なら形式不正（「内側の EAP 応答の形式が不正」）として拒否する | SEC-01、SEC-02。TEAP のトンネル内の入力（外側 TLS の後）なので、到達には正当な証明書が要る |
+| `verifier.c: record_evidence_metadata` | GEN_US の解析で `uint8_t` を `int` に昇格してから 24 ビット左シフトする（先頭バイトが 0x80 以上で未定義動作） | `uint32_t` に変換してからシフトする | SEC-02。値は記録だけで判定には使わない |
+| `verifier.c: parse_hex_bytes` | 登録ファイルの期待値を `sscanf("%2x")` で読むので、`+f` や ` f` のような 16 進でない 2 文字も受け付けうる | `rd_is_hex_string` で 64 桁の 16 進であることを先に確かめる | SEC-01。登録ファイルは管理者が書くもので、配布物の例は正しい形式 |
+| `verifier.c: append_decision` | 行頭が 2048 バイトを超えると残りの長さの計算が桁あふれする（現在の入力の長さでは起きない） | 本文と行を別のバッファで組み立て、切り詰めても改行を付ける | SEC-02 |
+| `rlm_rd_attest.c: build_challenge` | 容量を確かめずに TLV を書く（現在の固定長では足りている） | `rd_attest_tlv_put` で容量を確かめ、足りなければ拒否する（到達しない経路で、文言「CHALLENGE を組み立てられない」を足した） | SEC-02 |
+
+### 12.4 規約の例外とその理由
+
+- ログ・事象ログ・`decisions.log` の文言は変えていない（試験スクリプトが照合する）。文字列リテラルの集合を変更前後のオブジェクトで比べ、違いは次だけであることを確かめた: 時刻の書式 `%lld` → `%" PRId64 "`（x86_64 では `%ld`。出力は同じ）、`append_decision` の書式の組み立て（出力される行は同じ）、到達しない経路の文言 1 つ（12.3）。
+- `attest_peer.c` のインクルードの順（`includes.h` が最初）は wpa_supplicant の前提に従う。`rlm_rd_attest.c` は FreeRADIUS の慣習どおり `RCSID` をインクルードの前に置き、モジュールの型 `rlm_rd_attest_t` と記号 `rlm_rd_attest` の名前は FreeRADIUS が決める。
+- Verifier と端末の状態は、main と同じくモジュール内の静的な構造体 1 つ（`verifier`、`supplicant`）に置く。
+- `rlm_rd_attest.so` は実行ファイル `rd-radius` の公開記号（`rd_verifier_*`、`rd_attest_tlv_put`）を使う（変更前と同じ方式。`nm -D` で確かめた）。
+
+### 12.5 ビルド・静的解析・単体試験
+
+環境は 7 章と同じビルド用 VM（Ubuntu 24.04、gcc 13.3.0、clang-tidy/clang-format 18.1.3、cppcheck 2.13.0）。
+
+| 項目 | 変更前（`31873b8`） | 変更後 |
+| --- | --- | --- |
+| 3 役割のビルド（空のビルドディレクトリから） | 成功、警告 0 | 成功、警告 0 |
+| clang-format（自作の C ファイル） | 対象外（カーネル形式） | 差分 0 |
+| gcc 追加警告（7 章と同じフラグ、アテステーションのファイルを足した） | 4 件（`long long` → `double` の変換） | 0 件 |
+| clang-tidy（7 章と同じ検査）: アテステーションの 4 ファイル | 75 件（verifier 36、rlm 16、peer 20、dummy 3） | 5 件（下記） |
+| clang-tidy: main の 3 ファイルと rd_common | 161 件（ブランチの書式のため） | 8 件（7 章と同じ例外） |
+| cppcheck（rd_common、verifier、evidence_dummy、rd_attest_tlv） | 4 件（未使用の構造体メンバ `timeout_logged` など） | 0 件 |
+| 単体試験 `tests/unit`（ASan・UBSan、ホストとビルド VM） | rd_common 86 項目すべて成功（`LEGACY_NAMES=1`、`run-common`） | rd_common 86 項目、rd_attest_tlv 37 項目すべて成功 |
+
+clang-tidy の残り 5 件: `rlm_rd_attest.c` の `memcpy` の後に NUL を書いているのに未終端と判定（誤検出）、`verifier.c` の `sscanf("%2x")`（直前に 16 進であることを確かめ済み）、`attest_peer.c` の `(enum eap_type) 255` 3 か所（wpa_supplicant の API が実験用の種別を `enum eap_type` で受け取るため。変更前にもある）。
+
+### 12.6 QEMU 4 台の既存試験の比較
+
+7 章と同じ QEMU 4 台（Linux Switch、構成 B）で、同じ試験スクリプト（`239ef5b` の `tests/`）を変更前と変更後の配布物に対して順に実行した。T01〜T11 は `EAPM=EAP-TEAP`、T12 は 4 ケースすべて、T13 は `LABEL=att`・10 試行。
+
+| 項目 | 変更前（`31873b8` の配布物、2026-12-15） | 変更後（`239ef5b` の配布物、2026-12-17） |
+| --- | --- | --- |
+| 判定（`results.md` の判定の列） | 合格 118、不合格 0、観測不足 0 | 合格 118、不合格 0、観測不足 0 |
+| 判定の行ごとの比較（ケース・項目・判定） | — | 違いなし（`diff` で一致） |
+| T12（ダミーアテステーション、19 行） | すべて合格（「端末の記録」は参考） | 同じ |
+| T13 の試行 ID の対応（端末と RADIUS） | 10/10 | 10/10 |
+| 秘密値の照合（12 パターン） | 一致 0 件、PEM 秘密鍵の見出し 0 件 | 同じ |
+
+変更後の実行は 1 回目（2026-12-15）が T06 の途中で作業の中断により止まった（T01〜T05 は終了コード 0）。判定には使わず、全体をやり直した 2 回目（2026-12-17）を使った。1 回目の途中までの記録は `logs/attrefactor-post-20261215/` に残した。
+
+T13 の時間（参考。判定ではない。中央値 ms、括弧内は最小〜最大、各 10 試行）:
+
+| 区間 | 変更前 | 変更後 |
+| --- | --- | --- |
+| EAPOL-Start 送信 → EAP-Success 受信（端末 A probe） | 27.7（15.1〜71.5） | 40.8（19.4〜56.5） |
+| EAP 開始 → 最終結果（RADIUS） | 24.1（13.1〜64.6） | 35.6（17.4〜50.8） |
+| Verifier の検証時間（ダミー） | 0.004（0.002〜0.017） | 0.003（0.002〜0.006） |
+| EAPOL-Start 送信 → 最初の双方向通信（端末 A probe） | 4948.2（3350.9〜6436.5） | 4941.9（3376.1〜6355.3） |
+
+EAP 全体の中央値は変更後が約 13 ms 大きいが、範囲は重なっており、10 試行ずつを別の日に順に実行しただけ（交互実施ではない）なので、整理による差とは判断しない。最初の双方向通信までの時間（MKA が大半を占める）は差がない。整理で変えた処理は TLV の符号化・探索の共通化と関数の分割で、ダミー証拠の生成・検証の時間（マイクロ秒単位）にも差は見えない。
+
+証跡は `logs/attrefactor-pre-20261215/`、`logs/attrefactor-post-20261217/`（`.gitignore` の対象でコミットしない）。
+
+### 12.7 残存するリスク
+
+- T13 の時間の比較は 10 試行ずつで、交互実施していない（12.6）。整理による性能の差を調べるなら、変更前後を交互に、試行数を増やして測る。
+- 12.6 の試験は QEMU 4 台の既存試験（T01〜T13）による比較で、実機・商用 Switch では確かめていない（9 章と同じ）。
+- Verifier の判定規則の単体試験はまだない（試験設計の W-18）。判定は T12・既存の T01〜T04 と、変更前後の文字列・コードの読み比べで確かめた。
+- 12.3 の不正な入力の扱いは、システム試験では入力を作れない（TEAP のトンネル内）ので、コードの読み比べと単体試験（TLV の部分）だけで確かめた。

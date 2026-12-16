@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | `feature/tpm-attestation`（`baseline-v0.2.3` から分岐。初回接続時のダミーアテステーションを足した。実装は [13 章](#13-ダミーアテステーションfeaturetpm-attestation)。1〜12 章は `baseline-v0.2.3` の記述で、この版で変わる箇所は 13 章を優先する）。以前の版: `baseline-v0.2.3`（実装は `baseline-v0.2.1` と同じ。`baseline-v0.2.2` で MACsec の追加検査 T08〜T10 の観測方法を、`baseline-v0.2.3` で T09 の Switch の中継点での改変と T11 の SAK の世代交代の観測方法を足した。`baseline-v0.2.1` は `baseline-v0.2.0` に試験判定用の事象ログを足した版。認証・認可・鍵処理の方針は同じ） |
+| 版 | `feature/tpm-attestation`（`baseline-v0.2.3` から分岐。初回接続時のダミーアテステーションを足した。実装は [13 章](#13-ダミーアテステーションfeaturetpm-attestation)。1〜12 章は main のリファクタリング後（`a38997b`）の記述で、この版で変わる箇所は 13 章を優先する。main の取り込みは[リファクタリング報告書 12 章](refactoring-report.md#12-featuretpm-attestation-への取り込みとアテステーションのコードの整理)）。以前の版: `baseline-v0.2.3`（実装は `baseline-v0.2.1` と同じ。`baseline-v0.2.2` で MACsec の追加検査 T08〜T10 の観測方法を、`baseline-v0.2.3` で T09 の Switch の中継点での改変と T11 の SAK の世代交代の観測方法を足した。`baseline-v0.2.1` は `baseline-v0.2.0` に試験判定用の事象ログを足した版。認証・認可・鍵処理の方針は同じ） |
 | 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[テスト仕様書](test-spec.md)（T01〜T13 の判定基準）、[検査結果](test-results.md) |
 | 対象 | `src/common/`、`src/supplicant/`、`src/switch/`、`src/radius/` の C ソース、Makefile、設定例・テンプレート・raddb、`src/common/mkdist.sh`、ルートの `Makefile`、`scripts/pki.sh`、`tests/` |
 
@@ -592,8 +592,9 @@ T03 では、次の3つを別々の確認として判定する: 端末自身の�
 
 | 役割 | ファイル | 内容 |
 | --- | --- | --- |
-| 共通 | `src/common/rd_attest_proto.h` | 内側 EAP 方式 `RDATTEST` の定数（EAP 種別 255、ヘッダ、操作、TLV、証拠の形式） |
-| 共通 | `src/common/rd_common.{h,c}` | `rd_mono_us()`（`CLOCK_MONOTONIC` の µs）を追加 |
+| 共通 | `src/common/rd_attest_proto.h` | 内側 EAP 方式 `RDATTEST` の定数（EAP 種別 255、ヘッダと各欄の位置、操作、TLV、証拠の形式、長さ） |
+| 共通 | `src/common/rd_attest_tlv.{h,c}` | TLV の符号化 `rd_attest_tlv_put`（容量・長さの検査付き）と探索 `rd_attest_tlv_find`（長さが残りを超える TLV で探索をやめる）。端末・Verifier・rlm_rd_attest が共有し、OSS に依存しない。単体試験 `tests/unit/test_rd_attest_tlv.c` |
+| 共通 | `src/common/rd_common.{h,c}` | `rd_monotonic_time_us()`（`CLOCK_MONOTONIC` の µs、`int64_t`。読めなければ 0 = 未計測）を追加 |
 | 端末 | `src/supplicant/attest_peer.{h,c}` | wpa_supplicant の EAP ピア方式 `RDATTEST`（`eap_peer_method_alloc` → `eap_peer_method_register`）。TEAP の内側方式として動く |
 | 端末 | `src/supplicant/attest_evidence.h`、`evidence_dummy.c` | 証拠生成のインターフェース（`struct rd_evidence_producer`）とダミーの生成処理 |
 | 端末 | `src/supplicant/main.c` | 方式の登録、設定（`attestation`、`attest_measurement`、`attest_fault`、`teap_compat`）、試行 ID、計測、事象ログ。段階名を `EAP-TLS` から `EAP-TEAP` に変えた |
@@ -628,9 +629,14 @@ op: 1 = CHALLENGE（Verifier → 端末）、2 = EVIDENCE（端末 → Verifier�
 
 ### 13.3 端末（rd-supplicant）
 
-- `main`: `wpa_msg_register_cb` の後に `rd_attest_peer_register(&st.attest)` で方式を登録する。生成処理は `rd_evidence_dummy(st.measurement)`。`attest_measurement` は必須（16 進 64 桁）。
-- `attest_peer.c: attest_process`: CHALLENGE を検査し（マジック、版、操作、NONCE と SESSION の長さ）、`on_challenge` で受信時刻と nonce の先頭 8 バイトを記録する。`no_response` なら `mute` して失敗で終える。`bad_nonce` なら nonce の写しの 1 バイト目を反転する。SESSION・FORMAT・PRODUCER・TRIAL を詰め、`producer->generate`（前後を `rd_mono_us` で計測）、GEN_US を足して EAP-Response を返す。決定は `METHOD_DONE`／`DECISION_COND_SUCC`（最終判断は TEAP の Result に任せる）。
-- `no_response` の実現: 認証用インターフェース（`struct wpa_supplicant`）の L2 送信を止める（`st.auth->l2` を退避して NULL にする。`wpa_ether_send` は `l2` がないと送らない）。切断時（`do_disconnect` の最初）に戻す。試験専用。
+- `main.c`:
+  - `load_settings` → `load_attestation_settings`: `attestation`（`dummy` だけ）、`attest_measurement`（必須、16 進 64 桁。`hexstr2bin`）、`attest_fault`（`rd_attest_fault_parse`）を読み、`supplicant.attest`（`struct rd_attest_peer_ops`）に生成処理 `rd_evidence_dummy_producer(supplicant.measurement)` と通知先を入れる。起動ごとの識別子 `boot_tag` もここで作る。誤りは標準エラーに出して終了コード 2。
+  - `start_wpa_supplicant`: `wpa_msg_register_cb` の後に `rd_attest_peer_register(&supplicant.attest)` で方式を登録する。
+  - `connect_access_port`: `teap_compat`（空または `freeradius`）をテンプレート変数 `TEAP_COMPAT` で渡し、`start_connection_trial` で試行 ID と時間計測（`struct connection_timing`）を初期化する。
+  - 通知先: `current_trial_id`、`on_attest_challenge`（nonce 受信時刻と先頭 8 バイト）、`on_attest_evidence`（証拠の送信時刻と生成時間。送らなかった場合は時刻を残さない）、`mute_eapol_transmit`。
+  - 計測行: `log_connection_timing`（SA 成立時は `observe_mka_progress`、失敗時は `handle_eap_failure` と `stop_on_auth_timeout` から。接続ごとに 1 回）。方式選択は `handle_eap_method`（`CTRL-EVENT-EAP-METHOD` の `(TEAP)`）。
+- `attest_peer.c: attest_method_process`: CHALLENGE を検査し（マジック、版、操作、NONCE と SESSION の長さ。TLV は `rd_attest_tlv_find`）、`on_challenge` で通知する。`no_response` なら `mute_eapol_transmit` して失敗で終える。`bad_nonce` なら nonce の写しの 1 バイト目を反転する。`build_evidence_tlvs` で SESSION・FORMAT・PRODUCER・TRIAL を詰め、`producer->generate`（前後を `rd_monotonic_time_us` で計測）、GEN_US（32 ビットを超える値は最大値に丸める）を足して EAP-Response を返す。決定は `METHOD_DONE`／`DECISION_COND_SUCC`（最終判断は TEAP の Result に任せる）。
+- `no_response` の実現: 認証用インターフェース（`struct wpa_supplicant`）の L2 送信を止める（`supplicant.auth->l2` を `supplicant.muted_l2` に退避して NULL にする。`wpa_ether_send` は `l2` がないと送らない）。切断時（`disconnect_access_port` の中、auth インターフェースの削除の前）に `unmute_eapol_transmit` で戻す。試験専用。
 - 事象: `段階=EAP-TEAP 結果=方式選択`（`CTRL-EVENT-EAP-METHOD`）、`段階=アテステーション（ダミー） 結果=nonce受信／証拠送信／証拠なし`、`段階=EAP-TEAP 結果=成功／失敗／タイムアウト`、`段階=計測`（SA 成立・失敗時。接続操作、方式選択、nonce 受信、証拠送信、最終結果、KaY 起動、SA 成立の単調時刻と差）。すべて試行 ID 付き。
 - MKA の開始条件（自端末の最終 EAP 成功の後）と事前共有 CAK/CKN は `baseline-v0.2.3` と同じ。
 
@@ -640,17 +646,19 @@ op: 1 = CHALLENGE（Verifier → 端末）、2 = EVIDENCE（端末 → Verifier�
 
 | 要求 | 仮想サーバー・節 | 処理 |
 | --- | --- | --- |
-| 外側の各 Access-Request | `rd_lab` authorize の `rd_attest_outer` | EAP-Response/Identity で端末のセッションを初期化し EAP 開始時刻を記録。TEAP（種別 55）の最初の応答で TEAP 開始時刻を記録（`rd_verifier_outer_request`） |
-| トンネル内の Identity | `rd-attest-inner` の `rd_attest`（authorize で `Auth-Type := rd_attest`、authenticate で処理） | 外側の要求（`request->parent`）から `TLS-Client-Cert-Common-Name`・発行者・有効期限・シリアルを読み、`rd_verifier_begin` で認可（`authz` 行）と nonce の発行。EAP-Request（CHALLENGE）を Access-Challenge で返す |
-| 外側の Access-Challenge | `rd_lab` の `Post-Auth-Type Challenge` | nonce を載せた Challenge の送信時刻を記録（`rd_verifier_outer_challenge`） |
-| トンネル内の EVIDENCE | `rd-attest-inner` | `rd_verifier_evidence` で照合（`attest` 行）。OK: EAP-MSK（64 バイトの 0。方式は鍵を導出しない）と EAP-Success を入れた Access-Accept。NG: EAP-Failure と Access-Reject |
-| 外側の最終応答 | `rd_lab` の post-auth と `Post-Auth-Type REJECT` | `rd_verifier_outer_final`: Accept なら証明書の認可とアテステーションの両方が OK かを確かめ、満たさなければ拒否に変える（EAP-Failure に置き換え、MS-MPPE 鍵・EAP-MSK・EAP-EMSK を消す）。区間の計測を `attest-timing` 行に書き、セッションの判定を消す（次の接続に持ち越さない） |
+| 外側の各 Access-Request | `rd_lab` authorize の `rd_attest_outer` | EAP-Response/Identity で端末のセッションを初期化し EAP 開始時刻を記録。TEAP（種別 55）の最初の応答で TEAP 開始時刻を記録（`rd_verifier_on_outer_eap_response`） |
+| トンネル内の Identity | `rd-attest-inner` の `rd_attest`（authorize で `Auth-Type := rd_attest`、authenticate で処理） | 外側の要求（`request->parent`）から `TLS-Client-Cert-Common-Name`・発行者・有効期限・シリアルを読み、`rd_verifier_issue_challenge` で認可（`authz` 行）と nonce の発行。`build_challenge` で EAP-Request（CHALLENGE）を組み立てて Access-Challenge で返す（`handle_inner_identity`） |
+| 外側の Access-Challenge | `rd_lab` の `Post-Auth-Type Challenge` | nonce を載せた Challenge の送信時刻を記録（`rd_verifier_on_outer_challenge`） |
+| トンネル内の EVIDENCE | `rd-attest-inner` | `rd_verifier_verify_evidence` で照合（`attest` 行。`handle_inner_evidence`）。OK: EAP-MSK（64 バイトの 0。方式は鍵を導出しない）と EAP-Success を入れた Access-Accept。NG: EAP-Failure と Access-Reject |
+| 外側の最終応答 | `rd_lab` の post-auth と `Post-Auth-Type REJECT` | `rd_verifier_check_final_decision`: Accept なら証明書の認可とアテステーションの両方が OK かを確かめ、満たさなければ拒否に変える（EAP-Failure に置き換え、MS-MPPE 鍵・EAP-MSK・EAP-EMSK を消す）。区間の計測を `attest-timing` 行に書き、セッションの判定を消す（次の接続に持ち越さない） |
 
-- セッション表: Calling-Station-Id ごと（最大 64）。FreeRADIUS のスレッドプールから呼ばれるので mutex で守る。
-- 期限: 監視スレッドが 0.2 秒ごとに見て、nonce 発行から `attest_timeout` 秒たっても証拠がない端末を NG（応答なし）にする。応答なしの端末からは外側の要求が来ないので、最終応答（Accept）は作られない。
+- セッション表: Calling-Station-Id ごと（最大 64。`find_session`／`find_or_create_session`。空きがなければ EAP の開始が最も古いものを上書き）。状態は `enum attest_state`（`ATTEST_IDLE`／`ATTEST_NONCE_ISSUED`／`ATTEST_PASSED`／`ATTEST_FAILED`）。FreeRADIUS のスレッドプールから呼ばれるので mutex で守る。
+- 照合: `parse_evidence`（TLV の取り出し）→ `record_evidence_metadata`（試行 ID は 48 バイト以下のときだけ写す。GEN_US）→ `judge_evidence`（規則の順: 状態、session、形式、nonce、計測値）→ `record_evidence_verdict`（記録）。
+- 内側の EAP 応答の検査（`mod_authenticate`）: 符号が Response、ヘッダの長さ欄が受信長以下かつ 5 以上（種別を含む）であること。満たさなければ形式不正として拒否する。
+- 期限: 監視スレッド（`sweep_expired_challenges`。続けるかの旗は `atomic_bool`）が 0.2 秒ごとに見て、nonce 発行から `attest_timeout` 秒たっても証拠がない端末を NG（応答なし）にする。応答なしの端末からは外側の要求が来ないので、最終応答（Accept）は作られない。
 - nonce と session は `getrandom`。比較は長さ一定の時間で行う（値は秘密ではない）。
 - `decisions.log` の行: `authz`、`attest`、`attest-timing`（Verifier が書く）、`accept`、`reject`（`linelog` が書く）。行頭の形 `<時刻> <種類> user=… calling=…` は baseline と同じ。
-- `rlm_rd_attest.so` は実行ファイルが公開する Verifier の関数（`-export-dynamic`）を使う。`rd-radius` 以外のプロセスでは読み込めない。
+- `rlm_rd_attest.so` は実行ファイルが公開する Verifier と `rd_attest_tlv` の関数（`-export-dynamic`）を使う。`rd-radius` 以外のプロセスでは読み込めない。
 
 ### 13.5 時間の記録と対応付け
 

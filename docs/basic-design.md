@@ -422,6 +422,8 @@ TEAP を第一候補として、組み込みの OSS（wpa_supplicant 2.12、host
 | (2) FreeRADIUS の TEAP に TLS 1.3 を通す変更を加える | `rlm_eap_teap` の TLS 1.3 禁止を外し、RFC 9427 の鍵導出に合わせる | OSS の改変になる。端末側（wpa_supplicant）の TEAP の TLS 1.3 対応と鍵導出の一致も確かめる必要がある。今回は行わない |
 | (3) TEAP の TLS 1.3 に対応した新しい版の FreeRADIUS（4.x 系など）に上げる | 版の更新 | 組み込み方（rd-radius）と raddb の作り直しが要る。今回は行わない |
 
+上流の状況（2026-12-17 に確認）: FreeRADIUS は 3.2 系の最新リリースが 3.2.11 で、`v3.2.x` ブランチの `rlm_eap_teap.c` も TLS 1.3 を許さない（`eaptls_session` の `allow_tls13` が `false`）。`master`（4.x 系）には `rlm_eap_teap` がない。hostap の `master` も、TEAP では TLS 1.3 を既定で無効にし（`eap_tls_common.c`）、TLS 1.3 の鍵導出は未実装（`eap_teap_common.c` の "TODO: TLS-PRF for TLSv1.3"）。このため (3) は現時点で選べず、TLS 1.3 にするには (2) を端末側と RADIUS 側の両方に行う必要がある。鍵導出の両端を自作することになり、相互運用はこのラボの組み合わせでしか確かめられない。この版は (1) のまま。
+
 標準の EAP-TLS への独自データの追加や、別経路の独自プロトコルへの置き換えは行っていない。独自なのはトンネル内の EAP 方式（種別 255）の中身だけで、TEAP の EAP-Payload TLV に入る標準の EAP パケットとして運ぶ。
 
 ### 13.3 Verifier と判定
