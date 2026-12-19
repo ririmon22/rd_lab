@@ -6,7 +6,8 @@
 | 調査日 | 2026-12-17 |
 | 目的 | MKA（IEEE 802.1X の鍵合意）と MACsec（IEEE 802.1AE）について、規格・OSS の実装・rd_lab の利用状態を区別して整理し、rd_lab の責務と、追加すべき試験項目を定める |
 | 作業範囲 | 調査と文書化だけ。C ソース、ビルド構成、試験スクリプトは変えていない。試験は定義しただけで、実行していない |
-| 関連文書 | [基本設計書](basic-design.md)、[詳細設計書](detailed-design.md)、[テスト仕様書](test-spec.md)、[検査結果](test-results.md)、[システム試験設計書](testing/test-design.md)、[システム試験仕様書](testing/test-specification.md)、[トレーサビリティ表](testing/traceability.md) |
+| 関連文書 | [基本設計書](basic-design.md)、[詳細設計書](detailed-design.md)、[検査結果](test-results.md)、[システム試験設計書](testing/test-design.md)、[システム試験仕様書](testing/test-specification.md)、[トレーサビリティ表](testing/traceability.md) |
+| 試験 ID | 8 章と 9.1 節の「試験項目」は、いまの 32 件（[試験仕様書](testing/test-specification.md)）。本文の T01〜T11 は、旧体系の試験とその結果を指す（[対応](test-spec.md)） |
 
 ## 0. 根拠の区別と表記の規則
 
@@ -841,42 +842,42 @@ wpa_supplicant 側の関数は「KaY/CP の呼び出し → `secy_*`（`ieee802_
 
 | 機能ID | 機能名 | 機能概要 | 規格番号および版 | 規格の章番号 | 規格上の要件 | 実装主体 | ソースファイル | 関数名 | 定数名および設定値 | OSS実装状況 | rd_labでの利用状況 | 対応する試験項目ID | 根拠および参照先 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| FN-01 | MKPDU の送信 | EAPOL-MKA を PAE グループ宛てに送る | 802.1X-2010（OSS 参照） | 未確認 | 未確認 | wpa_supplicant | `src/pae/ieee802_1x_kay.c` | `ieee802_1x_kay_encode_mkpdu`、`ieee802_1x_participant_send_mkpdu` | `pae_group_addr` 01:80:C2:00:00:03、`EAPOL_VERSION` 3 | 実装済み | 利用（PSK） | T02、TC-CMP-003、MM-B01、MM-B02 | `ieee802_1x_kay.c:2454`〜`2545` |
-| FN-02 | MKPDU の受信検証 | 宛先・長さ・CKN・Algorithm Agility・ICV の検査 | 802.1X-2010 | OSS 参照: 11.4、11.11.2 | 未確認 | wpa_supplicant | 同上 | `kay_l2_receive`、`ieee802_1x_kay_mkpdu_validity_check` | 最小 32 オクテット、4 の倍数、CKN 1〜32 | 実装済み | 利用 | T05、MM-B09、MM-B10 | `:3102`、`:3436` |
-| FN-03 | Basic Parameter Set | 版、優先度、KS、MD、能力、SCI、MI、MN、Agility、CKN | 802.1X-2010 | OSS 参照: Figure 11-8 | 未確認 | wpa_supplicant | `ieee802_1x_kay.c`、`ieee802_1x_kay_i.h` | `ieee802_1x_mka_encode_basic_body`、`_decode_basic_body` | `MKA_VERSION_ID` 1、`MKA_ALGO_AGILITY_2009` 00 80 C2 01 | 実装済み | 利用 | TC-CMP-003、MM-B02 | `:743`、`:800` |
+| FN-01 | MKPDU の送信 | EAPOL-MKA を PAE グループ宛てに送る | 802.1X-2010（OSS 参照） | 未確認 | 未確認 | wpa_supplicant | `src/pae/ieee802_1x_kay.c` | `ieee802_1x_kay_encode_mkpdu`、`ieee802_1x_participant_send_mkpdu` | `pae_group_addr` 01:80:C2:00:00:03、`EAPOL_VERSION` 3 | 実装済み | 利用（PSK） | TC-FUN-001、MM-B01、MM-B02 | `ieee802_1x_kay.c:2454`〜`2545` |
+| FN-02 | MKPDU の受信検証 | 宛先・長さ・CKN・Algorithm Agility・ICV の検査 | 802.1X-2010 | OSS 参照: 11.4、11.11.2 | 未確認 | wpa_supplicant | 同上 | `kay_l2_receive`、`ieee802_1x_kay_mkpdu_validity_check` | 最小 32 オクテット、4 の倍数、CKN 1〜32 | 実装済み | 利用 | TC-SEC-008、MM-B09、MM-B10 | `:3102`、`:3436` |
+| FN-03 | Basic Parameter Set | 版、優先度、KS、MD、能力、SCI、MI、MN、Agility、CKN | 802.1X-2010 | OSS 参照: Figure 11-8 | 未確認 | wpa_supplicant | `ieee802_1x_kay.c`、`ieee802_1x_kay_i.h` | `ieee802_1x_mka_encode_basic_body`、`_decode_basic_body` | `MKA_VERSION_ID` 1、`MKA_ALGO_AGILITY_2009` 00 80 C2 01 | 実装済み | 利用 | TC-FUN-001、MM-B02 | `:743`、`:800` |
 | FN-04 | Live / Potential Peer List | ピアの MI・MN の通知と、自分が載っているかの判定 | 802.1X-2010 | OSS 参照: Figure 11-9、9.4.3 | 未確認 | wpa_supplicant | 同上 | `ieee802_1x_mka_i_in_peerlist`、`_decode_live_peer_body`、`_decode_potential_peer_body` | MN の許容: 最後と 1 つ前 | 実装済み | 利用 | MM-B04 | `:1042`〜`1218` |
 | FN-05 | MKA の生存確認・寿命 | live peer の寿命切れでピア・SC を削除 | 802.1X-2010 | 未確認 | 未確認 | wpa_supplicant | `ieee802_1x_kay.c`、`ieee802_1x_kay.h` | `ieee802_1x_participant_timer` | `MKA_HELLO_TIME` 2000、`MKA_LIFE_TIME` 6000 | 実装済み | 利用（既定値） | TC-REL-005、MM-B05、MM-B06、MM-C06 | `:2558`、`kay.h:23`〜`26` |
 | FN-06 | MKPDU のリプレイ対策 | MN が増えない MKPDU を捨てる | 802.1X-2010 | 未確認 | 未確認 | wpa_supplicant | `ieee802_1x_kay.c` | `ieee802_1x_mka_decode_basic_body` | — | 実装済み | 利用 | MM-B03、MM-B10 | `:800` 以降 |
 | FN-07 | 鍵サーバー選出 | 優先度と MAC で選ぶ | 802.1X-2010 | OSS 参照: Table 9-2（優先度の既定値） | 未確認 | wpa_supplicant | `ieee802_1x_kay.c`、`src/common/ieee802_1x_defs.h` | `ieee802_1x_kay_elect_key_server`、`compare_priorities` | `mka_priority` 既定 255 | 実装済み（ポートを比べない） | 利用（既定値。MAC の小さい側） | MM-B07 | `:2270`、`:2287` |
 | FN-08 | MACsec の使用の決定 | 鍵サーバーが MACsec の使用と能力を決める | 802.1X-2010 | 未確認 | 未確認 | wpa_supplicant | `ieee802_1x_kay.c` | `ieee802_1x_kay_decide_macsec_use` | `macsec_policy`=1 → SHOULD_ENCRYPT | 実装済み | 利用 | MM-C08 | `:2387` |
-| FN-09 | 鍵の導出（KDF） | AES-CMAC の KDF で CAK・CKN・ICK・KEK・SAK | 802.1X-2010 | OSS 参照: 6.2.1、6.2.2、9.3.3、9.8.1 | 未確認 | wpa_supplicant | `src/pae/ieee802_1x_key.c` | `aes_kdf`、`ieee802_1x_*_aes_cmac` | ラベル `IEEE8021 EAP CAK` など | 実装済み | ICK・KEK・SAK: 利用。CAK・CKN の導出: 未使用（PSK） | T02（間接）、MM-D03 | `ieee802_1x_key.c:34`〜`210` |
-| FN-10 | MKPDU の ICV | AES-CMAC(ICK) | 802.1X-2010 | OSS 参照: 9.4.1 | 未確認 | wpa_supplicant | 同上 | `ieee802_1x_icv_aes_cmac`、`ieee802_1x_mka_encode_icv_body` | ICV 16、`macsec_icv_indicator` 0 | 実装済み | 利用 | T05、MM-B09 | `:179`、`kay.c:1888` |
-| FN-11 | SAK の生成 | 鍵サーバーが SAK を作る | 802.1X-2010 | OSS 参照: 9.8、9.8.1 | 未確認 | wpa_supplicant | `ieee802_1x_kay.c` | `ieee802_1x_kay_generate_new_sak` | SAK 16（csindex 0） | 実装済み | 利用 | T02、T11、MM-B08 | `:2135` |
+| FN-09 | 鍵の導出（KDF） | AES-CMAC の KDF で CAK・CKN・ICK・KEK・SAK | 802.1X-2010 | OSS 参照: 6.2.1、6.2.2、9.3.3、9.8.1 | 未確認 | wpa_supplicant | `src/pae/ieee802_1x_key.c` | `aes_kdf`、`ieee802_1x_*_aes_cmac` | ラベル `IEEE8021 EAP CAK` など | 実装済み | ICK・KEK・SAK: 利用。CAK・CKN の導出: 未使用（PSK） | TC-FUN-001（間接）、MM-D03 | `ieee802_1x_key.c:34`〜`210` |
+| FN-10 | MKPDU の ICV | AES-CMAC(ICK) | 802.1X-2010 | OSS 参照: 9.4.1 | 未確認 | wpa_supplicant | 同上 | `ieee802_1x_icv_aes_cmac`、`ieee802_1x_mka_encode_icv_body` | ICV 16、`macsec_icv_indicator` 0 | 実装済み | 利用 | TC-SEC-008、MM-B09 | `:179`、`kay.c:1888` |
+| FN-11 | SAK の生成 | 鍵サーバーが SAK を作る | 802.1X-2010 | OSS 参照: 9.8、9.8.1 | 未確認 | wpa_supplicant | `ieee802_1x_kay.c` | `ieee802_1x_kay_generate_new_sak` | SAK 16（csindex 0） | 実装済み | 利用 | TC-FUN-001、TC-FUN-004、MM-B08 | `:2135` |
 | FN-12 | SAK の配送 | Distributed SAK（AES Key Wrap） | 802.1X-2010 | OSS 参照: Figure 11-11、11-12、9.8 | 未確認 | wpa_supplicant | 同上 | `ieee802_1x_mka_encode_dist_sak_body`、`_decode_dist_sak_body` | 包んだ SAK 24 | 実装済み | 利用 | MM-B08 | `:1616`、`:1687` |
-| FN-13 | SAK Use | 使用中の鍵・LPN の通知 | 802.1X-2010 | OSS 参照: Figure 11-10 | 未確認 | wpa_supplicant | 同上 | `ieee802_1x_mka_encode_sak_use_body`、`_decode_sak_use_body`、`ieee802_1x_mka_get_lpn` | — | 実装済み | 利用 | T11、MM-B02 | `:1248`〜`1580` |
-| FN-14 | PN 枯渇の手前での鍵更新 | LPN が閾値を超えたら新 SAK | 802.1X-2010（OSS のコメントは Clause 9） | 未確認 | 未確認 | wpa_supplicant | 同上 | 同上 | `PENDING_PN_EXHAUSTION` 0xC0000000 | 実装済み（閾値は OSS 独自） | 利用（既定） | T11、TC-FUN-004、MM-C05 | `:33`、`:1291`、`:1385` |
+| FN-13 | SAK Use | 使用中の鍵・LPN の通知 | 802.1X-2010 | OSS 参照: Figure 11-10 | 未確認 | wpa_supplicant | 同上 | `ieee802_1x_mka_encode_sak_use_body`、`_decode_sak_use_body`、`ieee802_1x_mka_get_lpn` | — | 実装済み | 利用 | TC-FUN-004、MM-B02 | `:1248`〜`1580` |
+| FN-14 | PN 枯渇の手前での鍵更新 | LPN が閾値を超えたら新 SAK | 802.1X-2010（OSS のコメントは Clause 9） | 未確認 | 未確認 | wpa_supplicant | 同上 | 同上 | `PENDING_PN_EXHAUSTION` 0xC0000000 | 実装済み（閾値は OSS 独自） | 利用（既定） | TC-FUN-004、MM-C05 | `:33`、`:1291`、`:1385` |
 | FN-15 | 周期的な鍵更新 | 時間で SAK を更新 | 未確認 | 未確認 | 未確認 | — | — | — | — | 未実装 | 未使用 | — | 5.1 節 |
-| FN-16 | CP 状態機械 | SA の導入・切り替え・退役 | 802.1X-2010 | OSS 参照: 12 章 | 未確認 | wpa_supplicant | `src/pae/ieee802_1x_cp.c` | `SM_STEP(CP)` ほか | `MKA_SAK_RETIRE_TIME` 3000、`transmit_delay` = `MKA_LIFE_TIME` | 実装済み | 利用 | T11、MM-C01 | `ieee802_1x_cp.c:109`〜`500` |
+| FN-16 | CP 状態機械 | SA の導入・切り替え・退役 | 802.1X-2010 | OSS 参照: 12 章 | 未確認 | wpa_supplicant | `src/pae/ieee802_1x_cp.c` | `SM_STEP(CP)` ほか | `MKA_SAK_RETIRE_TIME` 3000、`transmit_delay` = `MKA_LIFE_TIME` | 実装済み | 利用 | TC-FUN-004、MM-C01 | `ieee802_1x_cp.c:109`〜`500` |
 | FN-17 | Distributed CAK | CAK の配布 | 802.1X-2010 | OSS 参照: Figure 11-13 | 未確認 | wpa_supplicant | `ieee802_1x_kay.c` | `ieee802_1x_mka_decode_dist_cak_body` | — | 部分実装（受信時の長さ検査だけ） | 未使用 | MM-B10 | `:1964` |
 | FN-18 | KMD、Announcement | 鍵管理ドメイン、告知 | 802.1X-2010 | 未確認 | 未確認 | wpa_supplicant | 同上 | `_decode_kmd_body`、`_decode_announce_body` | — | 部分実装（受信だけ。内容は使わない） | 未使用 | MM-B10 | `:1988`、`:2011` |
 | FN-19 | EAP 由来の CAK・CKN | MSK と Session-Id から導出 | 802.1X-2010 | OSS 参照: 6.2.2 | 未確認 | wpa_supplicant | `wpa_supplicant/wpas_kay.c` | `ieee802_1x_notify_create_actor` | MSK 先頭 16、CAK 16、CKN 16 | 実装済み | **未使用**（main は PSK） | MM-D03 | `wpas_kay.c:303` |
-| FN-20 | 事前共有 CAK（PSK） | 設定の CAK/CKN で参加者を作る | 未確認 | 未確認 | 未確認 | wpa_supplicant ＋ rd_lab | `wpas_kay.c`、`src/supplicant/main.c`、`templates/kay.conf` | `ieee802_1x_create_preshared_mka`、`start_kay` | CAK 32、CKN 16 | 実装済み | 利用 | T05、TC-SEC-008 | `wpas_kay.c:377`、[詳細設計書 4.3](detailed-design.md#43-初期化から-mka-起動まで) |
+| FN-20 | 事前共有 CAK（PSK） | 設定の CAK/CKN で参加者を作る | 未確認 | 未確認 | 未確認 | wpa_supplicant ＋ rd_lab | `wpas_kay.c`、`src/supplicant/main.c`、`templates/kay.conf` | `ieee802_1x_create_preshared_mka`、`start_kay` | CAK 32、CKN 16 | 実装済み | 利用 | TC-SEC-008 | `wpas_kay.c:377`、[詳細設計書 4.3](detailed-design.md#43-初期化から-mka-起動まで) |
 | FN-21 | XPN（MKA 側） | 64 ビット PN、SSCI・salt の合意 | 802.1AEbw-2013、802.1Xbx-2014（未確認） | 未確認 | 未確認 | wpa_supplicant | — | — | `cipher_suite_tbl` に XPN なし。PN は `u32` | 未実装 | 未使用 | —（対象外） | `ieee802_1x_kay.c:42`、`ieee802_1x_kay.h` |
-| FN-22 | SecTAG の生成 | TCI・AN・SL・PN・SCI | 802.1AE-2006（カーネル参照） | OSS 参照: 10.5.3 | 未確認 | カーネル | `drivers/net/macsec.c` | `macsec_fill_sectag` | `MACSEC_TCI_*` | 実装済み | 利用 | T08、MM-A06 | `macsec.c:302` |
-| FN-23 | 送信 SA の割り当て | encoding SA で送る | 802.1AE-2006 | OSS 参照: 10.5.1 | 未確認 | カーネル | 同上 | `macsec_encrypt` | `DEFAULT_ENCODING_SA` 0 | 実装済み | 利用 | T11、MM-A05 | `:592` |
-| FN-24 | GCM-AES による暗号化と ICV | AEAD | 802.1AE-2006 / 2018 | 既存文書は 802.1AE-2018 の 14 章を挙げる（本調査で未照合） | 未確認 | カーネル | 同上 | `macsec_encrypt`、`macsec_decrypt`、`macsec_alloc_tfm` | GCM-AES-128、ICV 16 | 実装済み（オフロード時はハードウェア依存） | 利用 | T08、T09 | `:592`、`:881`、`:1368` |
+| FN-22 | SecTAG の生成 | TCI・AN・SL・PN・SCI | 802.1AE-2006（カーネル参照） | OSS 参照: 10.5.3 | 未確認 | カーネル | `drivers/net/macsec.c` | `macsec_fill_sectag` | `MACSEC_TCI_*` | 実装済み | 利用 | TC-SEC-009、MM-A06 | `macsec.c:302` |
+| FN-23 | 送信 SA の割り当て | encoding SA で送る | 802.1AE-2006 | OSS 参照: 10.5.1 | 未確認 | カーネル | 同上 | `macsec_encrypt` | `DEFAULT_ENCODING_SA` 0 | 実装済み | 利用 | TC-FUN-004、MM-A05 | `:592` |
+| FN-24 | GCM-AES による暗号化と ICV | AEAD | 802.1AE-2006 / 2018 | 既存文書は 802.1AE-2018 の 14 章を挙げる（本調査で未照合） | 未確認 | カーネル | 同上 | `macsec_encrypt`、`macsec_decrypt`、`macsec_alloc_tfm` | GCM-AES-128、ICV 16 | 実装済み（オフロード時はハードウェア依存） | 利用 | TC-SEC-009、TC-SEC-010 | `:592`、`:881`、`:1368` |
 | FN-25 | PN の加算と枯渇時の停止 | 0xFFFFFFFF の後に SA を無効化 | 802.1AE | 未確認 | 未確認 | カーネル | 同上 | `tx_sa_update_pn`、`__macsec_pn_wrapped` | — | 実装済み | 利用（未到達） | MM-A06〜A10、MM-C05 | `:459`、`:476` |
 | FN-26 | XPN（データプレーン） | 64 ビット PN | 802.1AEbw-2013 | 未確認 | 未確認 | カーネル | 同上 | `macsec_fill_iv_xpn`、`macsec_post_decrypt` | `MACSEC_CIPHER_ID_GCM_AES_XPN_*`、`MACSEC_XPN_MAX_REPLAY_WINDOW` | 実装済み | 未使用（wpa_supplicant が未対応） | —（対象外） | `:437`、`:3911` |
-| FN-27 | 受信の検証と破棄 | SecTAG、SC、SA、ICV の検証と統計 | 802.1AE-2006 | OSS 参照: 10.6、10.6.1、10.6.5、Figure 10-5 | 未確認 | カーネル | 同上 | `macsec_handle_frame`、`macsec_validate_skb`、`macsec_post_decrypt`、`handle_not_macsec` | `MACSEC_VALIDATE_DEFAULT` strict | 実装済み | 利用 | T09、T10、TC-SEC-012、MM-A03、MM-A04 | `:399`、`:734`、`:1006`、`:1125` |
-| FN-28 | リプレイ保護 | PN と window | 802.1AE-2006 | OSS 参照: Figure 10-5 | 未確認 | カーネル（設定は wpa_supplicant） | 同上 | 同上 | `macsec_replay_protect`=1、`macsec_replay_window`=0 | 実装済み | 利用 | T10 | 同上 |
+| FN-27 | 受信の検証と破棄 | SecTAG、SC、SA、ICV の検証と統計 | 802.1AE-2006 | OSS 参照: 10.6、10.6.1、10.6.5、Figure 10-5 | 未確認 | カーネル | 同上 | `macsec_handle_frame`、`macsec_validate_skb`、`macsec_post_decrypt`、`handle_not_macsec` | `MACSEC_VALIDATE_DEFAULT` strict | 実装済み | 利用 | TC-SEC-010、TC-SEC-011、TC-SEC-012、MM-A03、MM-A04 | `:399`、`:734`、`:1006`、`:1125` |
+| FN-28 | リプレイ保護 | PN と window | 802.1AE-2006 | OSS 参照: Figure 10-5 | 未確認 | カーネル（設定は wpa_supplicant） | 同上 | 同上 | `macsec_replay_protect`=1、`macsec_replay_window`=0 | 実装済み | 利用 | TC-SEC-011 | 同上 |
 | FN-29 | 検証モードの設定 | validateFrames | 802.1AE | 未確認 | 未確認 | wpa_supplicant → カーネル | `ieee802_1x_secy_ops.c`、`driver_macsec_linux.c` | `secy_cp_control_validate_frames`、`macsec_drv_create_receive_sc` | CP の値（Strict/Checked）はカーネルに渡らない | 部分実装（カーネルに設定しない） | カーネル既定の strict | MM-A12 | `secy_ops.c:20`、`driver_macsec_linux.c:875` |
 | FN-30 | Confidentiality Offset | 暗号化しない先頭オクテット数 | 802.1X-2010 | OSS 参照: Table 11-6 | 未確認 | wpa_supplicant | 同上 | `secy_cp_control_confidentiality_offset` | 能力表は 0/30/50 を名乗る | 部分実装（カーネルに設定しない。カーネルに offset の設定はない） | 0 | —（記録のみ） | `secy_ops.c:128` |
 | FN-31 | MACsec の能力の取得 | SecY の能力 | 802.1X-2010 | OSS 参照: Table 11-6 | 未確認 | wpa_supplicant | `driver_macsec_linux.c` | `macsec_drv_get_capability` | 固定で `MACSEC_CAP_INTEG_AND_CONF` | 部分実装（実機に問い合わせない） | 利用 | —（記録のみ） | `:403` |
 | FN-32 | オフロード | PHY / MAC での処理 | 802.1AE（範囲外の可能性。未確認） | 未確認 | 未確認 | カーネル＋ドライバ | `macsec.c`、`driver_macsec_linux.c` | `macsec_update_offload`、`macsec_drv_set_offload` | `macsec_offload` 0 | ハードウェア依存（libnl の版にも依存） | 未使用（virtio は不可） | MM-A11 | `macsec.c:2653`、`driver_macsec_linux.c:486` |
 | FN-33 | Controlled Port の開閉 | CP の指示で IF を UP/DOWN | 802.1X-2010 | OSS 参照: 12 章 | 未確認 | wpa_supplicant → カーネル | `ieee802_1x_cp.c`、`driver_macsec_linux.c` | `secy_cp_control_enable_port`、`macsec_drv_enable_controlled_port` | — | 実装済み | 利用（rd-supplicant も UP にする） | MM-C06 | `driver_macsec_linux.c:534` |
 | FN-34 | MACsec を使わない認証済みポート | AUTHENTICATED 状態で protect off | 802.1X-2010 | OSS 参照: 12 章 | 未確認 | wpa_supplicant | `ieee802_1x_cp.c` | `SM_STATE(CP, AUTHENTICATED)` | 鍵サーバーが「MACsec 不要」と助言したとき | 実装済み | 到達しない想定（両端 MACsec Desired）。未確認 | MM-C08 | `ieee802_1x_cp.c:185` |
-| FN-35 | Switch での MKA・MACsec の中継 | 認可済みポート間だけ中継 | —（rd_lab 独自のポリシー） | — | — | rd_lab | `src/switch/templates/port.nft`、`src/switch/main.c` | `forward` チェーン、`group_fwd_mask` | `BRIDGE_GROUP_FWD_MASK_PAE` "8" | —（OSS ではない） | 利用 | T01〜T03、T05 | `port.nft`、`main.c:66` |
-| FN-36 | MACsec IF のアドレス設定と状態表示 | IP の付与、KaY の状態の読み取り | — | — | — | rd_lab | `src/supplicant/main.c` | `ensure_macsec_interface_address`、`collect_mka_sa_summary` | `macsec_addr` | — | 利用 | T02、T07 | `main.c:316`、`:433` |
+| FN-35 | Switch での MKA・MACsec の中継 | 認可済みポート間だけ中継 | —（rd_lab 独自のポリシー） | — | — | rd_lab | `src/switch/templates/port.nft`、`src/switch/main.c` | `forward` チェーン、`group_fwd_mask` | `BRIDGE_GROUP_FWD_MASK_PAE` "8" | —（OSS ではない） | 利用 | TC-SEC-001〜003、TC-SEC-008 | `port.nft`、`main.c:66` |
+| FN-36 | MACsec IF のアドレス設定と状態表示 | IP の付与、KaY の状態の読み取り | — | — | — | rd_lab | `src/supplicant/main.c` | `ensure_macsec_interface_address`、`collect_mka_sa_summary` | `macsec_addr` | — | 利用 | TC-FUN-001、TC-SEC-016 | `main.c:316`、`:433` |
 
 ---
 
@@ -884,50 +885,80 @@ wpa_supplicant 側の関数は「KaY/CP の呼び出し → `secy_*`（`ieee802_
 
 ### 9.1 既存試験との重複の確認
 
-既存の試験 ID（T01〜T11、TC-FUN/SEC/REL/CMP-xxx）は変更しない。追加候補は `MM-` で始まる新しい ID とする。追加候補はすべて**定義のみ**で、試験コードはなく、実施していない。
+既存の試験 ID（TC-FUN/SEC/REL/PRF の 32 件）は変更しない。追加候補は `MM-` で始まる新しい ID とする。追加候補はすべて**定義のみ**で、正式な 32 件には含まない。試験コードはなく、実施していない。
 
 | 候補 | 既存の対応 | 判断 |
 | --- | --- | --- |
-| MACsec 仮想 IF 生成 | T02（MKA 経由で `ip macsec show` を見る） | MKA を使わない単体の確認がない → **MM-A01** |
+| MACsec 仮想 IF 生成 | TC-FUN-001（MKA 経由で `ip macsec show` を見る） | MKA を使わない単体の確認がない → **MM-A01** |
 | 送信 SA の有効化・無効化 | なし | **MM-A02** |
 | 受信 SA の有効化・無効化 | なし | **MM-A03** |
 | SA 削除後の通信 | TC-SEC-012 X1（MKA 経由、未実施） | 単体の確認がない → **MM-A04** |
-| 送信 SA 切り替え | T11（MKA 経由） | 単体の encoding SA の切り替えがない → **MM-A05** |
+| 送信 SA 切り替え | TC-FUN-004（MKA 経由） | 単体の encoding SA の切り替えがない → **MM-A05** |
 | PN の正常加算 | なし | **MM-A06** |
 | 通信停止中の PN | なし | **MM-A07** |
-| PN 上限到達 / 枯渇後の送信 SA / 枯渇後の物理 NIC 送信 | なし（T11 は 0xC0000100 までで、上限には達していない） | **MM-A08、MM-A09、MM-A10** |
-| ICV 異常の検出 | T09、TC-SEC-010 | 追加しない |
-| リプレイフレームの破棄 | T10、TC-SEC-011（window 0） | 追加しない（window > 0 は rd_lab で使わないので対象外） |
+| PN 上限到達 / 枯渇後の送信 SA / 枯渇後の物理 NIC 送信 | なし（TC-FUN-004 は 0xC0000100 までで、上限には達していない） | **MM-A08、MM-A09、MM-A10** |
+| ICV 異常の検出 | TC-SEC-010 | 追加しない |
+| リプレイフレームの破棄 | TC-SEC-011（window 0） | 追加しない（window > 0 は rd_lab で使わないので対象外） |
 | 無効な SA のフレーム | TC-SEC-012（X1・X2） | 追加しない |
 | オフロード有無による差 | なし | **MM-A11**（ハードウェア依存） |
 | （追加）protect off・非 strict のときの平文の扱い | なし | **MM-A12** |
 | MKPDU 定期送信・送信間隔 | なし | **MM-B01** |
-| MKPDU フォーマット確認 | TC-CMP-003（版、CKN 長、優先度、暗号スイート） | 場面ごとのパラメータセットの構成がない → **MM-B02** |
+| MKPDU フォーマット確認 | TC-FUN-001（MKPDU の中身を見るが、形式は判定しない） | 場面ごとのパラメータセットの構成がない → **MM-B02** |
 | MN の正常更新 | なし | **MM-B03** |
 | Live Peer List の更新 | なし | **MM-B04** |
 | 対向の生存確認・MKA Life Time | TC-REL-005（MKA 遮断。SA の変化は CHARACTERIZED） | 寿命の境界と、ピアの削除の時刻を判定する項目がない → **MM-B05** |
-| 物理リンク維持での MKA 停止検知 | なし（TC-REL-004 はプロセス停止・リンク断） | **MM-B06** |
-| Key Server 選出 | なし（T11 で記録だけ） | **MM-B07** |
-| SAK 生成・配送 | T02（結果だけ） | 配送の形式・回数がない → **MM-B08** |
-| MKPDU の完全性検証 | T05、TC-SEC-008（CAK の不一致） | 正しい CAK で改変した MKPDU がない → **MM-B09** |
+| 物理リンク維持での MKA 停止検知 | TC-REL-005 K2（リンク UP のまま MKPDU だけを止める。検知の時刻は CHARACTERIZED） | **MM-B06** |
+| Key Server 選出 | なし（TC-FUN-004 で記録だけ） | **MM-B07** |
+| SAK 生成・配送 | TC-FUN-001（結果だけ） | 配送の形式・回数がない → **MM-B08** |
+| MKPDU の完全性検証 | TC-SEC-008（CAK の不一致） | 正しい CAK で改変した MKPDU がない → **MM-B09** |
 | 異常な MKPDU | なし | **MM-B10** |
-| 初回 SAK 設定・初回 SA 有効化 | T02（結果だけ） | 順序がない → **MM-C01** |
+| 初回 SAK 設定・初回 SA 有効化 | TC-FUN-001（結果だけ） | 順序がない → **MM-C01** |
 | MACsec 通信中の MKPDU 送受信 | なし | **MM-C02** |
-| 鍵更新時の新 SA 生成・新旧併存・継続性・旧 SA の廃棄時間 | T11、TC-FUN-004 | 追加しない |
+| 鍵更新時の新 SA 生成・新旧併存・継続性・旧 SA の廃棄時間 | TC-FUN-004 | 追加しない |
 | 旧 SA 廃棄後のフレーム破棄 | TC-SEC-012 X1 | 追加しない |
 | AN の切り替えと再利用 | TC-REL-006（AN の一巡） | 同じ AN を再利用するときの旧 SA の扱いを判定する項目がない → **MM-C03** |
 | 新 SA の PN の初期化 | なし | **MM-C04** |
-| PN 枯渇前の鍵更新 | T11、TC-FUN-004（U1・U2・U0） | 追加しない |
+| PN 枯渇前の鍵更新 | TC-FUN-004（U1・U2・U0） | 追加しない |
 | （追加）鍵更新できないときの PN 枯渇 | なし | **MM-C05** |
 | MKA 接続喪失後の通信停止 | TC-REL-005（平文 0 だけを判定） | SA の撤去・Controlled Port・送信停止の判定がない → **MM-C06** |
 | MKA 再接続後の通信復旧 | TC-REL-005（自動復帰は CHARACTERIZED） | → **MM-C07** |
 | 平文への意図しないフォールバック | TC-REL-005（MKA 欠落時の平文 0） | 鍵サーバーの助言（AUTHENTICATED）、片側の integ_only の経路がない → **MM-C08、MM-C09** |
-| MKA 開始条件・認証失敗時の MKA 抑止 | T04（MKA を送らない）、T02 | 追加しない |
+| MKA 開始条件・認証失敗時の MKA 抑止 | TC-SEC-004（MKA を送らない）、TC-FUN-001 | 追加しない |
 | Attestation と MKA 開始の関係 | main にアテステーションはない | **MM-D01**（main では N/A） |
-| Disconnect-Request 後の SA 制御 | rd_lab は Disconnect-Request を使わない | **MM-D02**（N/A。設計判断待ち） |
-| 物理リンク切断時の処理 | TC-REL-004 T2 | 追加しない |
-| 対向機器停止時の処理 | TC-REL-004 T1 | 追加しない |
+| Disconnect-Request 後の SA 制御 | rd_lab は Disconnect-Request を受け付けない（TC-REL-001 R7 で観測） | **MM-D02**（N/A。設計判断待ち） |
+| 物理リンク切断時の処理 | TC-REL-004 E4・E5 | 追加しない |
+| 対向機器停止時の処理 | TC-REL-004 E1〜E3 | 追加しない |
 | （追加）EAP セッションと MKA の結び付き | なし（main は PSK） | **MM-D03**（main では N/A） |
+
+### 9.1.1 正式な 32 件との対応
+
+| 試験項目 | 関係する機能 ID（8 章） | この資料の観点 |
+| --- | --- | --- |
+| TC-FUN-001 | FN-01〜FN-13、FN-16、FN-20、FN-36 | MKPDU の送受信、ピアの認識、SAK の配布、SA の有効化 |
+| TC-FUN-002 | FN-35 | 未認可の間は MKA を中継しない |
+| TC-FUN-003 | FN-33、FN-36 | 切断での SA と IF の撤去 |
+| TC-FUN-004 | FN-13、FN-14、FN-16、FN-23、FN-25 | PN の閾値、SAK の更新、旧 SA の退役 |
+| TC-FUN-005 | FN-36 | 状態表示と KaY の状態の一致 |
+| TC-SEC-001〜003 | FN-35 | 中継の許可の条件 |
+| TC-SEC-004〜007 | —（EAP-TLS。この資料の対象外） | 認証に失敗したら MKA を始めない |
+| TC-SEC-008 | FN-02、FN-10、FN-20 | MKPDU の ICV と CKN の検査 |
+| TC-SEC-009 | FN-22、FN-24 | SecTAG、暗号化 |
+| TC-SEC-010 | FN-24、FN-27 | ICV の検証 |
+| TC-SEC-011 | FN-28 | リプレイ保護 |
+| TC-SEC-012 | FN-16、FN-27 | 退役した SA・未知の SC |
+| TC-SEC-013 | —（RADIUS） | — |
+| TC-SEC-014・015 | FN-02、FN-27、FN-35 | 中継の範囲、鍵を持たない機器の排除 |
+| TC-SEC-016 | FN-08、FN-22、FN-28 | 設定を変えた端末の観測 |
+| TC-REL-001・002 | FN-05 | RADIUS の障害が MKA に影響しないこと |
+| TC-REL-003・004 | FN-05、FN-33、FN-35 | 相手・Switch の停止の、MKA による検知 |
+| TC-REL-005 | FN-01、FN-05、FN-12〜FN-14、FN-16 | MKPDU の周期、寿命、欠落と復帰 |
+| TC-REL-006 | FN-14、FN-16 | AN の一巡 |
+| TC-PRF-001・002 | FN-01、FN-11、FN-12、FN-16 | MKA の確立の時間 |
+| TC-PRF-003 | FN-14、FN-16 | 鍵の更新の時間 |
+| TC-PRF-004 | FN-05、FN-16 | 検知と再確立の時間 |
+| TC-PRF-005 | FN-24 | 暗号化の負荷 |
+
+障害のときに、どの機構が何を検知するかは[試験設計書 10 章](testing/test-design.md#10-異常検知の仕組みと障害検知マトリクス)にある。
 
 ### 9.2 試験環境の記号
 
@@ -1031,7 +1062,7 @@ wpa_supplicant 側の関数は「KaY/CP の呼び出し → `secy_*`（`ieee802_
 | --- | --- | --- | --- | --- |
 | F-09 | wpa_supplicant 2.12 | Distributed CAK、KMD、Announcement を送らない（受信時は長さの検査だけ） | FN-17、FN-18 | CAK の配布・切り替えは MKA ではできない |
 | F-10 | wpa_supplicant 2.12 | `ieee802_1x_kay_new_sak` に呼び出し元がなく、手動・周期の鍵更新ができない | 5.1 節 | 試験で更新させるには PN を進める必要がある（T11） |
-| F-11 | wpa_supplicant 2.12 | MKA の版は 1 で固定（`MKA_VERSION_ID`）。相手の版が大きくてもログを出すだけ | `ieee802_1x_kay_i.h:16`、`:800` | 他実装との相互運用は未確認（TC-CMP-004） |
+| F-11 | wpa_supplicant 2.12 | MKA の版は 1 で固定（`MKA_VERSION_ID`）。相手の版が大きくてもログを出すだけ | `ieee802_1x_kay_i.h:16`、`:800` | 他実装との相互運用は未確認（いまの試験の対象外） |
 | F-12 | wpa_supplicant 2.12 | validateFrames と Confidentiality Offset をカーネルに設定しない。CP の AUTHENTICATED・ALLOWED の validate=Checked はカーネルに反映されず、カーネルの strict のまま | FN-29、FN-30 | rd_lab では strict が保たれる（安全側）。設計書の記述と OSS の意図がずれる点に注意 |
 | F-13 | wpa_supplicant 2.12 | XPN（GCM-AES-XPN）に対応しない（暗号スイート表になく、PN は 32 ビット、Netlink も u32） | FN-21 | 高速回線では PN の枯渇が早い。rd_lab では XPN を使えない |
 | F-14 | wpa_supplicant 2.12 | GCM-AES-128 の暗号スイート ID を 0x0080020001000001 としている（GCM-AES-256 は 0x0080C20001000002）。カーネルはこの値を `MACSEC_DEFAULT_CIPHER_ID`（旧来の値）として受け付ける。既定の暗号スイートでは Dist SAK に ID を載せないので、回線上の形式には現れない。規格上の正しい値は未確認 | `ieee802_1x_defs.h:13`、`if_macsec.h` | 現状は影響なし。`macsec_csindex` を変える場合と相互運用で確認が要る |

@@ -2,10 +2,11 @@
 
 RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。複数の物理 Linux 機に役割別の配布物を置き、有線 LAN で試験する。この README は、ビルド、配布、各機での設定・起動・停止の手順を扱う。
 
-- 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[テスト仕様書](docs/test-spec.md)（T01〜T11 の操作・観測・判定）、[検査結果](docs/test-results.md)（QEMU 4 台の予備確認）、[端末のメニュー操作と障害時の内部動作](docs/supplicant-operation-and-faults.md)（各番号の処理、リンク断・異常終了、実機との違い）
-- システム試験の設計: [試験設計書](docs/testing/test-design.md)（目的・要求・脅威・品質特性・技法・既存試験との差分・未解決事項）、[試験仕様書](docs/testing/test-specification.md)（ケース）、[性能試験計画書](docs/testing/performance-plan.md)（到達時間の計測）、[トレーサビリティ表](docs/testing/traceability.md)、[netns での試験実施手順書](docs/testing/netns-test-procedure.md)
+- 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[端末のメニュー操作と障害時の内部動作](docs/supplicant-operation-and-faults.md)（各番号の処理、リンク断・異常終了、実機との違い）
+- 試験（32 件。機能 5、セキュリティ 16、信頼性 6、性能 5）: [試験仕様書](docs/testing/test-specification.md)（目的と合格基準）、[試験実施手順書](docs/testing/netns-test-procedure.md)（名前空間での操作）、[試験設計書](docs/testing/test-design.md)（要求・リスク、異常検知の仕組みと障害検知マトリクス、制限事項）、[性能試験計画書](docs/testing/performance-plan.md)、[トレーサビリティ表](docs/testing/traceability.md)
+- 過去の試験（旧体系 T01〜T11）: [検査結果](docs/test-results.md)（QEMU 4 台の予備確認）、[旧 ID と新しい項目の対応](docs/test-spec.md)
 - 基準タグ: `baseline-v0.2.3`（`baseline-v0.2.2` の実装のまま、T09 の改変点を Switch の中継点に移した検査と、接続中の SAK 世代交代の検査 T11 を足した版）。`baseline-v0.2.2`（`baseline-v0.2.1` の実装のまま、MACsec の追加検査 T08〜T10 と検査結果を足した版。アテステーション導入の比較基準）も固定のまま残す。`baseline-v0.2.1`（`baseline-v0.2.0` に試験判定用の事象ログと QEMU 4 台の試験・検査結果を足した版。方針は同じ）も固定のまま残す。`baseline-v0.2.0`（Ubuntu 24.04 での役割別ビルド、実機への配布、有線試験手順）は固定のまま残す。前の基本形 `baseline-v0.1.0`（単一機の netns 予備確認まで）は固定のまま残す
-- 範囲: T01〜T11（T04〜T07 は性質と限界を確かめる追加試験、T08〜T10 は MACsec の暗号スイート・完全性検証・リプレイ保護、T11 は接続中の SAK 世代交代の追加検査）。範囲外: TEAP、独自鍵配送、アテステーション、VLAN/ACL の動的割り当て
+- 範囲外: TEAP、独自鍵配送、アテステーション、VLAN/ACL の動的割り当て
 
 ## 構成
 
@@ -178,7 +179,7 @@ sudo /opt/rd-switch/tools/switch-observe.sh show                 # 認可状態�
 
 ## 5. 実機試験
 
-手順と判定は[テスト仕様書](docs/test-spec.md)に従う。次の順で起動する。
+試験の主な対象は名前空間の環境で、実機で行うときは[試験実施手順書 3.12](docs/testing/netns-test-procedure.md#312-実機で行うときの読み替え)の読み替えを使う。名前空間の結果を実機の保証とはしない（[違い](docs/testing/test-design.md#12-名前空間と実機の違い)）。次の順で起動する。
 
 1. RADIUS
 2. Switch（構成 B は `rd-switch`。構成 A は商用 Switch の 802.1X 設定）
@@ -193,6 +194,8 @@ sudo /opt/rd-switch/tools/switch-observe.sh show                 # 認可状態�
 | Linux Switch | `nftables` | `tools/switch-observe.sh` |
 
 ## 6. netns による予備確認（ビルド機または VM）
+
+正式な試験は[試験実施手順書](docs/testing/netns-test-procedure.md)を見ながら人が行う。ここのスクリプトは、ビルドの直後に動くかを自動で見るためのもので、出力の ID（T01〜T03）は旧体系のもの。
 
 物理試験の前に、配布物が組み合わせて動くことを1台で確かめる。名前空間と veth で構成 B を模擬する。物理 NIC とケーブルによる実機試験の代わりにはならない。
 
@@ -217,11 +220,11 @@ make -C tests/unit SANITIZE=1   # ASan・UBSan を有効にする
 
 ### QEMU 4 台による予備確認
 
-独立した仮想機 4 台（端末 A・B、Linux Switch、RADIUS）に配布物を展開し、T01〜T11 を行う。手順は [tests/qemu4/README.md](tests/qemu4/README.md)、結果は[検査結果](docs/test-results.md)。物理 NIC・ケーブル・商用 Switch の試験の代わりにはならない。
+独立した仮想機 4 台（端末 A・B、Linux Switch、RADIUS）に配布物を展開し、旧体系の T01〜T11 を行う。手順は [tests/qemu4/README.md](tests/qemu4/README.md)、結果は[検査結果](docs/test-results.md)。物理 NIC・ケーブル・商用 Switch の試験の代わりにはならない。
 
 ## 7. 結果の記録
 
-[テスト仕様書の「結果の記録」](docs/test-spec.md#結果の記録)に従う。主な記録項目は次のとおり。
+[試験仕様書 2.4](docs/testing/test-specification.md#24-証跡と秘密)と[トレーサビリティ表 6 章](docs/testing/traceability.md#6-実行結果の記録の形式)に従う。主な記録項目は次のとおり。
 
 - 配布物の `VERSION` と `MANIFEST.sha256`
 - 機器・NIC・ケーブルの対応

@@ -3,12 +3,12 @@
 
   mka_pcap.py PCAP [--src MAC] [--summary]
 
-1 行 = 1 MKPDU: 時刻（UTC）、送信元、同じ送信元の前回からの間隔（秒）、MN、鍵サーバーフラグ（KS）、
-優先度、CKN の長さ、載っているパラメータセット。
-  Live/Pot = 相手の数、SAKUse = 使用中の鍵（L=最新、O=旧。AN/KN と、受信 rx・送信 tx のビット）、
+1 行 = 1 MKPDU: 時刻（UTC）、送信元、同じ送信元の前回からの間隔（秒）、MN、送信者の MI、
+鍵サーバーフラグ（KS）、優先度、CKN の長さ、載っているパラメータセット。
+  Live/Pot = 相手一覧（Live Peer List / Potential Peer List）の件数と、相手ごとの [MI/MN]、SAKUse = 使用中の鍵（L=最新、O=旧。AN/KN と、受信 rx・送信 tx のビット）、
   DistSAK = 配った SAK の AN/KN/長さ
 --summary は送信元ごとの間隔の集計だけを出す。
-CKN・ICV・包まれた SAK の値は出さない（長さだけ）。構成は wpa_supplicant 2.12 の形式に基づく。
+MI は公開の識別子で、先頭 8 桁だけ出す。CKN・ICV・包まれた SAK の値は出さない（長さだけ）。構成は wpa_supplicant 2.12 の形式に基づく。
 """
 import argparse
 import statistics
@@ -31,7 +31,7 @@ def parse(body):
     """MKPDU の本体から (MN, 説明の文字列, 配られた SAK の KN または None) を返す。"""
     length = (body[2] & 0x0F) << 8 | body[3]
     mn = struct.unpack("!I", body[24:28])[0]
-    parts = [f"KS={body[2] >> 7} prio={body[1]} CKN長={length - 28}"]
+    parts = [f"MI={body[12:16].hex()} KS={body[2] >> 7} prio={body[1]} CKN長={length - 28}"]
     dist_kn = None
     offset = 4 + (length + 3 & ~3)
     while offset + 4 <= len(body) - 16:          # 最後の 16 バイトは ICV
@@ -39,7 +39,9 @@ def parse(body):
         length = (body[offset + 2] & 0x0F) << 8 | body[offset + 3]
         content = body[offset + 4:offset + 4 + length]
         if kind in (1, 2):
-            parts.append(f"{'Live' if kind == 1 else 'Pot'}={length // 16}")
+            peers = " ".join(f"{content[i:i + 4].hex()}/{int.from_bytes(content[i + 12:i + 16], 'big')}"
+                             for i in range(0, length - 15, 16))
+            parts.append(f"{'Live' if kind == 1 else 'Pot'}={length // 16}[{peers}]")
         elif kind == 3 and length >= 40:
             latest, old = struct.unpack("!I", content[12:16])[0], struct.unpack("!I", content[32:36])[0]
             parts.append(f"SAKUse[L:AN{flags >> 6}/KN{latest} tx{flags >> 5 & 1}rx{flags >> 4 & 1} "

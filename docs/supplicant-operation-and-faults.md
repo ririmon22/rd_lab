@@ -258,7 +258,7 @@ macsec_linux: macsec_drv_create_receive_sc: failed to communicate: -6 (Object ex
 | つないだ直後 | すぐ転送できる | スパニングツリーで、転送が始まるまで待つ設定がある |
 | 電源断 | `rd-switch` が止まると 10 秒以内に閉じる | 全ポートのリンクが落ちる。端末からはケーブル断と同じに見える |
 
-商用 Switch の動作は機種と設定による。未確認なので、TC-CMP-001 で確かめる。
+商用 Switch の動作は機種と設定による。未確認で、いまの試験 32 件の対象にも含まない（[試験設計書 12 章](testing/test-design.md#12-名前空間と実機の違い)）。
 
 ### 6.4 実機で優先して確かめること
 
@@ -267,4 +267,4 @@ macsec_linux: macsec_drv_create_receive_sc: failed to communicate: -6 (Object ex
 3. ケーブルを抜いたまま `3` を押して戻したとき、Switch のポートが開いたままか
 4. 端末の OS を再起動した後、残骸がなく、`1` で接続できるか
 
-手順は[試験手順書](testing/netns-test-procedure.md)の 3.12（実機での読み替え）と TC-REL-004 を使う。
+手順は[試験手順書](testing/netns-test-procedure.md)の 3.12（実機での読み替え）と TC-REL-004（E1〜E8）を使う。障害ごとに、どの機器が何で検知するかは[障害検知マトリクス](testing/test-design.md#103-障害検知マトリクス)にまとめた。

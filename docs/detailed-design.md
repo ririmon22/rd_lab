@@ -3,7 +3,7 @@
 | 項目 | 内容 |
 | --- | --- |
 | 版 | `baseline-v0.2.3`（実装は `baseline-v0.2.1` と同じ。`baseline-v0.2.2` で MACsec の追加検査 T08〜T10 の観測方法を、`baseline-v0.2.3` で T09 の Switch の中継点での改変と T11 の SAK の世代交代の観測方法を足した。`baseline-v0.2.1` は `baseline-v0.2.0` に試験判定用の事象ログを足した版。認証・認可・鍵処理の方針は同じ） |
-| 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[テスト仕様書](test-spec.md)（T01〜T11 の判定基準）、[検査結果](test-results.md) |
+| 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[試験仕様書](testing/test-specification.md)（32 件の判定基準）、[検査結果](test-results.md)（旧体系 T01〜T11） |
 | 対象 | `src/common/`、`src/supplicant/`、`src/switch/`、`src/radius/` の C ソース、Makefile、設定例・テンプレート・raddb、`src/common/mkdist.sh`、ルートの `Makefile`、`scripts/pki.sh`、`tests/` |
 
 この文書は、基本設計の振る舞いを内部でどう実現するかを、現行コードを追える粒度で書く。対象はモジュール分割、主要関数、データ、処理の流れ、異常時の処理、資源と秘密の扱い、ビルド成果物と実機に配備したときのパス解決。処理の根拠には `ファイル: 関数名` の形でソースを示す。OSS の関数は、採用版のソースで確認した名前を書く。
@@ -50,7 +50,7 @@ flowchart TB
 | `src/switch/` | `main.c`、`Makefile`、`hostapd.config`、`templates/`（hostapd.conf、port.nft）、`etc/switch.conf.example`、`runtime.md` | Linux Switch |
 | `src/radius/` | `main.c`、`Makefile`、`fr-sources.mk`、`raddb/`、`etc/radius.conf.example`、`runtime.md` | RADIUS |
 | `scripts/` | `pki.sh` | 証明書と秘密の発行（役割別バンドル） |
-| `tests/` | `netns-lab.sh`、`send-frames.py`、`switch-observe.sh`、`check-secrets.sh`、`qemu4/` | netns 予備確認、試験フレーム注入、Linux Switch の観測、秘密混入検査、QEMU 4 台による T01〜T07 の予備確認。`send-frames.py` と `switch-observe.sh` は配布物の `tools/` にも入る |
+| `tests/` | `netns-lab.sh`、`send-frames.py`、`switch-observe.sh`、`check-secrets.sh`、`netns/`、`qemu4/` | netns 予備確認、試験フレーム注入、Linux Switch の観測、秘密混入検査、[試験実施手順書](testing/netns-test-procedure.md)の補助スクリプト（`netns/`）、QEMU 4 台による旧体系の T01〜T11 の予備確認。`send-frames.py` と `switch-observe.sh` は配布物の `tools/` にも入る |
 
 各役割の実行ファイルは単一プロセス・単一スレッドのイベントループ（OSS の `eloop`）で動く。例外は `rd-switch` と `rd-radius` のログ用 tee スレッドと、FreeRADIUS が内部で使うスレッドプール。自作コードは外部コマンドを起動しない。OSS の制御インターフェース（wpa_ctrl、hostapd_cli）も使わない。
 
@@ -481,7 +481,7 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 
 ## 9. 試験の実施方法
 
-実機（構成 A・B）の手順は[テスト仕様書](test-spec.md#実施手順構成-b-のコマンド例構成-a-は観測コマンドを製品の手段に読み替える)に書く。実機では、配布物の `tools/send-frames.py`（端末）で試験フレームを注入し、`tools/switch-observe.sh`（Linux Switch）で `auth_ports` とカウンタの差分を読む。QEMU 4 台による予備確認（T01〜T07）は `tests/qemu4/`（[README](../tests/qemu4/README.md)）で行い、判定は各役割の事象ログ（3.3）、`decisions.log`、`switch-observe.sh` の差分、各機での捕捉による。以下は、ビルド後の予備確認に使う `tests/netns-lab.sh` の流れ。
+正式な試験の手順は[試験実施手順書](testing/netns-test-procedure.md)に書く（実機は 3.12 の読み替え）。この章は、ビルド後の予備確認の仕組みを扱い、ID（T01〜T11）は旧体系のもの（[対応](test-spec.md)）。実機では、配布物の `tools/send-frames.py`（端末）で試験フレームを注入し、`tools/switch-observe.sh`（Linux Switch）で `auth_ports` とカウンタの差分を読む。QEMU 4 台による予備確認（T01〜T07）は `tests/qemu4/`（[README](../tests/qemu4/README.md)）で行い、判定は各役割の事象ログ（3.3）、`decisions.log`、`switch-observe.sh` の差分、各機での捕捉による。以下は、ビルド後の予備確認に使う `tests/netns-lab.sh` の流れ。
 
 1. `scripts/pki.sh` で、試験専用の秘密を `OUT_DIR/secrets` に作る（終了時に削除する）。
 2. 名前空間 `rd-a`、`rd-b`、`rd-sw`、`rd-r` と veth を作り、構成 B の配線を模擬する（端末 `access0`、Switch `lan-a`/`lan-b`/`ctl-sw`、RADIUS `ctl-r`。アドレスは基本設計 3.2 の表と同じ）。
@@ -500,7 +500,7 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 
 ## 10. 試験との対応
 
-実機での観測場所は、テスト仕様書の「観測点」の表に従う。構成 B の Switch 側は、netns と同じ nft カウンタ（`switch-observe.sh`）と、アクセス NIC での tcpdump を使う。構成 A の Switch 側は、製品の手段（ミラー、セッション表、カウンタ）を使う。端末側の観測は、どの構成でも同じ（メニュー「2) 状態」、`ip macsec show`、アクセス NIC での捕捉）。
+実機での観測場所は、試験仕様書の各項目の「観測点」に従う。構成 B の Switch 側は、netns と同じ nft カウンタ（`switch-observe.sh`）と、アクセス NIC での tcpdump を使う。構成 A の Switch 側は、製品の手段（ミラー、セッション表、カウンタ）を使う。端末側の観測は、どの構成でも同じ（メニュー「2) 状態」、`ip macsec show`、アクセス NIC での捕捉）。
 
 | ID | 確認する実装 | 観測（`tests/netns-lab.sh` の確認名） |
 | --- | --- | --- |
@@ -512,14 +512,14 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 | 追加 | `on_lease_refresh` とリース切れ。端末のメニュー 0 | 「Linux Switch 異常終了時の閉鎖」（SIGKILL）、「端末A/B メニュー0で終了」 |
 | 共通 | `rd_log_*`、秘密の扱い（7 章）、配布物からの起動（2.3） | 「RADIUS/Switch 非対話起動」「ログ・捕捉への秘密混入なし」。`results.md` の冒頭に、使った配布物の `VERSION` と展開先を記録する |
 
-T03 では、次の3つを別々の確認として判定する: 端末自身の送信停止・SA 撤去（(1)、(3)）、Switch の認可解除（(2)）、Switch の転送停止（(4)）。端末 A が送信を止めた A→B 方向は、注入なしの時間帯では Switch の入力がない。そのため、その時間帯は観測不足として記録し、注入フレームで判定する（[テスト仕様書](test-spec.md#結果の記録)）。
+T03 では、次の3つを別々の確認として判定する: 端末自身の送信停止・SA 撤去（(1)、(3)）、Switch の認可解除（(2)）、Switch の転送停止（(4)）。端末 A が送信を止めた A→B 方向は、注入なしの時間帯では Switch の入力がない。そのため、その時間帯は観測不足として記録し、注入フレームで判定する。
 
 ## 11. 実施状況
 
 | 対象 | 状態 | 内容 |
 | --- | --- | --- |
 | 構成 A（商用 Switch、B-C） | 未実施 | 機種未選定。T01〜T03 とも未実施 |
-| 構成 B（Linux 4 台、物理 NIC とケーブル） | 未実施 | 物理機を使える環境がなかった。手順はテスト仕様書と README まで整えた |
+| 構成 B（Linux 4 台、物理 NIC とケーブル） | 未実施 | 物理機を使える環境がなかった。手順は試験実施手順書の読み替えと README まで整えた |
 | QEMU 4 台の予備確認（`baseline-v0.2.1`・`baseline-v0.2.2` の配布物） | 実施 | T01〜T07、T08〜T10（MACsec の追加検査）、T09（Switch の中継点での改変）と T11（接続中の SAK 世代交代、`baseline-v0.2.2` の配布物）。[検査結果](test-results.md)。予備確認であり、構成 A・B の結果には転記しない |
 | 配布物の作成と再配置での起動（VM） | 実施 | 下の「配布物の確認」 |
 | netns 予備確認（VM、配布物から起動） | 実施 | 下の「netns 予備確認」。予備確認であり、構成 A・B の結果には転記しない |
@@ -582,6 +582,6 @@ T03 では、次の3つを別々の確認として判定する: 端末自身の�
 | `rd-radius` の同梱モジュール | `FR_MODULES` に挙げた 3 つだけ。raddb で別のモジュールを使う場合は `src/radius/Makefile` の `FR_MODULES` に加える |
 | ビルド機の追加依存 | RUNPATH の書き換えに `patchelf` を使う（実機では不要） |
 | 物理 NIC の扱い | 試験用 NIC の NetworkManager 管理外し、IPv6 の自動送信、オフロードは OS 側の設定。`rd-supplicant` と `rd-switch` は NIC の存在だけを確かめる |
-| リンクダウン時の認可 | ケーブルを抜いたときのポートの認可は、組み込み hostapd（wired ドライバ）のリンク状態の扱いによる。netns では試験しておらず、物理機での観測項目とする |
+| リンクダウン時の認可 | ケーブルを抜いたときのポートの認可は、組み込み hostapd（wired ドライバ）のリンク状態の扱いによる。hostapd の wired ドライバはリンクの変化を見ないので、ポートは開いたままになる（名前空間での予行で観測。[試験設計書 10 章](testing/test-design.md#10-異常検知の仕組みと障害検知マトリクス)）。物理機では未確認 |
 
-[基本設計書](basic-design.md) · [テスト仕様書](test-spec.md) · [README](../README.md)
+[基本設計書](basic-design.md) · [試験仕様書](testing/test-specification.md) · [README](../README.md)

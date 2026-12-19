@@ -4,8 +4,8 @@
 | --- | --- |
 | 版 | `baseline-v0.2.3`（`baseline-v0.2.1` の実装に、MACsec の追加検査 T08〜T11 を足した版。外から見た振る舞いと認証・認可・鍵処理の方針は `baseline-v0.2.0` と同じ） |
 | 実装 | 役割別の C 実行ファイル `rd-supplicant`、`rd-radius`、`rd-switch`。ソースは `src/<役割>/`。役割ごとに配布物（tar）を作り、各物理 Linux 機に展開して起動する（[詳細設計書](detailed-design.md)） |
-| 評価の状態 | 構成 A（商用 Switch）: 機種未選定で未実施。構成 B（Linux Switch 4 台構成）: 実機は未実施。予備確認として、VM の netns（T01〜T03）と QEMU 4 台（T01〜T11、[検査結果](test-results.md)）を実施（[詳細設計書 11 章](detailed-design.md#11-実施状況)） |
-| 試験仕様 | [テスト仕様書](test-spec.md)（T01〜T11 の手順）、[検査結果](test-results.md)。要求・リスクから導いたシステム試験の体系は [docs/testing/](testing/test-design.md) |
+| 評価の状態 | 構成 A（商用 Switch）: 機種未選定で未実施。構成 B（Linux Switch 4 台構成）: 実機は未実施。予備確認として、旧体系の試験を VM の netns（T01〜T03）と QEMU 4 台（T01〜T11、[検査結果](test-results.md)）を実施（[詳細設計書 11 章](detailed-design.md#11-実施状況)） |
+| 試験仕様 | [試験仕様書](testing/test-specification.md)（32 件）、[試験設計書](testing/test-design.md)、[試験実施手順書](testing/netns-test-procedure.md)。この体系ではまだ正式に実施していない。旧体系（T01〜T11）の結果は[検査結果](test-results.md) |
 
 この文書は、外から見た振る舞いを定める。対象は、物理構成と配線、機器間のやり取り、操作、状態、ログ、試験との対応。内部の関数や処理手順、配布物のパス解決は[詳細設計書](detailed-design.md)に書く。
 
@@ -25,7 +25,7 @@ MACsec は Switch ではなく、端末 A/B（Linux PC）で終端する。こ�
 | --- | --- |
 | 対象 | IEEE 802.1X によるポート単位の認証・認可（EAP-TLS 1.3、RADIUS）。端末ごとの最終 EAP 成功の後に始める、事前共有 CAK/CKN による標準 MKA。A/B 間の MACsec（暗号化、厳格な受信検証、リプレイ保護）。切断と再認証による復帰 |
 | 配備 | Ubuntu 24.04 のビルド機で役割別の配布物を作り、各物理 Linux 機にコピーして起動する。実機ではソースの取得もビルドもしない |
-| 試験 | T01 未認可ポートの遮断、T02 認証後の MACsec 保護通信、T03 disconnect 時の Switch 遮断（[テスト仕様書](test-spec.md)）。主試験は物理 NIC と LAN ケーブルで行う。VM/netns は、ビルド後の予備確認に限って使う |
+| 試験 | 未認可ポートの遮断（TC-SEC-001）、認証後の MACsec 保護通信（TC-FUN-001）、切断時の Switch 遮断（TC-SEC-003）ほか、計 32 件（[試験仕様書](testing/test-specification.md)）。主な環境は Ubuntu 24.04 の名前空間。物理 NIC・ケーブル・商用 Switch の評価には、名前空間の結果を使わない（[違い](testing/test-design.md#12-名前空間と実機の違い)） |
 | 対象外 | TEAP、独自の鍵配送、アテステーション、VLAN/ACL の動的割り当て、Switch での MACsec 終端、証明書失効の即時反映、RADIUS アカウンティング |
 
 ## 3. システム構成と物理配線
@@ -112,7 +112,7 @@ flowchart LR
 
 - 配布物と秘密のコピー、SSH での操作には、試験用ケーブル（1〜3）と別の管理用ネットワークを使ってよい。
 - 管理用ネットワークは試験の経路に含めない。試験用アドレス（198.18.30.0/24、198.18.40.0/24、192.0.2.0/24）を管理用ネットワークへ経路付けしない。
-- 端末 A/B が管理用ネットワークでもつながっている場合、その経路は Switch を通らない別経路になる。T02 の「平文迂回」は、アクセス回線上の迂回（NIC-A1 ↔ NIC-B1）だけを対象にする。管理用ネットワークを抜いて試験するか、その経路が試験用アドレスに届かないことを試験前に確かめる（[テスト仕様書](test-spec.md#試験前の確認)）。
+- 端末 A/B が管理用ネットワークでもつながっている場合、その経路は Switch を通らない別経路になる。平文迂回の試験（TC-SEC-002）は、アクセス回線上の迂回（NIC-A1 ↔ NIC-B1）だけを対象にする。管理用ネットワークを抜いて試験するか、その経路が試験用アドレスに届かないことを試験前に確かめる。
 
 ### 3.4 役割と配布物
 
@@ -223,7 +223,7 @@ sequenceDiagram
 
 ## 6. 状態の遷移
 
-### 6.1 システム全体（T01〜T03 の流れ）
+### 6.1 システム全体（認可から切断までの流れ）
 
 ```mermaid
 stateDiagram-v2
@@ -271,7 +271,7 @@ stateDiagram-v2
 | 1) 接続（復帰） | 再認証。MKA 成立後に `sa-ready` | 対象ポートを再び認可 | `sa-ready` |
 | ケーブルを抜く（Logoff なし） | 送信できない | リンクダウン。認可の扱いは製品・設定による（Linux Switch では hostapd のリンク状態の扱いによる）。観測として記録する | 対向を失う |
 
-T03 では、端末自身の送信停止・SA 撤去と、Switch の認可解除・転送停止を区別する。Switch の判定は、Switch の入力と出力の観測による（8 章）。
+切断の試験（TC-FUN-003・TC-SEC-003）では、端末自身の送信停止・SA 撤去と、Switch の認可解除・転送停止を区別する。Switch の判定は、Switch の入力と出力の観測による（8 章）。
 
 ## 7. 異常時の振る舞い
 
@@ -296,11 +296,11 @@ T03 では、端末自身の送信停止・SA 撤去と、Switch の認可解除
 
 | ID | 基本設計上の確認点 | 対応する状態遷移 | 主な観測場所 |
 | --- | --- | --- | --- |
-| T01 | 未認可ポートで一般データが通らない。片側の認証はその側の認可だけを変える。未認可でも認証 EAPOL は使える | 未認可 → 片側認可（A のみ、B のみ） | Switch の認可状態、Switch のポート A/B の入力と出力 |
-| T02 | 両側の最終 EAP 成功の後、MKA で両端の送受信 SA が成立する。データはケーブル1・2 を通り、MACsec で双方向に届く。回線上は暗号化されている。アクセス回線上の平文の迂回は届かない | 片側認可 → 両側認可 → MACsec 通信 | 端末の状態とカーネル MACsec、ケーブル上のフレーム（Switch の出力側） |
-| T03 | 片側の切断で、次の 3 点を分けて観測する: 端末自身の送信停止・SA 撤去、Switch の認可解除、Switch の転送停止。他方の認可は維持される。再認証で復帰する | MACsec 通信 → 片側認可 → 両側認可 | 端末の状態、Switch の認可状態、Switch のポートの入力と出力 |
+| TC-SEC-001、TC-FUN-002 | 未認可ポートで一般データが通らない。片側の認証はその側の認可だけを変える。未認可でも認証 EAPOL は使える | 未認可 → 片側認可（A のみ、B のみ） | Switch の認可状態、Switch のポート A/B の入力と出力 |
+| TC-FUN-001、TC-SEC-002・009 | 両側の最終 EAP 成功の後、MKA で両端の送受信 SA が成立する。データはケーブル1・2 を通り、MACsec で双方向に届く。回線上は暗号化されている。アクセス回線上の平文の迂回は届かない | 片側認可 → 両側認可 → MACsec 通信 | 端末の状態とカーネル MACsec、ケーブル上のフレーム（Switch の出力側） |
+| TC-FUN-003、TC-SEC-003 | 片側の切断で、次の 3 点を分けて観測する: 端末自身の送信停止・SA 撤去、Switch の認可解除、Switch の転送停止。他方の認可は維持される。再認証で復帰する | MACsec 通信 → 片側認可 → 両側認可 | 端末の状態、Switch の認可状態、Switch のポートの入力と出力 |
 
-判定基準と操作は[テスト仕様書](test-spec.md)に従う。Switch の入力を確認できない方向は観測不足とする。端末の SA 消失や疎通停止だけで、Switch の遮断を合格にしない。
+基本の状態遷移に当たる項目だけを挙げた。全 32 件の判定基準は[試験仕様書](testing/test-specification.md)、操作は[試験実施手順書](testing/netns-test-procedure.md)に従う。Switch の入力を確認できない方向は観測不足とする。端末の SA 消失や疎通停止だけで、Switch の遮断を合格にしない。
 
 ## 9. 基準構成で守れる範囲と残る限界
 
@@ -308,7 +308,7 @@ T03 では、端末自身の送信停止・SA 撤去と、Switch の認可解除
 | --- | --- |
 | 守れる範囲 | 未認可ポートからの一般データの遮断（Switch の機能による）。端末ごとに独立した証明書による相互認証（EAP-TLS 1.3、サーバー名照合）。A/B 間のデータの暗号化と厳格な受信検証（MACsec、リプレイ保護 window 0）。アクセス回線上の平文迂回の禁止。切断時の対象ポートの認可解除 |
 | IEEE 802.1X | Switch のポートアクセス制御と端末間の MKA。個別の認可と MKA・MACsec の透過を同時に使えるかは、製品選定時に確かめる |
-| IEEE 802.1AE | A/B 間のデータフレームを保護する。暗号化、受信検証、リプレイ制御は設定に依存する。GCM-AES-128 による暗号化、改変されたデータフレームの破棄、受理済みフレームの再提示の破棄を、QEMU 4 台の T08〜T10 で確かめた（[検査結果 6 章](test-results.md#6-t08t10-macsec-の追加検査)）。Switch の中継点で改変されたフレームの破棄（T09）と、接続中の SAK の世代交代（T11。PN 枯渇を契機にした 1 回、通信の欠落なし）も確かめた（[検査結果 7 章](test-results.md#7-t09switch-の中継点t11-とt08t10-の回帰確認baseline-v023-の検査)）。CAK/CKN の切り替えは未確認 |
+| IEEE 802.1AE | A/B 間のデータフレームを保護する。暗号化、受信検証、リプレイ制御は設定に依存する。GCM-AES-128 による暗号化、改変されたデータフレームの破棄、受理済みフレームの再提示の破棄を、QEMU 4 台の旧体系の T08〜T10 で確かめた（[検査結果 6 章](test-results.md#6-t08t10-macsec-の追加検査)）。Switch の中継点で改変されたフレームの破棄（T09）と、接続中の SAK の世代交代（T11。PN 枯渇を契機にした 1 回、通信の欠落なし）も確かめた（[検査結果 7 章](test-results.md#7-t09switch-の中継点t11-とt08t10-の回帰確認baseline-v023-の検査)）。CAK/CKN の切り替えは未確認 |
 | EAP-TLS / RADIUS | EAP-TLS は、証明書と秘密鍵の所持に基づく相互認証。UDP RADIUS 上の全属性の機密性は保証範囲外。RADIUS 回線（ケーブル3）は試験用の閉じた回線とする |
 | 配備 | 配布物はビルド機と同じ CPU アーキテクチャと OS 版（Ubuntu 24.04）が対象。OS の共有ライブラリ（OpenSSL など）は実機側のパッケージを使うので、その版はビルド機と実機で異なりうる（`DEPENDS.txt` にビルド機の版を記録する） |
 | 残る限界 | 個別の証明書認証と、事前共有 CAK による MKA の対向確認は独立している（同じ CAK を持つ組であれば MKA は成立する）。端末の実行状態、802.1AR DevID としての適合、証明書失効時の既存接続の即時遮断は保証範囲外。管理用ネットワークなど、Switch を通らない別経路は試験の対象外。Switch の遮断は商用機でも物理の Linux Switch でも未確認（QEMU 4 台の予備確認だけ）。端末のソフトウェア状態の変化（未承認プロセス、改変した実行ファイル・設定、別の OS インスタンス、接続後の変更）は検出されず、正規の資格情報があれば接続が受け入れられる（[検査結果 5 章](test-results.md#5-t07-端末のソフトウェア状態の変化基準構成の観測)） |
@@ -325,7 +325,7 @@ T03 では、端末自身の送信停止・SA 撤去と、Switch の認可解除
 | 個別認可 | EAPOL-Logoff による対象ポートの認可解除。再認証周期、Session-Timeout、リンクダウン時の扱い | 設定値と、Logoff から認可解除までの時間を記録する |
 | MKA と MACsec の透過 | 認可ポート間での MKA（EAPOL type 5、宛先 01:80:C2:00:00:03）の中継。Switch 自身の MKA/MACsec 終端は無効にする | 宛先 01:80:C2:00:00:03 を Switch が自分で消費しないこと（製品によっては、802.1X 有効ポートで PAE グループ宛てを中継しない） |
 | MKA と MACsec の透過 | 認可ポート間での MACsec（EtherType 0x88E5）の中継。A/B 間で平文を中継しないこと（A/B 間の平文を止める設定が必要か） | ACL などで平文を止める場合、その設定は 802.1X の認可と独立した追加設定として記録する |
-| MKA と MACsec の透過 | 切断後の MKA の中継可否 | 観測結果として記録する（テスト仕様書 T03） |
+| MKA と MACsec の透過 | 切断後の MKA の中継可否 | 観測結果として記録する（商用 Switch は、いまの 32 件の対象外） |
 | RADIUS への到達性 | NAS の送信元アドレス（RADIUS の `nas_addr` と一致すること）、RADIUS への経路（ポート R の管理 VLAN または管理ポート）、共有秘密、UDP 1812 | RADIUS の起動ログと `decisions.log` で、NAS のアドレスを確かめる |
 | RADIUS への到達性 | RADIUS 不達時の動作（タイムアウト、再送、critical 認可の無効） | 設定値を記録する |
 | 観測手段 | ポートごとの認可状態（認証セッション表、ログ）と時刻 | Switch の時刻を試験機と同期する |
@@ -356,9 +356,9 @@ Linux Switch（構成 B）との比較:
 
 | 対象ファイル | 記述 | 確認できた事実 |
 | --- | --- | --- |
-| `docs/test-spec.md` の T01 | 「両側未認可、Aのみ認可、Bのみ認可の各状態」 | `tests/netns-lab.sh` は「A のみ」を A の接続で、「B のみ」を A の切断後の B の接続で作る。実機手順（テスト仕様書）も同じ順序にした |
-| `docs/test-spec.md` の T03 | 「MKAの中継可否は製品・設定の観測結果として記録」 | Linux Switch は両ポートの認可を転送の条件にする（`src/switch/templates/port.nft` の `forward` チェーン）。そのため切断後は MKA も中継しない |
+| 旧テスト仕様書の T01 | 「両側未認可、Aのみ認可、Bのみ認可の各状態」 | `tests/netns-lab.sh` は「A のみ」を A の接続で、「B のみ」を A の切断後の B の接続で作る。当時の実機手順も同じ順序にした |
+| 旧テスト仕様書の T03 | 「MKAの中継可否は製品・設定の観測結果として記録」 | Linux Switch は両ポートの認可を転送の条件にする（`src/switch/templates/port.nft` の `forward` チェーン）。そのため切断後は MKA も中継しない |
 | `baseline-v0.1.0` の `README.md` | `make OSS_SOURCES=<dir> supplicant` で `build/bin/` に出力。設定は `config/` | この版では `make -C src/<役割>` で `build/dist/` に配布物を作る。設定例は `src/<役割>/etc/`、テンプレートは `src/<役割>/templates/`、raddb は `src/radius/raddb/` に移した |
 | `baseline-v0.1.0` の `rd-radius` | rpath にビルド機の `build/freeradius/lib` を持つ | この版では `$ORIGIN/../lib` に変えた。同梱ライブラリの RUNPATH も `$ORIGIN` にした（[詳細設計書 2.3](detailed-design.md#23-配布物と実機でのパス解決)） |
 
-[テスト仕様書](test-spec.md) · [詳細設計書](detailed-design.md) · [README](../README.md) · [ノーマルラボ採用仕様](https://github.com/ririmon22/radius-normal-flow-lab/blob/59408b2ea8a19e4e0a75aca39fdde7484c30b186/docs/oss-baseline-spec.md) · [保証範囲と根拠](https://github.com/ririmon22/radius-normal-flow-lab/blob/59408b2ea8a19e4e0a75aca39fdde7484c30b186/docs/security-assurance-design.md)
+[試験仕様書](testing/test-specification.md) · [詳細設計書](detailed-design.md) · [README](../README.md) · [ノーマルラボ採用仕様](https://github.com/ririmon22/radius-normal-flow-lab/blob/59408b2ea8a19e4e0a75aca39fdde7484c30b186/docs/oss-baseline-spec.md) · [保証範囲と根拠](https://github.com/ririmon22/radius-normal-flow-lab/blob/59408b2ea8a19e4e0a75aca39fdde7484c30b186/docs/security-assurance-design.md)

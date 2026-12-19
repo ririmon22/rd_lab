@@ -1,6 +1,6 @@
-# QEMU 4 台による T01〜T07
+# QEMU 4 台による旧体系の試験（T01〜T11）
 
-構成 B（Linux 4 台）を QEMU/KVM の仮想機 4 台で模して、[テスト仕様書](../../docs/test-spec.md)の T01〜T07 を行うスクリプト。結果は[検査結果](../../docs/test-results.md)にまとめた。物理 NIC・LAN ケーブル・商用 Switch の試験の代わりにはならない。
+構成 B（Linux 4 台）を QEMU/KVM の仮想機 4 台で模して、旧体系の T01〜T11 を行うスクリプト（いまの 32 件との[対応](../../docs/test-spec.md)。いまの試験は[試験実施手順書](../../docs/testing/netns-test-procedure.md)で行う）。結果は[検査結果](../../docs/test-results.md)にまとめた。物理 NIC・LAN ケーブル・商用 Switch の試験の代わりにはならない。
 
 | 機体 | 試験用 NIC | 役割 |
 | --- | --- | --- |

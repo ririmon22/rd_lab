@@ -9,7 +9,7 @@
 #
 # カウンタ名: in_<a|b>_<種別>（そのアクセス NIC に Switch へ入ったフレーム）、
 # out_<a|b>_<種別>（そのアクセス NIC から転送したフレーム）。種別は eapol、
-# mka、macsec、plain。判定の考え方は docs/test-spec.md を参照。
+# mka、macsec、plain。判定の考え方は docs/testing/test-specification.md を参照。
 set -eu
 command -v nft >/dev/null || { echo "nft command not found (apt install nftables)" >&2; exit 1; }
 nft list table bridge rd_lab >/dev/null 2>&1 ||
