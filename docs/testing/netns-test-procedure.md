@@ -4338,7 +4338,7 @@ T3 で `rd-switch` を起動し、T1・T2 を起動し直して基準状態に�
 
 | 番号 | 動作 | 関係する項目 |
 | --- | --- | --- |
-| 1 | **端末を SIGKILL で異常終了させると、再接続できなくなる**。`macsec0` がカーネルに残り、次の起動がそれを使い回すため、SA の作成が失敗する（OSS ログに `link already exists, using it`、`nl_send_recv: failed to recv: -6 (Object exists)`）。起動し直しても、メニュー 4 でも戻らず、`ip link del macsec0` で戻る。2 回起こして 2 回とも同じだった | TC-REL-004 |
+| 1 | **端末を SIGKILL で異常終了させると、再接続できなくなる**。`macsec0` がカーネルに残り、次の起動がそれを使い回すため、SA の作成が失敗する（OSS ログに `link already exists, using it`、`nl_send_recv: failed to recv: -6 (Object exists)`）。起動し直しても、メニュー 4 でも戻らず、`ip link del macsec0` で戻る。2 回起こして 2 回とも同じだった。原因と修正方法は[端末のメニュー操作と障害時の内部動作](../supplicant-operation-and-faults.md)の 5 章 | TC-REL-004 |
 | 2 | CAK のファイルに誤りがあっても、端末は起動時に止まらない。認証が成功してポートが開き、MKA の開始失敗を約 0.2 秒ごとにログへ出し続ける | TC-FUN-006 |
 | 3 | `radius.key` と `client.key` は、グループから読める権限（0640）でも読み込まれる | TC-FUN-006、TC-SEC-017 |
 | 4 | メニュー 0 と SIGTERM の終了では Logoff を送らず、ポートが開いたまま残る（仕様に定めはない。試験の手順では 3.3 で対処する） | 全項目の準備 |
