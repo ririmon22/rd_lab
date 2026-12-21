@@ -22,6 +22,8 @@ struct rd_mka_status
     unsigned int tx_sa_enabled;   /**< 使用中で送信が有効な送信 SA の数 */
     unsigned int rx_sa_enabled;   /**< 使用中で受信が有効な受信 SA の数 */
     bool key_server;              /**< 自身が Key Server */
+    /** KaY が今使う暗号スイートが GCM-AES-256。端末の KaY は Key Server の指定に従って変わる。 */
+    bool has_required_cipher;
 };
 
 /**

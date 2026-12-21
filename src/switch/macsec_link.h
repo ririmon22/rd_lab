@@ -11,8 +11,9 @@
 /**
  * @brief MACsec 仮想 NIC を作る（down のまま。SA はない）。
  * @details 暗号化、送信の保護、strict 受信検証、リプレイ保護（窓 0）を有効にする。暗号
- *          スイートはカーネルの既定（GCM-AES-128）。ハードウェアオフロードは指定しない
- *          （カーネルの既定の off）。SCI は「親 NIC の MAC、ポート 1」で、KaY と同じ値。
+ *          スイートは GCM-AES-256 で、作った後は変えられない。hostapd のドライバは、親 NIC と
+ *          SCI に加えて暗号スイートも同じ仮想 NIC だけを使う。ハードウェアオフロードは指定
+ *          しない（カーネルの既定の off）。SCI は「親 NIC の MAC、ポート 1」で、KaY と同じ値。
  * @param[in] ifname        作る仮想 NIC の名前。
  * @param[in] parent_ifname 親の物理 NIC の名前。
  * @retval 0  成功。

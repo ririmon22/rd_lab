@@ -36,7 +36,8 @@ $(HAPD_OBJ)/.built: $(VARS)
 	touch $@
 
 $(OBJ)/main.o: $(HERE)/main.c $(HERE)/macsec_link.h $(COMMON)/rd_common.h \
-		$(COMMON)/rd_mka_status.h $(COMMON)/rd_eap_session.h $(VARS)
+		$(COMMON)/rd_mka_status.h $(COMMON)/rd_eap_session.h \
+		$(COMMON)/rd_macsec_cipher.h $(VARS)
 	mkdir -p $(OBJ)
 	$(CC) $(HAPD_CFLAGS) -I$(HAPD) -I$(COMMON) $(NFT_CFLAGS) -c -o $@ $<
 
@@ -44,11 +45,13 @@ $(OBJ)/rd_common.o: $(COMMON)/rd_common.c $(COMMON)/rd_common.h $(VARS)
 	mkdir -p $(OBJ)
 	$(CC) $(HAPD_CFLAGS) -c -o $@ $<
 
-$(OBJ)/macsec_link.o: $(HERE)/macsec_link.c $(HERE)/macsec_link.h $(COMMON)/rd_common.h $(VARS)
+$(OBJ)/macsec_link.o: $(HERE)/macsec_link.c $(HERE)/macsec_link.h $(COMMON)/rd_common.h \
+		$(COMMON)/rd_macsec_cipher.h $(VARS)
 	mkdir -p $(OBJ)
 	$(CC) $(HAPD_CFLAGS) -I$(COMMON) -I/usr/include/libnl3 -c -o $@ $<
 
-$(OBJ)/rd_mka_status.o: $(COMMON)/rd_mka_status.c $(COMMON)/rd_mka_status.h $(VARS)
+$(OBJ)/rd_mka_status.o: $(COMMON)/rd_mka_status.c $(COMMON)/rd_mka_status.h \
+		$(COMMON)/rd_macsec_cipher.h $(VARS)
 	mkdir -p $(OBJ)
 	$(CC) $(HAPD_CFLAGS) -c -o $@ $<
 
@@ -56,8 +59,12 @@ $(OBJ)/rd_eap_session.o: $(COMMON)/rd_eap_session.c $(COMMON)/rd_eap_session.h $
 	mkdir -p $(OBJ)
 	$(CC) $(HAPD_CFLAGS) -c -o $@ $<
 
+$(OBJ)/rd_macsec_cipher.o: $(COMMON)/rd_macsec_cipher.c $(COMMON)/rd_macsec_cipher.h $(VARS)
+	mkdir -p $(OBJ)
+	$(CC) $(HAPD_CFLAGS) -I/usr/include/libnl3 -c -o $@ $<
+
 RD_OBJS = $(OBJ)/main.o $(OBJ)/macsec_link.o $(OBJ)/rd_common.o $(OBJ)/rd_mka_status.o \
-	$(OBJ)/rd_eap_session.o
+	$(OBJ)/rd_eap_session.o $(OBJ)/rd_macsec_cipher.o
 
 $(STAGE)/bin/rd-switch: $(RD_OBJS) $(HAPD_OBJ)/.built
 	mkdir -p $(dir $@)

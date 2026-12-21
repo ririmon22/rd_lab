@@ -20,6 +20,7 @@
 
 #include "macsec_link.h"
 #include "rd_common.h"
+#include "rd_macsec_cipher.h"
 
 /*============================================================================
  * Constants
@@ -112,6 +113,7 @@ int rd_macsec_link_create(const char *ifname, const char *parent_ifname)
         rtnl_link_set_name(link, ifname);
         rtnl_link_set_link(link, parent_ifindex);
         rtnl_link_macsec_set_sci(link, sci);
+        rtnl_link_macsec_set_cipher_suite(link, RD_MACSEC_CIPHER_SUITE);
         rtnl_link_macsec_set_encrypt(link, 1);
         rtnl_link_macsec_set_protect(link, 1);
         rtnl_link_macsec_set_validation_type(link, MACSEC_VALIDATE_STRICT);

@@ -67,6 +67,7 @@
 #include "macsec_link.h"
 #include "rd_common.h"
 #include "rd_eap_session.h"
+#include "rd_macsec_cipher.h"
 #include "rd_mka_status.h"
 
 /*============================================================================
@@ -131,6 +132,7 @@ struct forwarding_conditions
     bool mka_established; /**< KaY が端末を Live Peer とし、MACsec の使用を決めている */
     bool sa_enabled;      /**< 使用中の送信 SA と受信 SA が両方ある */
     bool link_up;         /**< 物理 NIC のリンクがある */
+    bool has_required_cipher; /**< KaY とカーネルの仮想 NIC の両方が GCM-AES-256 */
 };
 
 /** アクセスポート 1 つの状態。 */
@@ -540,7 +542,8 @@ static const char *format_port_target(const struct access_port *port, char *buff
 static bool is_forwarding_permitted(const struct forwarding_conditions *conditions)
 {
     return conditions->eap_authenticated && conditions->station_authorized &&
-           conditions->mka_established && conditions->sa_enabled && conditions->link_up;
+           conditions->mka_established && conditions->sa_enabled && conditions->link_up &&
+           conditions->has_required_cipher;
 }
 
 /**
@@ -553,11 +556,11 @@ static bool is_forwarding_permitted(const struct forwarding_conditions *conditio
 static const char *format_conditions(const struct forwarding_conditions *conditions, char *buffer,
                                      size_t buffer_size)
 {
-    os_snprintf(buffer, buffer_size, "eap=%s authorized=%s mka=%s sa=%s link=%s",
+    os_snprintf(buffer, buffer_size, "eap=%s authorized=%s mka=%s sa=%s link=%s aes256=%s",
                 conditions->eap_authenticated ? "yes" : "no",
                 conditions->station_authorized ? "yes" : "no",
                 conditions->mka_established ? "yes" : "no", conditions->sa_enabled ? "yes" : "no",
-                conditions->link_up ? "yes" : "no");
+                conditions->link_up ? "yes" : "no", conditions->has_required_cipher ? "yes" : "no");
     return buffer;
 }
 
@@ -1253,7 +1256,8 @@ static void synchronize_kay_with_session(struct access_port *port)
  */
 static void end_failed_session(struct access_port *port)
 {
-    const bool is_mka_ready = port->conditions.mka_established && port->conditions.sa_enabled;
+    const bool is_mka_ready = port->conditions.mka_established && port->conditions.sa_enabled &&
+                              port->conditions.has_required_cipher;
     struct os_reltime now;
 
     if (!port->conditions.station_authorized ||
@@ -1286,23 +1290,32 @@ static void update_mka_conditions(struct access_port *port)
     const struct rd_mka_status status = rd_mka_status_collect(kay);
     const bool mka_established = status.principal && status.secured && status.live_peers > 0;
     const bool sa_enabled = status.tx_sa_enabled > 0 && status.rx_sa_enabled > 0;
+    /* 暗号スイートは、設定ではなくカーネルの仮想 NIC を読んで確かめる。 */
+    const bool has_required_cipher =
+        status.has_required_cipher && rd_macsec_uses_required_cipher(port->macsec_ifname);
     char target[64];
 
     if (mka_established == port->conditions.mka_established &&
-        sa_enabled == port->conditions.sa_enabled && status.key_server == port->is_key_server)
+        sa_enabled == port->conditions.sa_enabled &&
+        has_required_cipher == port->conditions.has_required_cipher &&
+        status.key_server == port->is_key_server)
     {
         return;
     }
     port->conditions.mka_established = mka_established;
     port->conditions.sa_enabled = sa_enabled;
+    port->conditions.has_required_cipher = has_required_cipher;
     port->is_key_server = status.key_server;
-    rd_log(LOG_TAG, "port %s MKA: established=%s live_peers=%u key_server=%s tx_sa=%u rx_sa=%u",
+    rd_log(LOG_TAG,
+           "port %s MKA: established=%s live_peers=%u key_server=%s tx_sa=%u rx_sa=%u aes256=%s",
            port->ifname, mka_established ? "yes" : "no", status.live_peers,
-           status.key_server ? "yes" : "no", status.tx_sa_enabled, status.rx_sa_enabled);
+           status.key_server ? "yes" : "no", status.tx_sa_enabled, status.rx_sa_enabled,
+           has_required_cipher ? "yes" : "no");
     rd_event(LOG_TAG, "MKA/SA", format_port_target(port, target, sizeof(target)),
              mka_established && sa_enabled ? "送受信SA有効" : "未成立",
-             "live=%u key_server=%s tx_sa=%u rx_sa=%u", status.live_peers,
-             status.key_server ? "yes" : "no", status.tx_sa_enabled, status.rx_sa_enabled);
+             "live=%u key_server=%s tx_sa=%u rx_sa=%u aes256=%s", status.live_peers,
+             status.key_server ? "yes" : "no", status.tx_sa_enabled, status.rx_sa_enabled,
+             has_required_cipher ? "yes" : "no");
 }
 
 /**

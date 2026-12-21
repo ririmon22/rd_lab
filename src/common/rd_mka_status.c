@@ -11,6 +11,7 @@
 #include "pae/ieee802_1x_kay.h"
 #include "pae/ieee802_1x_kay_i.h"
 
+#include "rd_macsec_cipher.h"
 #include "rd_mka_status.h"
 
 /*============================================================================
@@ -65,6 +66,7 @@ struct rd_mka_status rd_mka_status_collect(const struct ieee802_1x_kay *kay)
         return status;
     }
     status.secured = kay->secured;
+    status.has_required_cipher = kay->macsec_csindex == RD_MACSEC_KAY_CIPHER_INDEX;
     dl_list_for_each(participant, &kay->participant_list, struct ieee802_1x_mka_participant, list)
     {
         if (!participant->principal)

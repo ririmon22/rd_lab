@@ -47,6 +47,7 @@
 
 #include "rd_common.h"
 #include "rd_eap_session.h"
+#include "rd_macsec_cipher.h"
 #include "rd_mka_status.h"
 #include "wpas_kay.h"
 
@@ -530,6 +531,21 @@ static void observe_mka_progress(void)
 }
 
 /**
+ * @brief 送受信 SA があり、暗号スイートが GCM-AES-256 かを判定する。
+ * @details 暗号スイートは、KaY の状態と、カーネルの MACsec インターフェースの両方で確かめる。
+ * @param[in] sa MKA・SA の要約。
+ * @retval true MACsec で通信できる。
+ */
+static bool is_macsec_ready(const struct rd_mka_status *sa)
+{
+    char macsec_ifname[IFNAMSIZ];
+
+    return sa->tx_sa_enabled > 0 && sa->rx_sa_enabled > 0 && sa->has_required_cipher &&
+           find_kay_macsec_interface(macsec_ifname, sizeof(macsec_ifname)) &&
+           rd_macsec_uses_required_cipher(macsec_ifname);
+}
+
+/**
  * @brief 現在の接続状態を判定する。
  * @return "disconnected"、"authenticating"、"authenticated-waiting-mka"、"sa-ready"
  *         のいずれか（試験と状態表示で使う語）。
@@ -547,7 +563,7 @@ static const char *derive_connection_state(void)
 
     struct rd_mka_status sa = collect_mka_status();
 
-    if (supplicant.kay != NULL && sa.tx_sa_enabled > 0 && sa.rx_sa_enabled > 0)
+    if (supplicant.kay != NULL && is_macsec_ready(&sa))
     {
         return "sa-ready";
     }
@@ -860,7 +876,8 @@ static void print_status(void)
     }
     if (kay != NULL)
     {
-        printf("  kay policy: protect=%s encrypt=%s validate=%s replay=%s window=%u\n",
+        printf("  kay policy: cipher=%s protect=%s encrypt=%s validate=%s replay=%s window=%u\n",
+               is_macsec_ready(&sa) ? "GCM-AES-256" : "not-ready",
                kay->macsec_protect ? "on" : "off", kay->macsec_encrypt ? "on" : "off",
                (unsigned)kay->macsec_validate < ARRAY_SIZE(validate_frames_names)
                    ? validate_frames_names[kay->macsec_validate]
@@ -1178,8 +1195,15 @@ static void check_mka_session(void)
     {
         create_mka_actor();
     }
+    if (sa.live_peers > 0 && !sa.has_required_cipher)
+    {
+        /* 設定の誤りか、Key Server の指定に KaY が従った。弱い暗号では通信しない。 */
+        rd_log(supplicant.tag, "MKA cipher suite is not GCM-AES-256; disconnecting");
+        disconnect_access_port(DISCONNECT_STOP, "暗号スイートが GCM-AES-256 でない");
+        return;
+    }
     os_get_reltime(&now);
-    if (sa.tx_sa_enabled > 0 && sa.rx_sa_enabled > 0)
+    if (is_macsec_ready(&sa))
     {
         supplicant.has_established_mka = true;
         supplicant.is_automatic_retry = false;
