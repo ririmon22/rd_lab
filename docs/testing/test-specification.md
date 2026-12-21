@@ -428,7 +428,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 検証対象機能 | MSK と Session-Id の検査、CKN の照合、認可だけでは転送しないこと |
 | 検証対象機器 | Switch、端末 A・B、RADIUS（応答を変える側） |
 | 検証対象ソフトウェア | rd-switch（`read_session_keying`、`start_session`、転送の条件）、KaY（端末と Switch の `ieee802_1x_kay_mkpdu_validity_check` など） |
-| 根拠 | 【規格】EAP-Key-Name は RFC 7268 2.2。CAK・CKN による参加者の認証は IEEE 802.1X の MKA（条項は未照合）。【OSS】CKN が違う MKPDU を、ICV の検証の前に捨てるのは実装の順序。CKN も MSK から導出するので、CAK だけが違う条件はこの方法では作れない（ICV の検証は、偽造した MKPDU を入れる自動試験 SM-13 で見る） |
+| 根拠 | 【規格】EAP-Key-Name は RFC 7268 2.2。CAK・CKN による参加者の認証は IEEE 802.1X の MKA（条項は未照合）。【OSS】CKN が違う MKPDU を、ICV の検証の前に捨てるのは実装の順序。CKN も MSK から導出するので、CAK だけが違う条件はこの方法では作れない（CKN が正しく ICV だけが違う MKPDU の拒否は、32 件でも自動試験でも切り分けていない） |
 | 事前条件 | A は正規の応答で接続済み。B は終了してある |
 | 試験シナリオ | K1: B への応答の MSK が別の値（CAK と CKN の両方が違う）。K2: B への応答の Session-Id が別の値（CKN だけが違う）。K3: B への応答に EAP-Key-Name がない。対照: 正規の応答 |
 | 試験操作 | RADIUS を変種の raddb で起動し直し、B を接続して 60 秒待つ |
