@@ -1214,9 +1214,13 @@ static void check_mka_session(void)
     {
         create_mka_actor();
     }
-    if (sa.live_peers > 0 && !sa.has_required_cipher)
+    if (supplicant.kay != NULL && supplicant.kay->kay != NULL && !sa.has_required_cipher)
     {
-        /* 設定の誤りか、Key Server の指定に KaY が従った。弱い暗号では通信しない。 */
+        /*
+         * 設定の誤りか、Key Server の指定に KaY が従った。弱い暗号では通信しない。設定の誤りは
+         * 対向を待たずに調べる。SAK を受け取ると KaY の値が Key Server の指定に変わり、
+         * MACsec インターフェースだけが設定の暗号スイートのまま残るため。
+         */
         rd_log(supplicant.tag, "MKA cipher suite is not GCM-AES-256; disconnecting");
         disconnect_access_port(DISCONNECT_STOP, "暗号スイートが GCM-AES-256 でない");
         return;
