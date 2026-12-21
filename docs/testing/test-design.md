@@ -2,11 +2,11 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | 3.0（2026-12-21）。端末と Switch の間の MACsec、EAP-TLS の MSK から導出する鍵、GCM-AES-256 の構成に合わせて、境界・要求・リスク・障害検知を見直した。32 件の ID は変えていない（2.0 は端末間 MACsec の構成） |
+| 版 | 4.0（2026-12-21）。EAP-TEAP とアテステーションの要求（REQ-ATT）、脅威・リスク、評価目的を足した。3.0 は、端末と Switch の間の MACsec、EAP-TLS の MSK から導出する鍵、GCM-AES-256 の構成に合わせて、境界・要求・リスク・障害検知を見直した。32 件の ID は変えていない（2.0 は端末間 MACsec の構成） |
 | 評価対象 | `feature/switch-terminated-macsec` の実装（製品コードは `622b4a2`）。`main`（端末間 MACsec）と `feature/tpm-attestation` の内容は含めない |
 | 準拠する規約 | [AI_TEST_DESIGN_GUIDELINES.md](../../AI_TEST_DESIGN_GUIDELINES.md)（試験の設計と評価）、[AI_CODING_GUIDELINES.md](../../AI_CODING_GUIDELINES.md)（試験コードを作るとき） |
 | 段階 | 試験の分析と設計。試験の結果はここに書かない。10 章の時間は、名前空間での実測（各 1 回。判定ではない） |
-| 関連文書 | [試験仕様書](test-specification.md)（32 件）、[試験実施手順書](netns-test-procedure.md)、[性能試験計画書](performance-plan.md)、[トレーサビリティ表](traceability.md)、[基本設計書](../basic-design.md)、[詳細設計書](../detailed-design.md)、[過去の検査結果](../test-results.md)（旧体系） |
+| 関連文書 | [試験仕様書](test-specification.md)（36 件）、[試験実施手順書](netns-test-procedure.md)、[性能試験計画書](performance-plan.md)、[トレーサビリティ表](traceability.md)、[基本設計書](../basic-design.md)、[詳細設計書](../detailed-design.md)、[過去の検査結果](../test-results.md)（旧体系） |
 
 この文書は、利用目的と要求から、保証したい特性、リスク、評価の観点を導き、試験のモデルと技法を決める。障害を誰が・どうやって検知するかは [10 章](#10-異常検知の仕組みと障害検知マトリクス)、実装の制限は [11 章](#11-現行実装の制限事項と追加設計候補)、名前空間と実機の違いは [12 章](#12-名前空間と実機の違い)にある。
 
@@ -90,7 +90,7 @@ flowchart LR
 | ID | 環境 | 状態 | 用途と制約 |
 | --- | --- | --- | --- |
 | ENV-Q（過去の結果の環境） | QEMU/KVM の仮想機 4 台（スクリプトはタグ `baseline-v0.2.3` の `tests/qemu4/`。端末 A・B、Linux Switch、RADIUS。各 1 vCPU・700 MB、Ubuntu 24.04.5、カーネル 6.8.0-147、virtio NIC、MACsec の offload なし。ケーブル1〜3 は QEMU の socket ネットワーク（点対点の L2）。時刻は chrony） | 利用可能 | 機能・セキュリティ・回復性の予備評価と、時間特性の相対比較。物理 NIC、ケーブル、ドライバ、商用 Switch は評価できない。性能値はこの環境の値で、実機の絶対性能ではない |
-| **ENV-N（主な環境）** | Ubuntu 24.04 の 1 台の中の 4 つの名前空間（`rd-a`・`rd-b`・`rd-sw`・`rd-r`）と veth。カーネル 6.8 | 利用可能 | 32 件の主な対象。作れない障害と、値を使えない項目がある（[12 章](#12-名前空間と実機の違い)） |
+| **ENV-N（主な環境）** | Ubuntu 24.04 の 1 台の中の 4 つの名前空間（`rd-a`・`rd-b`・`rd-sw`・`rd-r`）と veth。カーネル 6.8 | 利用可能 | 36 件の主な対象。作れない障害と、値を使えない項目がある（[12 章](#12-名前空間と実機の違い)） |
 | ENV-L | 物理 Linux PC 4 台（構成 B。物理 NIC と LAN ケーブル） | 未整備 | 物理 NIC・ドライバ・リンク断を含む評価、実機の時間特性 |
 | ENV-C | Linux PC 3 台＋商用 Switch（構成 A） | 機種未定 | 合否を決める評価対象（[基本設計書](../basic-design.md)の位置づけ）。商用 Switch の機能・設定・観測手段に依存する |
 
@@ -115,7 +115,7 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 
 | ID | 要求 | 出典 | 実装 |
 | --- | --- | --- | --- |
-| REQ-FUN-001 | 端末は、接続操作を受けると、自分の証明書と秘密鍵で RADIUS と EAP-TLS（TLS 1.3）の相互認証を行い、`auth_timeout`（既定 30 秒）以内に成否を決める | BD 2・4・5.1、`auth.conf` | 実装済み |
+| REQ-FUN-001 | 端末は、接続操作を受けると、自分の証明書と秘密鍵で RADIUS と EAP-TEAP（TLS 1.2）の相互認証とアテステーションを行い、`auth_timeout`（既定 30 秒）以内に成否を決める | BD 2・4・5.1、`auth.conf` | 実装済み |
 | REQ-FUN-002 | Switch は、EAP を RADIUS へ中継し、Access-Accept を受けたポートだけを認可する。もう一方のポートの状態は変えず、相手端末の認証を待たない | BD 4・6.3・7 | 実装済み |
 | REQ-FUN-003 | Switch は、未認可のポートでも、そのポートの端末との間の認証用 EAPOL（MKA 以外の EAPOL。BD は packet type 0/1/2 を挙げる）を受け付ける。認証用 EAPOL を相手端末へは転送しない | BD 4、`port.nft`（`eapol_local`） | 実装済み |
 | REQ-FUN-004 | 端末は、自分の最終 EAP 成功を確認した後にだけ MKA を始める。認証の失敗・タイムアウトでは MKA を始めない | BD 5.1・7 | 実装済み |
@@ -138,7 +138,13 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 | REQ-SEC-004 | RADIUS は、信頼する CA への連鎖を検証できない端末証明書、有効期間外の端末証明書を拒否し、Switch はそのポートを認可しない | BD 7、TS T04 | 実装済み |
 | REQ-SEC-005 | RADIUS は、証明書の CN が登録された端末（A、B）でない、または CN が EAP Identity と一致しない端末を拒否する（なりすましの防止。rd_lab の認可規則） | BD 7、`sites-enabled/rd_lab` | 実装済み |
 | REQ-SEC-006 | 端末は、RADIUS のサーバー証明書の連鎖・有効期間・サーバー名（`radius_server_name`）を検証し、失敗したら認証を中止する | BD 7・9、`auth.conf` | 実装済み |
-| REQ-SEC-007 | EAP-TLS は TLS 1.3 だけで確立する。TLS 1.2 以下しか使えない相手とは確立しない | BD 2、`auth.conf`、`mods-enabled/eap` | 実装済み（設定） |
+| REQ-SEC-007 | TEAP の外側の TLS は、TLS 1.2 と ECDHE-ECDSA-AES256-GCM-SHA384 だけで確立する。ほかの版しか使えない相手とは確立しない | BD 2、`auth.conf`、`mods-enabled/eap` | 実装済み（設定） |
+| REQ-ATT-001 | RADIUS は、初回の認証と再認証のたびに、端末の TPM の Quote を検証し、PCR の値が登録した期待値と一致しない端末を認可しない | [仕様](../attestation-spec.md) 5 | 実装済み |
+| REQ-ATT-002 | RADIUS は、今回の nonce とトンネルに結び付かない Quote と、登録した AK の署名でない Quote を拒否する | 同 4.1・5 | 実装済み |
+| REQ-ATT-003 | RADIUS は、証明書、AK、EK の組が登録と一致する端末だけを認可する | 同 4.1・5 | 実装済み |
+| REQ-ATT-004 | アテステーションの失敗、期限切れ、情報の不足のとき、RADIUS は認可しない。原因を除けば、最初からやり直して接続できる | 同 6 | 実装済み |
+| REQ-ATT-005 | RADIUS は、証明書の検証、認可規則、アテステーション、Crypto-Binding、TEAP の Result がすべて成功したときだけ Access-Accept を返す。セッション再開で省かない | 同 5.1 | 実装済み |
+| REQ-ATT-006 | Switch と端末は、Access-Accept の前にポートを開けず、MKA も始めない | 同 5.1、BD 6 | 実装済み |
 | REQ-SEC-008 | 認可されていても、鍵素材（MSK、Session-Id）がない・不正な端末や、CAK/CKN が一致しない端末とは SA を作らず、データを転送しない。事前共有鍵などに切り替えない | BD 7・9 | 実装済み |
 | REQ-SEC-009 | 端末と Switch の間の MACsec データフレームは、GCM-AES-256 で暗号化して送る（SecTAG の E=1・C=1。回線上でペイロードが読めない）。GCM-AES-128 では通信しない | BD 4・9、`kay.conf` | 実装済み |
 | REQ-SEC-010 | 受信側（Switch と端末）は、改変された MACsec データフレームを破棄し、上位層に渡さない（`validate strict`） | BD 9、`kay.conf` | 実装済み |
@@ -180,10 +186,11 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 | IEEE 802.1AE（MACsec） | 既存文書は IEEE 802.1AE-2018 を参照。カーネルの準拠範囲は未確認 | 端末 A/B と Switch の Linux カーネル MACsec | 暗号スイートは GCM-AES-256（`macsec_csindex=1`、ICV 16 バイト。4 つの端点の `ip macsec show` で確認）。XPN は使わない。`macsec_policy=1`、`macsec_integ_only=0`、`macsec_replay_protect=1`、`macsec_replay_window=0`、受信検証 strict |
 | IEEE 802.1AR（DevID） | — | 採用していない | 端末証明書はラボ CA が発行する EC P-256 の証明書で、IDevID/LDevID としての要件（TPM などによる鍵保護、製造者の発行など）は満たす設計ではない（BD 9）。N/A |
 | EAP（RFC 3748） | RFC 3748 | Supplicant・Authenticator（pass-through）・サーバー | EAP-Request/Response、Success/Failure |
-| EAP-TLS（RFC 5216）と TLS 1.3 での EAP-TLS（RFC 9190） | RFC 5216、RFC 9190 | 端末と RADIUS の相互認証 | `tls_min_version`・`tls_max_version` = 1.3（RADIUS）、端末は TLS 1.0〜1.2 を無効化。セッションチケット・セッションキャッシュは無効（再開なし） |
-| TLS 1.3（RFC 8446） | RFC 8446 | EAP-TLS の中の TLS | 暗号スイートは OpenSSL の既定（固定していない。OI-15） |
+| TEAP（RFC 9930） | RFC 9930 | 端末と RADIUS の相互認証、内側のアテステーション、鍵 | 両端の OSS の TEAP（版 1）。自作の内側方式は EAP Type 255 で、TEAP の標準には含まれない。セッションチケット・セッションキャッシュは無効（再開なし） |
+| TPM 2.0 Library | 版は未確認（tpm2-tss 4.0 系・swtpm の実装による） | Quote、PCR、資格情報 | 構造は libtss2-mu、コマンドは libtss2-esys に任せる |
+| TLS 1.2（RFC 5246）、Extended Master Secret（RFC 7627）、exporter（RFC 5705） | 左のとおり | TEAP の外側の TLS、トンネル固有の値 | `tls_min_version`・`tls_max_version` = 1.2、暗号スイートは 1 つに固定。EMS がなければ拒否する |
 | 証明書（RFC 5280） | RFC 5280 | 端末・サーバー証明書の検証 | 連鎖と有効期間の検証は OpenSSL による。失効確認（CRL・OCSP）は設定していない |
-| EAP-Key-Name（RFC 7268 2.2）、EAP の鍵の扱い（RFC 5247） | RFC 7268、RFC 5247 | RADIUS から Switch への EAP Session-Id の受け渡し | hostapd が空の EAP-Key-Name で要求し、FreeRADIUS が Access-Accept に 65 バイトの Session-Id を入れる。EMSK は送らない |
+| EAP-Key-Name（RFC 7268 2.2）、EAP の鍵の扱い（RFC 5247） | RFC 7268、RFC 5247 | RADIUS から Switch への EAP Session-Id の受け渡し | hostapd が空の EAP-Key-Name で要求し、FreeRADIUS が Access-Accept に 13 バイトの Session-Id を入れる（自作の `rlm_rd_teap`。OSS の値は TLS 1.2 の TEAP では正しくない）。EMSK は送らない |
 | RADIUS（RFC 2865）、RADIUS の EAP 対応（RFC 3579）、802.1X での RADIUS 利用（RFC 3580） | RFC 2865、RFC 3579、RFC 3580 | Switch（NAS）と RADIUS の間 | UDP 1812。`require_message_authenticator = yes`。Session-Timeout を返さない。アカウンティングなし。RADIUS/TLS は使わない |
 
 ### 5.2 規格要求の扱い
@@ -239,6 +246,10 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 | THR-16 | RADIUS の要求・応答を偽造・改変する（共有秘密なし、Message-Authenticator なし） | AST-02 | RADIUS 回線（信頼する境界だが、設定で防ぐ） |
 | THR-17 | 秘密の値がログ・証跡・配布物・Git に漏れる、または他の利用者が秘密ファイルを読む | AST-03〜06 | 端末・Switch・RADIUS の内部 |
 | THR-18 | 正規の資格情報を持つ端末が乗っ取られ、改変されたソフトウェアや弱い MACsec 設定で接続する | AST-01、02 | 端末内部 |
+| THR-25 | 起動の構成（ファームウェア、ブートローダー、セキュアブート）を変えた端末で接続する、または変えたことを偽る | AST-01、02 | 端末内部 |
+| THR-26 | 別の端末の TPM・Quote、古い Quote、別の接続の Quote を使って、合格したように見せる | AST-02 | 端末内部、アクセス回線 |
+| THR-27 | アテステーションを途中で止めて、認可を得る、または復帰できなくする | AST-02、08 | アクセス回線、端末内部 |
+| THR-28 | アテステーションを省く（証明書だけの認証、再開、内側方式の迂回） | AST-02 | アクセス回線 |
 | THR-19 | 接続中の CAK が、端末・Switch のメモリーや RADIUS 回線から漏れ、別の機器が MKA に参加する | AST-01、05 | 端末・Switch の内部、RADIUS 回線 |
 | THR-20 | 失効すべき証明書で接続する | AST-02 | — |
 | THR-21 | 接続・拒否の記録がなく、事後に誰がいつ何をしたかを追えない | AST-07 | 全体 |
@@ -269,7 +280,11 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 | RISK-15 | THR-15 障害時の fail-open | 5 | 3 | 15 | 高 | 対策あり（起動時閉、リース、代替認可なし） |
 | RISK-16 | THR-16 RADIUS の偽造 | 4 | 2 | 8 | 中 | 対策あり（設定） |
 | RISK-17 | THR-17 秘密の漏洩 | 5 | 3 | 15 | 高 | 対策あり（権限検査、ログ水準、秘密の走査）。正式な試験なし |
-| RISK-18 | THR-18 乗っ取られた正規端末 | 5 | 2 | 10 | 中（限界） | 対策なし（アテステーションは対象外）。限界の観測 |
+| RISK-18 | THR-18 乗っ取られた正規端末 | 5 | 2 | 10 | 中（限界） | 起動の部品の変化だけをアテステーションで検出する（RISK-25）。起動後の変化は対策なし。限界の観測 |
+| RISK-25 | THR-25 起動の構成の変化・偽り | 5 | 3 | 15 | 高 | 対策あり（PCR と期待値の比較、Quote の検証） |
+| RISK-26 | THR-26 TPM・Quote の流用 | 5 | 3 | 15 | 高 | 対策あり（nonce、トンネルの値、AK と EK の確認）。EK が本物の TPM のものかは確かめない |
+| RISK-27 | THR-27 アテステーションの中断 | 4 | 3 | 12 | 中 | 対策あり（期限、状態を引き継がない） |
+| RISK-28 | THR-28 アテステーションの省略 | 5 | 3 | 15 | 高 | 対策あり（最終判定、再開なし、Crypto-Binding） |
 | RISK-19 | THR-19 接続中の CAK の漏洩 | 5 | 1 | 5 | 低（限界） | 長期の事前共有鍵がなくなり、漏れても 1 つの接続に限られる。終わった接続の鍵は消去する。RADIUS 回線の盗聴と共有秘密の漏洩が重なる場合は対策なし |
 | RISK-20 | THR-20 失効した証明書 | 4 | 2 | 8 | 中（限界） | 対策なし（CRL・OCSP なし）。限界 |
 | RISK-21 | THR-21 追跡不能 | 3 | 3 | 9 | 中 | 対策あり（事象ログ）。正式な試験なし |
@@ -284,8 +299,8 @@ RISK-18〜20 と RISK-23 は、対策がないことが分かっている限界�
 | 資産 | 脅威 | 境界 | セキュリティ要求 | 対策機構 | 試験 | 証拠 |
 | --- | --- | --- | --- | --- | --- | --- |
 | AST-01、02 | THR-01 | アクセス回線 | REQ-SEC-001、REQ-FUN-003 | `port.nft`（入口の既定 drop、`forward_ports` の仮想 NIC の間だけ転送）、`is_forwarding_permitted` の 6 条件 | TC-SEC-001 | Switch の入出力カウンタ差分、ポート別捕捉、受信端末の捕捉（マーカー 0 件） |
-| AST-02 | THR-02 | アクセス回線 | REQ-SEC-004 | FreeRADIUS の EAP-TLS（OpenSSL の連鎖・期限検証） | TC-SEC-004 | `decisions.log` の reject 理由、ポートの認可の時系列、端末の事象ログ |
-| AST-02 | THR-03 | アクセス回線 | REQ-SEC-005 | `check-eap-tls` の認可規則 | TC-SEC-005 | `authz` 行（拒否と理由）、ポートの認可の時系列 |
+| AST-02 | THR-02 | アクセス回線 | REQ-SEC-004 | FreeRADIUS の EAP-TEAP（OpenSSL の連鎖・期限検証） | TC-SEC-004 | `decisions.log` の reject 理由、ポートの認可の時系列、端末の事象ログ |
+| AST-02 | THR-03 | アクセス回線 | REQ-SEC-005 | `rd-inner` の認可規則 | TC-SEC-005 | `authz` 行（拒否と理由）、ポートの認可の時系列 |
 | AST-03、02 | THR-04 | アクセス回線 | REQ-SEC-006 | wpa_supplicant の `ca_cert`、`domain_match` | TC-SEC-006 | 端末の事象ログ（証明書検証の失敗、送信した TLS アラート）、RADIUS の reject 理由 |
 | AST-02、03 | THR-05 | アクセス回線 | REQ-SEC-007 | `tls_min_version`/`tls_max_version`、`phase1` の TLS 無効化 | TC-SEC-007 | ハンドシェイクの捕捉（バージョン）、reject 理由 |
 | AST-01、05 | THR-06 | アクセス回線 | REQ-SEC-008 | `read_session_keying`、MKPDU の ICV、CKN の照合 | TC-SEC-008 | 端末と Switch の live peer 数と SA 数、OSS ログの ICV 不一致件数、`forward_ports` の時系列 |
@@ -300,6 +315,10 @@ RISK-18〜20 と RISK-23 は、対策がないことが分かっている限界�
 | AST-02 | THR-15 | Switch | REQ-SEC-014、REQ-REL-001 | 起動時閉、リース、正常終了時の全閉、代替認可なし | TC-REL-001、TC-REL-003、TC-REL-004 | `forward_ports` の時系列、注入フレームの出力 |
 | AST-02 | THR-16 | RADIUS 回線 | REQ-SEC-013 | `clients.conf`（NAS アドレス、共有秘密、Message-Authenticator 必須） | TC-SEC-013 | RADIUS のログ（破棄の理由）、応答の有無の捕捉 |
 | AST-03〜06 | THR-17 | 各機の内部 | REQ-SEC-015（この体系では評価しない） | 権限検査、MSG_INFO、memfd、`rd_secure_wipe`、秘密の走査 | 対象外（証跡の走査だけを共通の後処理で行う） | 走査の件数、権限違反時の起動ログ |
+| AST-01、02 | THR-25 | 端末内部 | REQ-ATT-001 | `attest_verifier.c` の PCR の検査 | TC-ATT-001 | アテステーションの行（理由）、`forward_ports` |
+| AST-02 | THR-26 | 端末内部、アクセス回線 | REQ-ATT-002・003 | nonce・トンネルの値・AK の検査、MakeCredential | TC-ATT-001、TC-ATT-002 | 同上、端末の TPM のエラー |
+| AST-02、08 | THR-27 | アクセス回線、端末内部 | REQ-ATT-004 | 期限、トンネルごとの状態 | TC-ATT-003 | 同上、復旧後の接続 |
+| AST-02 | THR-28 | アクセス回線 | REQ-ATT-005・006 | `mod_post_auth`、`cache { enable = no }`、Crypto-Binding | TC-ATT-004 | CHALLENGE と Accept の数、時刻の順序 |
 | AST-01、02 | THR-18 | 端末内部 | （要求なし。限界） | なし | TC-SEC-016 | ST ごとの受理・設定の観測 |
 | AST-01、05 | THR-19 | 端末内部 | （要求なし。限界） | なし | TC-SEC-015、TC-SEC-008（鍵の一致が条件であることを示す） | — |
 | AST-02 | THR-20 | — | （要求なし。限界） | なし | 試験しない（機能がない。15 章 OI-08） | — |
@@ -339,6 +358,8 @@ RISK-18〜20 と RISK-23 は、対策がないことが分かっている限界�
 | OBJ-SEC-04 | G-03、REQ-SEC-009〜012 | RISK-07〜10 | 盗聴・改変・再送・古い鍵のフレームが受け入れられない | フォールト注入 | 高 | TC-SEC-009〜012 |
 | OBJ-SEC-05 | G-02、REQ-SEC-001・002 | RISK-12・13 | フィルタの迂回と便乗の可否 | エラー推測 | 高 | TC-SEC-014・015 |
 | OBJ-SEC-06 | REQ-SEC-013 | RISK-16 | 偽造した RADIUS 要求を受け入れない | 同値分割 | 中 | TC-SEC-013 |
+| OBJ-ATT-01 | G-02、REQ-ATT-001〜003 | RISK-25・26 | 構成の違う端末と、偽った・流用した証拠を拒否する | 同値分割、フォールト注入 | 高 | TC-ATT-001・002 |
+| OBJ-ATT-02 | G-02・G-04、REQ-ATT-004〜006 | RISK-25・27・28 | 条件がすべてそろうまで認可も MKA も始まらない | デシジョンテーブル、状態遷移 | 高 | TC-ATT-003・004 |
 | OBJ-SEC-09 | — | RISK-18 | 端末の状態が評価されない限界 | 観測 | 中 | TC-SEC-016 |
 | OBJ-REL-01 | G-04、REQ-REL-001・002、REQ-SEC-014 | RISK-15 | RADIUS 障害時に新規は閉、既存は継続 | フォールト注入 | 高 | TC-REL-001 |
 | OBJ-REL-02 | G-04、REQ-REL-003 | RISK-22 | RADIUS の復旧後に戻る | フォールト注入 | 高 | TC-REL-002 |
@@ -360,7 +381,7 @@ RISK-18〜20 と RISK-23 は、対策がないことが分かっている限界�
 | M2 | 端末の 4 状態 × メニュー操作・タイムアウト | 全セル（手順書の表） | TC-FUN-005 |
 | M3 | 転送の決定表: 両ポートの認可 × フレームの種別（認証 EAPOL、MKA、MACsec、平文、タグ付き、その他） | 全組み合わせ | TC-SEC-001〜003・014 |
 | M4 | 認証の同値クラス: 証明書の発行者・期間・CN、サーバー証明書、TLS 版 | 無効クラスを 1 つずつ、対照を 1 回 | TC-SEC-004〜007 |
-| M5 | アクセス判定の決定表: EAP-TLS の結果 × 鍵素材の有無と CAK/CKN の一致 × 相手ポートの状態 | 到達できる列の全部 | TC-SEC-004〜008 |
+| M5 | アクセス判定の決定表: EAP の結果 × 鍵素材の有無と CAK/CKN の一致 × 相手ポートの状態 | 到達できる列の全部 | TC-SEC-004〜008 |
 | M6 | MACsec 受信のフレーム分類: 正常、本体改変、ICV 改変、再提示、退役した AN、未知の SCI、平文 | 各クラス 1 件以上と対照 | TC-SEC-009〜012 |
 | M7 | 障害の表: 故障する機器 × 止まり方（終了、固まる、リンク断、一部のフレームだけの欠落、片方向）× 時点 | [10.3](#103-障害検知マトリクス) の 17 行を全部 | TC-REL-001〜005、TC-PRF-004 |
 | M8 | 開通・鍵更新・復旧のイベント列 | [性能試験計画書](performance-plan.md)の区間を全部 | TC-PRF-001〜004 |
@@ -556,7 +577,8 @@ RISK-18〜20 と RISK-23 は、対策がないことが分かっている限界�
 | OI-11 | CPU・メモリは対象外 | リークは、残りものの数でだけ見る | 利用者の指示による |
 | OI-13 | サービス妨害への耐性は対象外 | — | 責任者の承認 |
 | OI-14 | （解決）Switch の再起動の後、端末は自動で再認証する。RADIUS の停止中に切れた端末は、RADIUS が戻るまで復帰しないことを許すか | 停止中の可用性 | 責任者 |
-| OI-15 | TLS 1.3 の暗号スイートを固定するか（いまは OpenSSL の既定） | 観測もしない | 責任者 |
+| OI-15 | 解決済み: TLS 1.2 の暗号スイートを ECDHE-ECDSA-AES256-GCM-SHA384 に固定した | — | — |
+| OI-16 | 物理 TPM での評価の方法（EK 証明書の確認、PCR の期待値の決め方、改変した証拠の作り方） | swtpm で手順と判定だけを確かめる | 責任者 |
 | OI-16 | 1 つのポートに複数の機器をつなぐことを禁止するか | 2 台目は使えないが、使用中の端末の通信が途切れうる（L-13） | 責任者 |
 | OI-17 | 合格基準の承認者 | 未定 | 責任者 |
 | OI-18 | 検知・復旧の制限事項（11 章の L-02〜L-14）のどれを設計に足すか | 障害時の動作が変わる | 責任者 |

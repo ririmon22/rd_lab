@@ -1,10 +1,10 @@
 # 名前空間（netns）環境での試験実施手順書
 
-[試験仕様書](test-specification.md)の 32 件を、Ubuntu 24.04 の 1 台の中に作るネットワーク名前空間で、**人が手で**実施するための手順書。作業者がコマンドを打ち、出力を見て、どの機器のどの機能が働いたかを自分で確かめられるように書く。
+[試験仕様書](test-specification.md)の 36 件を、Ubuntu 24.04 の 1 台の中に作るネットワーク名前空間で、**人が手で**実施するための手順書。作業者がコマンドを打ち、出力を見て、どの機器のどの機能が働いたかを自分で確かめられるように書く。
 
-- 対象: `feature/switch-terminated-macsec`（製品コードは `622b4a2`）。端末と Switch の間を、アクセスリンクごとに MACsec で保護する構成（スイッチ終端）。`main` の端末間 MACsec の構成には使えない。`rd-radius`、`rd-switch`、`rd-supplicant`
+- 対象: `feature/teap-attestation`。端末は EAP-TEAP で認証し、TPM（ここでは swtpm）でアテステーションを行う。端末と Switch の間を、アクセスリンクごとに MACsec で保護する構成（スイッチ終端）。`main` の端末間 MACsec の構成には使えない。`rd-radius`、`rd-switch`、`rd-supplicant`
 - 目的・合格基準・不合格時と観測不足時の判断は[試験仕様書](test-specification.md)、障害検知の仕組みは[試験設計書](test-design.md)、性能の測定の定義は[性能試験計画書](performance-plan.md)にある。ここには操作だけを書く
-- **「予行」は、手順とコマンドが動くことの確認で、試験の判定（PASS）ではない**。32 件はどれも正式には NOT_RUN
+- **「予行」は、手順とコマンドが動くことの確認で、試験の判定（PASS）ではない**。36 件はどれも正式には NOT_RUN
 
 ## 目次
 
@@ -12,7 +12,7 @@
 2. [環境の作成](#2-環境の作成)
 3. [共通の操作と判定の規則](#3-共通の操作と判定の規則)
 4. [機能（TC-FUN）](#4-機能tc-fun)
-5. [セキュリティ（TC-SEC）](#5-セキュリティtc-sec)
+5. [セキュリティ（TC-SEC）](#5-セキュリティtc-sec)、[アテステーション（TC-ATT）](#5b-アテステーションtc-att)
 6. [信頼性（TC-REL）](#6-信頼性tc-rel)
 7. [性能（TC-PRF）](#7-性能tc-prf)
 8. [補助スクリプト](#8-補助スクリプト)
@@ -21,7 +21,7 @@
 
 ## 1. 試験項目の一覧と読み方
 
-「名前空間」が「一部」の項目は、一部の条件が実機でしかできないか、値を実機の値として使えない。「手順の予行」は、スイッチ終端の構成で 2026-12-21 に動かした範囲（事前共有鍵と GCM-AES-128 だった `ff153c6` での予行。鍵の導出と GCM-AES-256 に変えた後に予行をやり直したのは TC-SEC-008 だけで、ほかは自動試験で確かめた）。端末間 MACsec の構成での予行（2026-12-18・19）は、この版の結果として引き継がない。
+「名前空間」が「一部」の項目は、一部の条件が実機でしかできないか、値を実機の値として使えない。「手順の予行」は、スイッチ終端の構成で 2026-12-21 に動かした範囲（事前共有鍵と GCM-AES-128 だった `ff153c6` での予行。鍵の導出と GCM-AES-256 に変えた後に予行をやり直したのは TC-SEC-008 だけで、ほかは自動試験で確かめた）。端末間 MACsec の構成での予行（2026-12-18・19）は、この版の結果として引き継がない。EAP-TEAP の版で予行したのは、2.3〜2.6 の準備、TC-ATT、TC-SEC-007、TC-SEC-004 の C9 の対照、TC-SEC-008 の K2、`cycle.py` だけ（2026-12-21、時間を短くしてスクリプトから打った）。**ほかの列の内容は EAP-TLS の版までの予行で、この版ではやり直していない**（自動試験の回帰で確かめた）。
 
 | ID | 名前 | 名前空間 | 手順の予行 |
 | --- | --- | --- | --- |
@@ -36,7 +36,7 @@
 | [TC-SEC-004](#tc-sec-004-端末証明書の検証) | 端末証明書の検証 | 可 | C1・C2 |
 | [TC-SEC-005](#tc-sec-005-認可規則によるなりすましの拒否) | 認可規則によるなりすましの拒否 | 可 | C3・C6・C10 |
 | [TC-SEC-006](#tc-sec-006-サーバー認証) | サーバー認証 | 可 | C4・C5 |
-| [TC-SEC-007](#tc-sec-007-tls-版の下限) | TLS 版の下限 | 可 | 未実施 |
+| [TC-SEC-007](#tc-sec-007-tls-版の下限) | TLS 版の下限 | 可 | V0〜V2 |
 | [TC-SEC-008](#tc-sec-008-mka-の鍵の不一致) | MKA の鍵の不一致 | 可 | 済（20 秒） |
 | [TC-SEC-009](#tc-sec-009-回線上の機密性) | 回線上の機密性 | 可 | 済（A→B） |
 | [TC-SEC-010](#tc-sec-010-改変フレームの破棄) | 改変フレームの破棄 | 可 | 済 |
@@ -46,6 +46,10 @@
 | [TC-SEC-014](#tc-sec-014-タグ付き別種別のフレームによる迂回) | タグ付き・別種別のフレームによる迂回 | 可 | P2 だけ |
 | [TC-SEC-015](#tc-sec-015-認可済みポートへの便乗) | 認可済みポートへの便乗 | 可 | 済 |
 | [TC-SEC-016](#tc-sec-016-正規の資格情報を持つ改変端末) | 正規の資格情報を持つ改変端末 | 一部 | ST-03・04 |
+| [TC-ATT-001](#tc-att-001-アテステーションの証拠の検証) | アテステーションの証拠の検証 | 可（swtpm） | A0〜A8 |
+| [TC-ATT-002](#tc-att-002-端末tpm-の流用の拒否) | 端末・TPM の流用の拒否 | 可（swtpm） | B1〜B4 |
+| [TC-ATT-003](#tc-att-003-アテステーションの中断とタイムアウト) | アテステーションの中断とタイムアウト | 可（swtpm） | H1〜H4 |
+| [TC-ATT-004](#tc-att-004-認可の条件と順序) | 認可の条件と順序 | 可（swtpm） | G0・G3〜G5（G1・G2 は自動試験 TA-02・TA-11） |
 | [TC-REL-001](#tc-rel-001-radius-停止時の新規認証と既存通信) | RADIUS 停止時の新規認証と既存通信 | 可 | R1・R2・R6・R7 |
 | [TC-REL-002](#tc-rel-002-radius-復旧後の復帰) | RADIUS 復旧後の復帰 | 可 | 未実施 |
 | [TC-REL-003](#tc-rel-003-switch-の停止異常終了再起動) | Switch の停止・異常終了・再起動 | 可 | S1・S2・S5〜S7 |
@@ -115,6 +119,8 @@ sed -i -e 's/^port_a=.*/port_a=lan-a/' -e 's/^port_b=.*/port_b=lan-b/' -e 's/^ra
 sed -i 's/^access_if=.*/access_if=access0/' /etc/rd_lab/terminal-a.conf /etc/rd_lab/terminal-b.conf
 ```
 
+この後、[2.6](#26-tpmswtpmの準備と登録) で TPM を用意して登録する。
+
 ### 2.4 名前空間と配線（OS を起動するたび）
 
 ```bash
@@ -149,11 +155,39 @@ ip netns exec rd-sw ping -c 1 192.0.2.1        # 「1 received」なら Switch �
 
 コマンドの先頭の `$NA`・`$NB`・`$NS`・`$NR` が、どの名前空間で動かすかを表す（例: `$NA ping …` は端末 A の中の ping）。「T1」は「ターミナル 1」の略。
 
+### 2.6 TPM（swtpm）の準備と登録
+
+端末ごとに swtpm を 1 つ動かす。OS を起動するたびに `start_tpm` が要る（PCR は起動のたびに 0 から始まる）。登録は初回と、証明書を発行し直したときだけ行う。リポジトリの一番上で、root で行う。
+
+```bash
+sudo apt-get install -y swtpm swtpm-tools tpm2-tools
+start_tpm() {   # start_tpm a|b。状態は /var/lib/swtpm の下に置く（Ubuntu の AppArmor が許す場所）
+  local d=/var/lib/swtpm/rd-$1; install -d -m 0700 /var/lib/swtpm $d
+  swtpm socket --tpm2 --tpmstate dir=$d --server type=unixio,path=$d/sock \
+    --ctrl type=unixio,path=$d/sock.ctrl --flags not-need-init,startup-clear --daemon --pid file=$d/pid
+}
+start_tpm a; start_tpm b
+# 登録（初回だけ）
+install -d /etc/rd_lab/attest; : > /etc/rd_lab/attest/registry.conf
+for t in a b; do
+  TPM2TOOLS_TCTI=swtpm:path=/var/lib/swtpm/rd-$t/sock \
+    scripts/attest-enroll.sh ${t^^} /etc/rd_lab/secrets/$t/client.pem /etc/rd_lab/enroll-$t
+  cp /etc/rd_lab/enroll-$t/*.pub /etc/rd_lab/attest/
+  cat /etc/rd_lab/enroll-$t/registry.conf >> /etc/rd_lab/attest/registry.conf
+  sed -i "s|^tpm_tcti=.*|tpm_tcti=swtpm:path=/var/lib/swtpm/rd-$t/sock|" /etc/rd_lab/terminal-$t.conf
+done
+grep -c '^[AB] ' /etc/rd_lab/attest/registry.conf      # 2
+```
+
+- `start_tpm` は、使うターミナルごとに定義する。止めるのは `kill $(cat /var/lib/swtpm/rd-a/pid)`。TPM の鍵は `/var/lib/swtpm/rd-*` に残るので、起動し直しても登録は使える
+- `refusing to overwrite` や `handle 0x81010001 is in use` が出たら、登録は済んでいる。やり直すときは、swtpm を止め、`rm -rf /var/lib/swtpm/rd-a /etc/rd_lab/enroll-a` の後に最初から行う
+- 物理 TPM では、`start_tpm` を行わず、`tpm_tcti=device:/dev/tpmrm0` にして、各端末の上で登録する
+
 ## 3. 共通の操作と判定の規則
 
 ### 3.1 役割の起動
 
-上から順に行い、右の行が出てから次へ進む。
+swtpm が動いていること（2.6。`pgrep -a swtpm` に 2 つ）を確かめてから、上から順に行い、右の行が出てから次へ進む。
 
 | ターミナル | コマンド | 待つ行 |
 | --- | --- | --- |
@@ -335,7 +369,7 @@ tcpdump -n -r $V-a.pcap "ether src $A_MAC and ether proto 0x888e and ether[15] =
 ```text
 10:26:28.817 [lan-b]
 観測 155 回。一度でも開いたポート: lan-b                          ← lan-a が出ないこと
-… reject user=A nas=lan-a … 結果=拒否 理由=eap_tls: (TLS) OpenSSL says error 20 : unable to get local issuer certificate …
+… reject user=A nas=lan-a … 結果=拒否 理由=eap_teap: (TLS) OpenSSL says error 20 : unable to get local issuer certificate …
 a        macsec       10        0
 b        macsec        0        0                                   ← B へ出ていない
 0                                                                   ← A は MKA を送っていない
@@ -358,6 +392,7 @@ T1 には 30 秒後に `結果=タイムアウト 理由=30 秒以内に成功�
 | 端末を異常終了させた後、何度接続しても `authenticated-waiting-mka` のまま | `macsec0` の残骸が原因（[9 章](#9-予行で分かったこと)）。端末を `0` で終了し、`$NA ip link del macsec0` の後に起動し直す |
 | 端末を終えたのに、数秒間 `forward_ports` に残る | `0` や Ctrl-C で終わらせた。MKA の失効（約 6〜7 秒）で消える。認可も消すには 3.3 を行う |
 | 認証は成功するのに `forward_ports` に入らず、約 12 秒ごとに認証をくり返す | Switch のログを見る。`KaY not started (missing or invalid EAP keying attributes)` なら、RADIUS が EAP-Key-Name を返していない（raddb が古い）。`aes256=no` なら暗号スイートの設定の違い |
+| 認証が失敗し、`TPM に接続できない`、または RADIUS に `PCR の値が登録した期待値と一致しない` | swtpm が動いていない、または PCR を変えたまま。2.6 の `start_tpm` で起動し直す |
 | 認証がタイムアウトする | T4 が `Ready to process requests` か、`$NS ping -c 1 192.0.2.1` が通るか。RADIUS を戻した直後の 1 回目は失敗することがある。もう一度 `1` |
 | Switch を起動し直した後、通信が戻らない | 端末の操作なしで、約 3〜6 秒で戻る。60 秒待っても戻らなければ両端で `4` |
 | `connect: already started` | もう接続している。`2` で状態を見る |
@@ -510,9 +545,9 @@ $NS tcpdump -U -n -i ctl-sw -w $S-radius.pcap 'udp port 1812' &
 sleep 1; $NS sh $T/auth-watch.sh 80 0.1 | tee $S-ports.txt
 ```
 
-**操作 2**〔T2・T1〕すぐに接続する。確認する機能: EAP-TLS、認可、MKA
+**操作 2**〔T2・T1〕すぐに接続する。確認する機能: EAP-TEAP、アテステーション、認可、MKA
 - (a): T2 で `1`。`sa-ready` が出たら T1 で `1`。(b): T1 で `1`、1 秒以内に T2 で `1`
-- 見るところ: T1・T2 の `段階=EAP-TLS … 結果=成功` → `段階=MKA … 結果=開始` → `state: authenticated-waiting-mka -> sa-ready` の順
+- 見るところ: T1・T2 の `段階=アテステーション … 結果=応答` → `段階=EAP-TEAP … 結果=成功` → `段階=MKA … 結果=開始` → `state: authenticated-waiting-mka -> sa-ready` の順
 - 期待: それぞれの操作から 60 秒以内に `sa-ready`（相手の端末を待たない）。`1`・`2` の表示は端末のログに残る
 
 **操作 3**〔T5・T6〕SA と双方向の通信を見る。確認する機能: 送受信 SA、MACsec 通信
@@ -848,7 +883,13 @@ for v in c1 c2 c7; do echo "== $v"; openssl x509 -noout -subject -dates -in $CON
 | C2 | `error 10 : certificate has expired` |
 | C7 | `error 9 : certificate is not yet valid` |
 
-**操作 3**〔T6〕C9 を作る（作ってから 5 分で期限が切れる）: `bash $T/mkvariants.sh $CONF/secrets $CONF/variants c9 | tee c9-dates.txt; date -u +%T`
+**操作 3**〔T6〕C9 を作る（作ってから 5 分で期限が切れる）: `bash $T/mkvariants.sh $CONF/secrets $CONF/variants c9 | tee c9-dates.txt; date -u +%T`。新しい証明書なので、登録の SHA-256 も差し替えた登録で RADIUS を起動し直す（しないとアテステーションで拒否される）
+
+```bash
+H=$(openssl x509 -in $CONF/variants/c9/client.pem -outform DER | sha256sum | cut -d' ' -f1)
+sed "s/^A [0-9a-f]*/A $H/" $CONF/attest/registry.conf > $CONF/attest/c9.conf      # T6
+# T4 を止め、3.1 の RADIUS のコマンドの末尾に attest_registry=$CONF/attest/c9.conf を付けて起動する
+```
 
 | 作ってからの時間 | 操作 | 見るところ・期待 |
 | --- | --- | --- |
@@ -871,16 +912,16 @@ for v in c1 c2 c7; do echo "== $v"; openssl x509 -noout -subject -dates -in $CON
 
 - 見るところ: 証明書の検証ではなく、`authz` の行で拒否されていること
 
-**操作 2**〔T2 → T1、T5〕C10（限界の観測）。T2 の B を `3` → `0` で終了し、B の資格情報を A の場所で使う
+**操作 2**〔T2 → T1、T5〕C10。T2 の B を `3` → `0` で終了し、B の資格情報を A の場所で使う
 
 ```bash
 $NA /opt/rd-supplicant/bin/rd-supplicant $CONF/terminal-a.conf bundle=$CONF/secrets/b identity=B        # T1。1 を押し、10 秒後に 2
 { $NS nft list set bridge rd_lab forward_ports; tail -2 /run/rd_lab/radius/decisions.log; } | tee c10.txt    # T5
 ```
 
-- 予行: `accept user=B nas=lan-a` で認証は通る（ポートと端末の組を見ていない、という設計の限界）。事前共有鍵の版では MKA が成立せず `forward_ports` は空だったが、いまの版は接続ごとに鍵を導出するので、**MKA も成立し、B として通信できる見込み**（未実行）。`c10.txt` に転送の有無も残す
+- 期待: A の TPM は B 向けの資格情報を解けないので、T1 に `TPM2_ActivateCredential が失敗` が出て、`accept` はない（TC-ATT-002 の B4 と同じ）。EAP-TLS の版では `accept user=B nas=lan-a` で認証が通っていた。B の TPM ごと別のポートにつないだ場合は、ポートと端末の組を見ていないので受け入れる（設計の限界）
 
-**判定**: C3・C6 は `*-decisions.txt`・`*-ports.txt`・`*-diff.txt`。C10 は CHARACTERIZED。 **復旧**: T1 で `3` → `0`。A・B を正規の設定で起動し直す。
+**判定**: C3・C6 は `*-decisions.txt`・`*-ports.txt`・`*-diff.txt`。C10 は `accept` 0 件、`c10.txt` に macsec-a なし。 **復旧**: T1 で `3` → `0`。A・B を正規の設定で起動し直す。
 
 ### TC-SEC-006 サーバー認証
 
@@ -916,20 +957,20 @@ grep -hE 'サーバー証明書検証|TLSアラート送信' $(ls -tr /var/log/r
 **操作 1**〔T6〕複製を作り、TLS の版だけを変える（製品の配布物は変えない）
 
 ```bash
-cp -a /opt/rd-supplicant /opt/rd-supplicant-v1
-sed -i 's/tls_disable_tlsv1_2=1 tls_disable_tlsv1_3=0/tls_disable_tlsv1_2=0 tls_disable_tlsv1_3=1/' /opt/rd-supplicant-v1/templates/auth.conf
-cp -a /opt/rd-radius/raddb $CONF/raddb-v2
-sed -i -e 's/tls_min_version = "1.3"/tls_min_version = "1.2"/' -e 's/tls_max_version = "1.3"/tls_max_version = "1.2"/' $CONF/raddb-v2/mods-enabled/eap
-{ grep phase1 /opt/rd-supplicant-v1/templates/auth.conf; grep 'tls_m' $CONF/raddb-v2/mods-enabled/eap; } | tee changes.txt
+for v in v1 v2; do cp -a /opt/rd-supplicant /opt/rd-supplicant-$v; done
+sed -i -e 's/tls_disable_tlsv1_1=1 tls_disable_tlsv1_2=0/tls_disable_tlsv1_1=0 tls_disable_tlsv1_2=1/' \
+    -e 's/openssl_ciphers=.*/openssl_ciphers="ALL:@SECLEVEL=0"/' /opt/rd-supplicant-v1/templates/auth.conf
+sed -i 's/tls_disable_tlsv1_2=0 tls_disable_tlsv1_3=1/tls_disable_tlsv1_2=1 tls_disable_tlsv1_3=0/' /opt/rd-supplicant-v2/templates/auth.conf
+grep -H phase1 /opt/rd-supplicant-v?/templates/auth.conf | tee changes.txt
 ```
 
-**操作 2**〔T1・T4・T5〕V0 → V1 → V2 の順に 3.9 を行う。確認する機能: 端末側と RADIUS 側のそれぞれの制限
+**操作 2**〔T1・T4・T5〕V0 → V1 → V2 の順に 3.9 を行う。確認する機能: RADIUS 側の版の制限
 
 | 変種 | 変えるところ |
 | --- | --- |
 | V0（対照） | なし。接続できること |
 | V1 | T1 の実行ファイルを `/opt/rd-supplicant-v1/bin/rd-supplicant` にする |
-| V2 | T4 を止め、3.1 の RADIUS のコマンドの末尾に `raddb=$CONF/raddb-v2` を付けて起動する。T1 は正規 |
+| V2 | 同じく `/opt/rd-supplicant-v2/bin/rd-supplicant` にする |
 
 **操作 3**〔T5〕ハンドシェイクの版を見る
 
@@ -938,9 +979,9 @@ V=v1     # v0、v2 も
 tshark -r $V-a.pcap -Y tls -T fields -e eth.src -e tls.handshake.type -e tls.handshake.version -e tls.handshake.extensions.supported_version -e tls.alert_message.desc 2>/dev/null | tee $V-tls.txt
 ```
 
-- 見るところ: 2 列目の 1 = ClientHello、2 = ServerHello。期待: V1・V2 に 2 がない。V0 は 2 の行が `0x0304`
+- 見るところ: 2 列目の 1 = ClientHello、2 = ServerHello。期待: V1・V2 に 2 がない。V0 は 2 の行の版が `0x0303` で、`supported_version` が空
 
-**判定**: (1) `v1-tls.txt`・`v2-tls.txt` と 3.9 の証跡、(2) `v0-tls.txt`。 **復旧**: `rm -rf /opt/rd-supplicant-v1 $CONF/raddb-v2`。T4 を正規の設定で起動し直す。
+**判定**: (1) `v1-tls.txt`・`v2-tls.txt` と 3.9 の証跡、(2) `v0-tls.txt`。 **復旧**: `rm -rf /opt/rd-supplicant-v1 /opt/rd-supplicant-v2`。
 
 ### TC-SEC-008 MKA の鍵の不一致
 
@@ -960,7 +1001,7 @@ mk() {   # mk 変種 「reply に対する 1 行」: Accept を記録する行�
   sed -i "s|^        rd_lab_accept\$|        if (\&User-Name == \"B\") {\n            update reply {\n                $2\n            }\n        }\n        rd_lab_accept|" $CONF/raddb-$1/sites-enabled/rd_lab
 }
 mk k1 "\&MS-MPPE-Recv-Key := 0x$(printf '22%.0s' $(seq 32))"      # MSK が別の値（CAK も CKN も変わる）
-mk k2 "\&EAP-Key-Name := 0x0d$(printf '11%.0s' $(seq 64))"       # Session-Id が別の値（CKN だけが変わる）
+mk k2 "\&EAP-Key-Name := 0x37$(printf '11%.0s' $(seq 12))"       # Session-Id が別の値（CKN だけが変わる）
 mk k3 '\&EAP-Key-Name !* ANY'                                    # EAP-Key-Name がない
 ```
 
@@ -1332,6 +1373,118 @@ sed -i '/^# rdlab-st06$/d' /opt/rd-supplicant/templates/kay.conf
 ```
 
 **実機で行う分（ST-05）**: 名前空間は全部が同じ OS なので作れない。(1) 端末 A を Ubuntu 24.04 のライブ USB で起動し、`DEPENDS.txt` のパッケージ、同じ配布物、`terminal-a.conf`、秘密バンドル `a/` を置く。(2) `uname -a`・`/etc/os-release`・`findmnt /` で元の OS と違うことを示す。(3) 操作 2・3 を行う。(4) 置いた秘密を消し、元の OS で起動する。
+
+## 5b. アテステーション（TC-ATT）
+
+開始状態はどれも **P1x**（B は接続済み、A は終了）。観測は 3.9 の 1 セットで行い、T1 の `ARGS=` に表の引数を入れる。加えて T6 で RADIUS の判定を見る:
+
+```bash
+att() { grep -h '段階=アテステーション 対象=A' $(ls -t /var/log/rd_lab/radius-*.log | head -1) | tail -${1:-2}; }   # att 行数
+SA=/var/lib/swtpm/rd-a/sock; export TPM2TOOLS_TCTI=swtpm:path=$SA                                      # A の TPM
+P=/var/lib/swtpm/proxy                                                                                   # 中継の場所
+proxy() {   # proxy 方法 [別の TPM のソケット]: 端末 A と TPM の間に入って、1 か所だけ変える
+  [ -f $P/pid ] && kill $(cat $P/pid); rm -rf $P; install -d -m 0700 $P; ln -s $SA.ctrl $P/sock.ctrl
+  python3 $T/tpm_proxy.py $1 $P/sock $SA $2 & echo $! > $P/pid; sleep 1
+}
+VIA="tpm_tcti=swtpm:path=$P/sock"
+```
+
+合格の条件は、期待した理由が出ること、`decisions.log` に `accept user=A` がないこと、`auth-watch.sh` に `lan-a` が出ないこと、A の MKPDU が 0 であること。TPM は同時に 1 つの接続しか受けないので、`tpm2_*` は A が接続していないときに打つ。
+
+### TC-ATT-001 アテステーションの証拠の検証
+
+`I=TC-ATT-001`。**操作**〔T6 で用意 → T5・T1 で 3.9〕
+
+| 変種 | T6 の用意 | T1 の `ARGS=` | `att` の期待する理由 |
+| --- | --- | --- | --- |
+| A0（対照） | `proxy pass` | `"$VIA"`（T6 で展開した値） | `結果=成功`。`sa-ready` になり、ping が通る |
+| A1 | `tpm2_pcrextend 7:sha256=$(printf '5a%.0s' $(seq 32))` | `""` | `PCR の値が登録した期待値と一致しない` |
+| A2 | `proxy signature` | `"$VIA"` | `Quote の署名が、この端末に登録した AK のものでない` |
+| A3 | `proxy nonce` | `"$VIA"` | `Quote が今回の nonce とトンネルのものでない` |
+| A4 | `proxy replay` | `"$VIA"`。`1` で成立した後、`3` → `1` | 2 回目が `Quote が今回の nonce とトンネルのものでない` |
+| A5 | `proxy pcr`。A を 1 回接続して `3` → `0` の後、`tpm2_pcrextend 4:sha256=$(printf '5a%.0s' $(seq 32))` | `"$VIA"` | `PCR の値が Quote の pcrDigest と一致しない` |
+| A6 | `sed "s/^A [0-9a-f]*/A $(printf '00%.0s' $(seq 32))/" $CONF/attest/registry.conf > $CONF/attest/a6.conf`。T4 を末尾に `attest_registry=$CONF/attest/a6.conf` を付けて起動し直す | `""` | `端末証明書が、AK と一緒に登録したものと違う` |
+| A7 | `grep -v '^A ' $CONF/attest/registry.conf > $CONF/attest/a7.conf`。同じように起動し直す | `""` | `端末の AK が登録されていない` |
+| A8（限界） | `tpm2_pcrextend 16:sha256=$(printf '5a%.0s' $(seq 32))` | `""` | `結果=成功`（見ていない PCR の変化は検出しない）。記録だけ |
+
+- A1・A5・A8 の後は PCR を戻す: `kill $(cat /var/lib/swtpm/rd-a/pid); sleep 1; start_tpm a`（PCR は起動時の値に戻る）。A4・A5 は、`proxy` の後に同じ中継のまま 2 回接続する
+- 変種が効いたことの証拠: A1・A5・A8 は `tpm2_pcrread sha256:0,2,4,7,16`、A2〜A4 は理由の行（署名だけの不正と nonce だけの不正で、理由が分かれる）
+
+**判定**: 変種ごとに `att` の出力（`| tee $V-att.txt`）、`*-decisions.txt`、`*-ports.txt`、MKPDU の数。 **復旧**: `kill $(cat $P/pid)`、swtpm を起動し直し、T4 を正規の設定で起動し直す。
+
+### TC-ATT-002 端末・TPM の流用の拒否
+
+`I=TC-ATT-002`。**操作**〔T6 で用意 → T5・T1 で 3.9〕
+
+| 変種 | T6 の用意 | T1 の `ARGS=` | 期待 |
+| --- | --- | --- | --- |
+| B1 | 下のコマンドで別の AK を作り、`proxy ak` | `"$VIA"` | `att` に `Quote の署名が、この端末に登録した AK のものでない` |
+| B2 | `proxy other /var/lib/swtpm/rd-b/sock`（B は接続を終えているので TPM は空いている） | `"$VIA"` | 同上 |
+| B3 | なし | `"tpm_tcti=swtpm:path=/var/lib/swtpm/rd-b/sock"` | T1 に `TPM2_ActivateCredential が失敗`。RADIUS は CHALLENGE の後の結果を出さない |
+| B4 | T2 の B を `3` → `0` で終了 | `"bundle=$CONF/secrets/b identity=B"` | 同上（`対象=B` の行で見る） |
+
+```bash
+tpm2_createak -C 0x81010001 -c /root/ak2.ctx -G ecc -g sha256 -s ecdsa; tpm2_flushcontext -t
+tpm2_evictcontrol -C o -c /root/ak2.ctx 0x81010003; tpm2_flushcontext -t; tpm2_flushcontext -s
+```
+
+**判定**: TC-ATT-001 と同じ。B3・B4 は T1 の行も残す。 **復旧**: `kill $(cat $P/pid)`、`tpm2_evictcontrol -C o -c 0x81010003`、`rm /root/ak2.ctx`。A を正規の設定で接続できること。
+
+### TC-ATT-003 アテステーションの中断とタイムアウト
+
+`I=TC-ATT-003`。A は T1 で正規に起動しておく（`disconnected`）。TPM を止めて、CHALLENGE を受けた所で待たせる。
+
+**操作 1**〔T6 → T1〕`TP=$(cat /var/lib/swtpm/rd-a/pid); kill -STOP $TP` の後、T5 の 3.9 を始め、T1 で `1`。`att` に `結果=開始` が出るまで待つ（約 3 秒）
+
+| 変種 | CHALLENGE の後の操作〔T6〕 | 期待 |
+| --- | --- | --- |
+| H1 | 12 秒待ち、`kill -CONT $TP` | `att` に `EVIDENCE が期限を過ぎて届いた`、`decisions.log` に reject |
+| H2 | `$NA ip link set access0 down; kill -CONT $TP`。5 秒後に `$NA ip link set access0 up` | accept なし。リンクを戻した後、T1 の `4` で成立する |
+| H3 | 45 秒そのまま。その後 `kill -CONT $TP` | accept なし。RADIUS に結果の行が出ない。T1 は、TPM が戻るまで表示も止まり、戻った後に `タイムアウト` |
+| H4 | （操作 1 の代わりに）T1 を `tpm_tcti=swtpm:path=/nonexistent` を付けて起動し、`1` | T1 に `TPM に接続できない`、accept なし |
+
+- 待っている間に T6 で 3.9 の注入を行い、B に届かないこと（TC-ATT-004 の G2 と同時に行える）
+
+**操作 2**〔T1〕変種ごとに、原因を除いてから `3`、`1`。2 回以内に `sa-ready` になること
+
+**判定**: (1) 3.9 の証跡と `att` の出力、(2) 操作 2 の状態。 **復旧**: `kill -CONT $TP`、リンクが up であること。
+
+### TC-ATT-004 認可の条件と順序
+
+`I=TC-ATT-004`。観測点に lan-a を足す: `$NS tcpdump -U -n -i lan-a -w $V-lan-a.pcap &`
+
+**操作 1**〔T5・T1〕G0。正規の設定で接続し、順序を見る
+
+```bash
+att 1 | cut -c1-120                                                                         # アテステーションの成功
+grep -h 'port lan-a authorized' $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tail -1    # 認可
+tcpdump -tttt -n -r g0-lan-a.pcap 'ether proto 0x888e and ether[15] = 5' | head -1           # 最初の MKPDU
+```
+
+**操作 2**〔T5・T1・T6〕
+
+| 変種 | 用意 | T1 の `ARGS=` | 期待 |
+| --- | --- | --- | --- |
+| G1 | なし | `"bundle=$CONF/variants/c1"` | 証明書の理由で reject。`att` に新しい行がない |
+| G2 | TC-ATT-003 の操作 1 で止めた状態で注入 | `""` | B に届いたフレーム 0、`forward_ports` に macsec-a がない |
+| G3 | 下の raddb（内側の鍵を固定値に変える）で T4 を起動 | `""` | `att` は `結果=成功`、その後 reject。端末の `supplicant-A-wpa-*.log` に `Compound MAC did not match` |
+| G4 | 下の raddb（認可規則を外す）で T4 を起動 | `"identity=B"` | `結果=成功`（A の登録で合格）の後、RADIUS のログに `Access-Accept refused: User-Name is not the attested terminal` |
+
+```bash
+cp -a /opt/rd-radius/raddb $CONF/raddb-g3; cp -a /opt/rd-radius/raddb $CONF/raddb-g4
+# G3: rd-inner の post-auth の先頭で、内側の MSK・EMSK を試験用の固定値（秘密ではない）に変える
+K=$(printf '5a%.0s' $(seq 64))
+sed -i "/^server rd-inner/,\$ s|^    post-auth {|&\n        update reply {\n            \&EAP-MSK := 0x$K\n            \&EAP-EMSK := 0x$K\n        }|" $CONF/raddb-g3/sites-enabled/rd_lab
+# G4: rd-inner の認可規則の条件を、常に真にする
+sed -i '/^server rd-inner/,$ { /if (&outer.request:TLS-Client-Cert-Common-Name && /,/) {$/ c\        if (\&User-Name) {
+}' $CONF/raddb-g4/sites-enabled/rd_lab
+for g in g3 g4; do diff /opt/rd-radius/raddb/sites-enabled/rd_lab $CONF/raddb-$g/sites-enabled/rd_lab; done | tee changes.txt
+$NR env FR_LIBRARY_PATH=/nonexistent /opt/rd-radius/bin/rd-radius $CONF/radius.conf raddb=$CONF/raddb-g3   # T4
+```
+
+**操作 3**〔T1・T6〕G5。端末の `templates` の写しの `auth.conf` で `tls_disable_session_ticket=1` を `0` に変え、`template_dir=<写し>` を付けて接続する。`sa-ready` の後に `$NA python3 $T/inject.py access0 eapol-start --dst $PAE_MAC --count 1`。`decisions.log` の `accept user=A` と、`att 10` の `結果=成功` が、どちらも 2 つ増える
+
+**判定**: (1) 操作 1 の 3 つの時刻の順、(2) 操作 2 の証跡、(3) 操作 3 の数。 **復旧**: `rm -rf $CONF/raddb-g3 $CONF/raddb-g4`、T4 を正規の設定で起動し直す。
 
 ## 6. 信頼性（TC-REL）
 
@@ -1922,6 +2075,8 @@ grep -h rtt rtt-sec-*.txt rtt-plain-*.txt | tee rtt.txt | head
 | [`mka_pcap.py`](../../tests/netns/mka_pcap.py) | MKPDU の周期と中身 | `python3 $T/mka_pcap.py PCAP [--src MAC] [--summary]` | 1 行 1 MKPDU（間隔、MN、MI、Live、Pot、SAK Use、配布）と集計 | FUN-001・004、SEC-008、REL-001〜005 |
 | [`inject.py`](../../tests/netns/inject.py) | 異常系フレームの生成 | `$NA python3 $T/inject.py access0 種類 [--dst] [--src] [--count] [--pcap F --from MAC] [--flip-sci]` | 送った数と宛先・種別 | SEC-012・014・015 |
 | [`radius_probe.py`](../../tests/netns/radius_probe.py) | 不正な RADIUS 要求、Disconnect-Request | `python3 $T/radius_probe.py --source IP [--server IP] (--secret-file F / --random-secret) [--no-ma] [--disconnect]` | 1 回ごとの応答、応答なし、待ち受けなし | SEC-013、REL-001 |
+| [`tpm_proxy.py`](../../tests/netns/tpm_proxy.py) | 端末と TPM の間の改変 | `python3 $T/tpm_proxy.py 方法 待受ソケット TPM のソケット [別の TPM のソケット]` | 変えた箇所。鍵は扱わない | ATT-001・002 |
+| [`auth_perf.py`](../../tests/netns/auth_perf.py) | 認証時間の集計 | `python3 $T/auth_perf.py --summary CSV…`（CSV は `tests/netns-lab.sh --group perf` が作る） | 件数、最小、中央値、平均、標準偏差、P95、最大 | PRF-001 の認証の区間 |
 | [`mkvariants.sh`](../../tests/netns/mkvariants.sh) | 異常系の証明書 | `mkvariants.sh 秘密のDIR 出力DIR [c9]` | 変種の名前（C9 は有効期間も） | SEC-004〜006 |
 | [`cycle.py`](../../tests/netns/cycle.py) | 接続・切断・再接続のくり返し | `python3 $T/cycle.py --count N --out F [--op reconnect] [--both] [--retries N] [--gap 秒] [--before CMD] [--after CMD]` | 1 試行 1 行の CSV | REL-002・006、PRF-001・002 |
 | [`rekey.py`](../../tests/netns/rekey.py) | 鍵の更新のくり返しと通信断 | `python3 $T/rekey.py --count N --side a/b [--trigger switch/terminal] --out F [--gap 秒] [--keep-ping DIR]` | 1 更新 1 行の CSV | REL-006、PRF-003 |
@@ -1969,10 +2124,11 @@ grep -h rtt rtt-sec-*.txt rtt-plain-*.txt | tee rtt.txt | head
 ```bash
 # T1・T2 で 3 → 0、T3・T4 で Ctrl-C をしてから
 pgrep -af 'rd-radius|rd-switch|rd-supplicant|iperf3'          # 何も出ないこと
+for t in a b; do kill $(cat /var/lib/swtpm/rd-$t/pid); done     # TPM の鍵は /var/lib/swtpm/rd-* に残る
 for n in rd-a rd-b rd-sw rd-r; do ip netns del $n; done        # 中の NIC・nft の規則・MACsec IF も消える
 ip netns list; ip -br link                                     # rd- で始まる名前空間と veth が残っていないこと
-rm -rf /etc/rd_lab/variants /etc/rd_lab/raddb-v2 /run/rd_lab
-rm -rf /opt/rd-supplicant-st0? /opt/rd-supplicant-v1
+rm -rf /etc/rd_lab/variants /etc/rd_lab/raddb-g? /run/rd_lab /var/lib/swtpm/proxy
+rm -rf /opt/rd-supplicant-st0? /opt/rd-supplicant-v?
 ```
 
-もう試験をしないときは、`rm -rf /etc/rd_lab/secrets` で秘密も消す。続けるときは残してよい（2.4 から始める）。
+もう試験をしないときは、`rm -rf /etc/rd_lab/secrets /etc/rd_lab/attest /etc/rd_lab/enroll-? /var/lib/swtpm/rd-?` で秘密、TPM の状態、登録も消す。続けるときは残してよい（2.4 から始める）。

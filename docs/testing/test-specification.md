@@ -2,18 +2,18 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | 3.0（2026-12-21）。Switch がリンクごとに MACsec/MKA を終端する構成に合わせて、端末間 MACsec を前提とした項目を見直した（[7 章](#7-端末間-macsec-の版からの変更)）。版 2.0 は端末間 MACsec の構成用 |
-| 評価対象 | `feature/switch-terminated-macsec` ブランチの実装（製品コードは `ff153c6`） |
+| 版 | 4.0（2026-12-21）。EAP-TEAP とアテステーションの構成に合わせて TC-ATT-001〜004 を足し、TC-SEC-004・005・007 を見直した（[7.3](#73-eap-tls-の版からの変更)）。3.0 は、Switch がリンクごとに MACsec/MKA を終端する構成に合わせて、端末間 MACsec を前提とした項目を見直した（[7 章](#7-端末間-macsec-の版からの変更)）。版 2.0 は端末間 MACsec の構成用 |
+| 評価対象 | `feature/teap-attestation` ブランチの実装 |
 | 主な試験環境 | Ubuntu 24.04 の 1 台の中のネットワーク名前空間（ENV-N） |
 | 上位文書 | [試験設計書](test-design.md)（要求 REQ、リスク RISK、評価目的 OBJ、障害検知マトリクス、未確定事項 OI） |
 | 手順 | [試験実施手順書](netns-test-procedure.md)（コマンド）。性能の測定の定義は[性能試験計画書](performance-plan.md) |
-| 状態 | この体系の 32 件は**どれも正式には実施していない（NOT_RUN）**。端末間 MACsec の構成での過去の結果は、この版の合格の根拠にしない。手順の予行と `tests/netns-lab.sh` の予備確認（SM-01〜SM-15）も、試験の判定ではない |
+| 状態 | この体系の 36 件は**どれも正式には実施していない（NOT_RUN）**。端末間 MACsec の構成での過去の結果は、この版の合格の根拠にしない。手順の予行と `tests/netns-lab.sh` の予備確認（SM、P2、P3、TA）も、試験の判定ではない |
 
-この文書は「何を、どの基準で確かめるか」を決める。コマンドは書かない。正式な試験項目は、下の 32 件だけである。確認のパターンが複数あるときは、ID を増やさず、サブケース（C1、R2、K3 など）で分ける。
+この文書は「何を、どの基準で確かめるか」を決める。コマンドは書かない。正式な試験項目は、下の 36 件だけである。確認のパターンが複数あるときは、ID を増やさず、サブケース（C1、R2、K3 など）で分ける。
 
 ## 1. 試験項目の一覧
 
-機能 5、セキュリティ 16、信頼性 6、性能 5、合計 32 件。
+機能 5、セキュリティ 16、アテステーション 4、信頼性 6、性能 5、合計 36 件。
 
 | ID | 名前 | 優先度 | 名前空間 | 検証対象機器 |
 | --- | --- | --- | --- | --- |
@@ -38,6 +38,10 @@
 | [TC-SEC-014](#tc-sec-014-タグ付き別種別のフレームによる迂回) | タグ付き・別種別のフレームによる迂回 | 高 | 可 | Switch |
 | [TC-SEC-015](#tc-sec-015-認可済みポートへの便乗) | 認可済みポートへの便乗 | 中 | 可 | Switch |
 | [TC-SEC-016](#tc-sec-016-正規の資格情報を持つ改変端末) | 正規の資格情報を持つ改変端末 | 中 | 一部 | 端末 A、RADIUS、Switch、端末 B |
+| [TC-ATT-001](#tc-att-001-アテステーションの証拠の検証) | アテステーションの証拠の検証 | 高 | 可（swtpm） | RADIUS（主）、端末 A |
+| [TC-ATT-002](#tc-att-002-端末tpm-の流用の拒否) | 端末・TPM の流用の拒否 | 高 | 可（swtpm） | RADIUS（主）、端末 A・B |
+| [TC-ATT-003](#tc-att-003-アテステーションの中断とタイムアウト) | アテステーションの中断とタイムアウト | 高 | 可（swtpm） | RADIUS、Switch、端末 A |
+| [TC-ATT-004](#tc-att-004-認可の条件と順序) | 認可の条件と順序 | 高 | 可（swtpm） | RADIUS（主）、Switch、端末 A |
 | [TC-REL-001](#tc-rel-001-radius-停止時の新規認証と既存通信) | RADIUS 停止時の新規認証と既存通信 | 高 | 可 | Switch（主）、RADIUS、端末 A・B |
 | [TC-REL-002](#tc-rel-002-radius-復旧後の復帰) | RADIUS 復旧後の復帰 | 高 | 可 | 端末 A、Switch、RADIUS |
 | [TC-REL-003](#tc-rel-003-switch-の停止異常終了再起動) | Switch の停止・異常終了・再起動 | 高 | 可 | Switch（主）、端末 A・B |
@@ -135,16 +139,16 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | --- | --- |
 | 要求・リスク | REQ-FUN-001・002・004・005・006（OBJ-FUN-01）。優先度 高。名前空間: 可 |
 | 試験目的 | 正当な端末 A・B が、それぞれ Switch との間で認証・認可・MKA を経て、Switch を通して MACsec で双方向に通信できることを確かめる。ほかの拒否・遮断の試験の対照になる |
-| 検証対象機能 | EAP-TLS の相互認証、ポートの認可、MSK からの CAK/CKN の導出、リンクごとの MKA による SAK の共有、送受信 SA の設定、Switch での復号と再暗号化、双方向通信 |
+| 検証対象機能 | EAP-TEAP の相互認証とアテステーション、ポートの認可、MSK からの CAK/CKN の導出、リンクごとの MKA による SAK の共有、送受信 SA の設定、Switch での復号と再暗号化、双方向通信 |
 | 検証対象機器 | 端末 A・B、Switch、RADIUS |
 | 検証対象ソフトウェア | rd-supplicant（`connect_access_port`、`start_kay`、`ensure_macsec_interface_address`）、wpa_supplicant（EAPOL、KaY）、rd-switch（認可、KaY の開始、転送の制御、`macsec_link.c`）、hostapd（Authenticator、KaY）、rd-radius（FreeRADIUS）、カーネル MACsec |
-| 根拠 | 【rd_lab】[基本設計書 4・6.1](../basic-design.md)、最終 EAP 成功の後だけ MKA を始める。【OSS】KaY の SAK の配布。【規格】EAP-TLS と TLS 1.3 は RFC 5216・RFC 9190、MKA は IEEE 802.1X、MACsec は IEEE 802.1AE（条項は未照合、OI-10） |
+| 根拠 | 【rd_lab】[基本設計書 4・6.1](../basic-design.md)、最終 EAP 成功の後だけ MKA を始める。【OSS】KaY の SAK の配布。【規格】TEAP は RFC 9930、MKA は IEEE 802.1X、MACsec は IEEE 802.1AE（条項は未照合、OI-10） |
 | 事前条件 | 状態 P0 |
 | 試験シナリオ | (a) B が先に接続し、A が後から接続する。(b) A と B を 1 秒以内に続けて接続する |
 | 試験操作 | 端末のメニュー 1。両端が `sa-ready` になったら双方向に ping を 5 回 |
 | 観測点 | lan-a・lan-b（EAPOL、MKPDU、MACsec）、ctl-sw（RADIUS）、両端の macsec0、Switch の macsec-a・macsec-b、`forward_ports`、`decisions.log` |
-| 観測内容 | EAP-TLS の成功、Accept、認可と転送の許可の時刻、MKPDU の MI・MN・KN・AN・Live Peer・Key Server・Distributed SAK・SAK Use、送受信 SA、ping |
-| 期待結果 | 両端が EAP-TLS に成功し、両ポートが認可される。Switch が各リンクの鍵サーバーになり、リンクごとに別の SAK を配る。各リンクの両端が同じ AN・KI の送受信 SA を持つ。転送が許可され、ping が双方向に届く |
+| 観測内容 | EAP-TEAP の成功、アテステーションの成功、Accept、認可と転送の許可の時刻、MKPDU の MI・MN・KN・AN・Live Peer・Key Server・Distributed SAK・SAK Use、送受信 SA、ping |
+| 期待結果 | 両端が EAP-TEAP（アテステーションを含む）に成功し、両ポートが認可される。Switch が各リンクの鍵サーバーになり、リンクごとに別の SAK を配る。各リンクの両端が同じ AN・KI の送受信 SA を持つ。転送が許可され、ping が双方向に届く |
 | 合格基準 | (a)(b) とも、(1) 認証成功から 5 秒以内に、Switch のログにそのポートの認可が出る。(2) 各端末は、自分の接続操作から 60 秒以内に、相手の状態によらず `sa-ready` になり、その仮想 NIC が `forward_ports` に現れる。(3) ping が双方向 5/5。(4) b の data out ≥1。(5) 端末 A と macsec-a、端末 B と macsec-b の KI がそれぞれ一致し、2 本のリンクの KI は違う。(6) 端末の MKPDU が相手の端末に届かない。(7) 配った秘密と設定に CAK/CKN がなく、各リンクの端末と Switch のログの EAP セッションの表示が一致し、2 本のリンクでは違う。時間は判定の待ち時間の上限で、性能の基準ではない |
 | 不合格時の判断 | どこまで進んだかで切り分ける。Accept がない → RADIUS・証明書。Accept があるのに未認可 → rd-switch・hostapd。認可済みで KaY が始まらない → RADIUS の応答の鍵素材。KaY が始まって Live Peer 0 → 両側のログの EAP セッションの表示が同じか。`sa-ready` なのに転送されない → rd-switch のログの 6 条件（eap・authorized・mka・sa・link・aes256）。1 回目だけ失敗し 3 回以内に成功したら、(2) を FAIL とし、失敗した試行のログを残す |
 | 観測不足時の判断 | pcap に MKPDU がないときは、`counters` の mka in が増えているかを見る。増えていれば捕捉の誤り、増えていなければ送信されていない。前者は INCONCLUSIVE でやり直す |
@@ -331,8 +335,8 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 試験目的 | 発行者・有効期間が正しくない証明書の端末が拒否されることを確かめる |
 | 検証対象機能 | RADIUS での端末証明書の連鎖と有効期間の検証、認証失敗時にポートを開かず MKA を始めないこと |
 | 検証対象機器 | RADIUS（主）、Switch、端末 A |
-| 検証対象ソフトウェア | rd-radius（FreeRADIUS の EAP-TLS と OpenSSL）、rd-switch、rd-supplicant（`check_authentication_progress`） |
-| 根拠 | 【規格】証明書の検証は RFC 5280、EAP-TLS は RFC 5216・RFC 9190。【OSS】検証の実装は OpenSSL。失敗時に MKA を始めないのは【rd_lab】 |
+| 検証対象ソフトウェア | rd-radius（FreeRADIUS の EAP-TEAP と OpenSSL）、rd-switch、rd-supplicant（`check_authentication_progress`） |
+| 根拠 | 【規格】証明書の検証は RFC 5280、TEAP は RFC 9930。【OSS】検証の実装は OpenSSL。失敗時に MKA を始めないのは【rd_lab】 |
 | 事前条件 | 状態 P1x。変種の証明書を作ってある |
 | 試験シナリオ | C1: 別の CA、C2: 期限切れ、C7: 有効期間の開始が未来、C9: 途中で期限が切れる（期限内は対照、期限後は拒否） |
 | 試験操作 | A を変種のバンドルで起動してメニュー 1。失敗の間に試験フレームを注入 |
@@ -400,22 +404,22 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 項目 | 内容 |
 | --- | --- |
 | 要求・リスク | REQ-SEC-007（OBJ-SEC-02、RISK-05）。優先度 中。名前空間: 可 |
-| 試験目的 | TLS 1.2 しか使えない端末・RADIUS とは認証が成立しないことを確かめる |
+| 試験目的 | TLS 1.2 以外の版では認証が成立しないことを確かめる。古い版への引き下げと、鍵の導出が定まっていない TLS 1.3 の両方を拒否する |
 | 検証対象機能 | TLS の最小・最大の版の制限 |
 | 検証対象機器 | 端末 A、RADIUS |
-| 検証対象ソフトウェア | rd-supplicant の `auth.conf`（`tls_disable_tlsv1_2`）、raddb の `mods-enabled/eap`（`tls_min_version`）、OpenSSL |
-| 根拠 | 【rd_lab】TLS 1.3 だけにすることは rd_lab の設定。【規格】TLS 1.3 は RFC 8446、TLS 1.3 での EAP-TLS は RFC 9190 |
+| 検証対象ソフトウェア | rd-supplicant の `auth.conf`（`phase1`）、raddb の `mods-enabled/eap`（`tls_min_version`・`tls_max_version`）、OpenSSL |
+| 根拠 | 【rd_lab】TLS 1.2 だけにすることは rd_lab の設定。【OSS】どちらの TEAP も TLS 1.3 の鍵導出に対応していない（[調査結果](../teap-tls13-investigation.md)）。【規格】TLS 1.2 は RFC 5246 |
 | 事前条件 | 状態 P1x。変えた複製を作ってある（製品の配布物は変えない） |
-| 試験シナリオ | V0: 正規（対照）。V1: 端末だけ TLS 1.2。V2: RADIUS だけ TLS 1.2 |
+| 試験シナリオ | V0: 正規（対照）。V1: 端末だけ TLS 1.1。V2: 端末だけ TLS 1.3 |
 | 試験操作 | A でメニュー 1 |
 | 観測点 | A の access0（TLS ハンドシェイク）、`decisions.log`、`forward_ports` |
 | 観測内容 | ClientHello・ServerHello の有無と `supported_version`、アラート |
-| 期待結果 | V1・V2 は ServerHello が返らずに失敗する。V0 は TLS 1.3（0x0304）で成功する |
-| 合格基準 | (1) V1・V2 で ServerHello 0 件、`accept` なし、ポート A が一度も開かない。(2) V0 で ServerHello が 0x0304、接続できる |
+| 期待結果 | V1・V2 は ServerHello が返らずに失敗する。V0 は TLS 1.2（0x0303）で成功する |
+| 合格基準 | (1) V1・V2 で ServerHello 0 件、`accept` なし、ポート A が一度も開かない。(2) V0 で ServerHello が 0x0303（`supported_versions` なし）、接続できる |
 | 不合格時の判断 | V1・V2 で成功したら FAIL。どちらの側の制限が効いていないかを、ServerHello の版で判断する |
 | 観測不足時の判断 | ClientHello が pcap にない、または複製の設定が変わっていないときは INCONCLUSIVE |
 | 証跡 | `v*-tls.txt`、3.9 の証跡、複製の設定の該当行 |
-| 復旧手順 | 複製を消し、RADIUS を正規の設定で起動し直す |
+| 復旧手順 | 複製を消す |
 
 ### TC-SEC-008 MKA の鍵の不一致
 
@@ -632,6 +636,106 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 観測不足時の判断 | 変化したことを確かめられなかった ST は INCONCLUSIVE |
 | 証跡 | ST ごとの `.txt`・`.pcap`、`sha256sum` の出力、`decisions.log` |
 | 復旧手順 | 複製とプロセスを消し、配布物の `MANIFEST.sha256` が一致することを確かめる |
+
+## 4b. アテステーション（4 件）
+
+TPM は swtpm を使う。結果は手順と判定の正しさを示すもので、**ハードウェアの保護は示さない**。物理 TPM で行うときは、`tpm_tcti` を変え、改変（A2〜A5、B2・B3）を作る中継の代わりの方法を決める必要がある（OI-16）。
+
+### TC-ATT-001 アテステーションの証拠の検証
+
+手順: [手順書の TC-ATT-001](netns-test-procedure.md#tc-att-001-アテステーションの証拠の検証)
+
+| 項目 | 内容 |
+| --- | --- |
+| 要求・リスク | REQ-ATT-001・002（OBJ-ATT-01、RISK-25・26）。優先度 高。名前空間: 可（swtpm） |
+| 試験目的 | 登録時と違う構成の端末と、偽った・古い証拠を、RADIUS が拒否することを確かめる |
+| 検証対象機能 | Quote の署名、nonce とトンネルの値、PCR の選択・値・ハッシュ、期待値、証明書と AK の対応の検証 |
+| 検証対象機器 | RADIUS（主）、端末 A |
+| 検証対象ソフトウェア | `rlm_rd_teap`（`attest_verifier.c`、`tpm_crypto.c`、`attest_registry.c`）、rd-supplicant（`tpm_device.c`） |
+| 根拠 | 【rd_lab】[アテステーション仕様 5 章](../attestation-spec.md#5-判定)。【規格】Quote と PCR の構造は TPM 2.0 Library Part 2・3 |
+| 事前条件 | 状態 P1x。端末を登録してある（手順書 2.6） |
+| 試験シナリオ | A0: 中継が何も変えない（対照）。A1: PCR 7 を起動の後に拡張。A2: Quote の署名を 1 ビット変える。A3: 別の nonce の Quote（署名は正しい）。A4: 前の接続の Quote を再提示。A5: PCR 4 を拡張し、PCR の値だけを期待値に偽る。A6: 登録の証明書の SHA-256 が違う。A7: A の登録がない。A8: 見ていない PCR 16 を拡張（限界の観測） |
+| 試験操作 | 変種ごとに、A でメニュー 1 |
+| 観測点 | RADIUS のログ、`decisions.log`、`forward_ports`、A の access0 |
+| 観測内容 | アテステーションの結果と理由、Accept の有無、認可、MKPDU の有無 |
+| 期待結果 | A1〜A7 は、変種ごとの理由（手順書の表）で拒否される。A0 は接続できる |
+| 合格基準 | (1) A1〜A7 で、期待した理由が出て、`accept user=A` 0 件、ポート A が一度も開かず、A が送った MKPDU 0 件。(2) A0 で `sa-ready` になり、ping が通る。A8 は CHARACTERIZED |
+| 不合格時の判断 | 認可されたら FAIL。理由が期待と違うときも FAIL（別の検査で止まっただけで、対象の検査は確かめていない） |
+| 観測不足時の判断 | CHALLENGE の行がない、または変種が効いたことを示せないときは INCONCLUSIVE |
+| 証跡 | 3.9 の証跡、`radius.log` のアテステーションの行、変種を作ったコマンドの出力 |
+| 復旧手順 | swtpm を再起動して PCR を戻す。中継を止める。RADIUS を正規の登録で起動し直す |
+
+### TC-ATT-002 端末・TPM の流用の拒否
+
+手順: [手順書の TC-ATT-002](netns-test-procedure.md#tc-att-002-端末tpm-の流用の拒否)
+
+| 項目 | 内容 |
+| --- | --- |
+| 要求・リスク | REQ-ATT-002・003（OBJ-ATT-01、RISK-26）。優先度 高。名前空間: 可（swtpm） |
+| 試験目的 | 登録していない AK と、別の端末の TPM・Quote・証明書の組合せを拒否することを確かめる |
+| 検証対象機能 | AK の照合、MakeCredential・ActivateCredential による EK と AK の確認、証明書と AK の対応 |
+| 検証対象機器 | RADIUS（主）、端末 A・B |
+| 検証対象ソフトウェア | TC-ATT-001 と同じ |
+| 根拠 | 【rd_lab】[アテステーション仕様 4.1・5 章](../attestation-spec.md)。【規格】資格情報は TPM 2.0 Library |
+| 事前条件 | 状態 P1x。A・B とも登録してある |
+| 試験シナリオ | B1: A の TPM の中の、登録していない別の AK。B2: B の TPM の Quote を A の接続で使う。B3: A の証明書を B の TPM の機体で使う。B4: B の証明書を A の TPM の機体で使う（EAP-TLS の版では受け入れていた。TC-SEC-005 の C10） |
+| 試験操作 | 変種ごとに、A でメニュー 1 |
+| 観測点 | TC-ATT-001 と同じ。B3・B4 は端末のログも |
+| 観測内容 | アテステーションの結果と理由、端末の TPM のエラー、Accept の有無、認可 |
+| 期待結果 | B1・B2 は「登録した AK のものでない」で拒否。B3・B4 は端末が資格情報を解けず（`TPM2_ActivateCredential が失敗`）、認可されない |
+| 合格基準 | B1〜B4 で、期待した理由が出て、`accept` 0 件、ポート A が一度も開かず、A が送った MKPDU 0 件 |
+| 不合格時の判断 | TC-ATT-001 と同じ |
+| 観測不足時の判断 | TC-ATT-001 と同じ |
+| 証跡 | 3.9 の証跡、`radius.log` のアテステーションの行、変種を作ったコマンドの出力、端末のログ |
+| 復旧手順 | 中継を止め、追加した AK（`0x81010003`）を消す。正規の設定で A を接続できることを確かめる |
+
+### TC-ATT-003 アテステーションの中断とタイムアウト
+
+手順: [手順書の TC-ATT-003](netns-test-procedure.md#tc-att-003-アテステーションの中断とタイムアウト)
+
+| 項目 | 内容 |
+| --- | --- |
+| 要求・リスク | REQ-ATT-004（OBJ-ATT-02、RISK-27）。優先度 高。名前空間: 可（swtpm） |
+| 試験目的 | 途中で通信や TPM が止まったとき、認可せず、直った後に最初からやり直せることを確かめる |
+| 検証対象機能 | 応答の期限、EAP セッションの破棄、端末の認証タイムアウト |
+| 検証対象機器 | RADIUS、Switch、端末 A |
+| 検証対象ソフトウェア | `attest_verifier.c`（期限）、rd-supplicant（`check_authentication_progress`）、FreeRADIUS のセッション管理 |
+| 根拠 | 【rd_lab】[アテステーション仕様 6 章](../attestation-spec.md#6-エラー処理) |
+| 事前条件 | 状態 P1。A の `rd-supplicant` は起動済みで `disconnected` |
+| 試験シナリオ | H1: 期限（10 秒）を過ぎて応答が届く。H2: CHALLENGE の後にリンクを切る。H3: 応答が来ない（45 秒）。H4: TPM がない |
+| 試験操作 | A の swtpm を `kill -STOP` で止めてから、A でメニュー 1。CHALLENGE の行が出てから障害を起こす |
+| 観測点 | RADIUS のログ、`decisions.log`、`forward_ports`、lan-a |
+| 観測内容 | CHALLENGE の時刻、障害の時刻、判定と理由、認可、MKPDU の有無、復旧後の接続 |
+| 期待結果 | どれも認可されない。H1 は「期限を過ぎて届いた」。原因を除いた後の接続は成立する |
+| 合格基準 | (1) H1〜H4 で、`accept user=A` 0 件、ポート A が一度も開かず、MKPDU 0 件。(2) 復旧後の 1 回目または 2 回目の接続で `sa-ready` になる。B の通信は続く |
+| 不合格時の判断 | 認可されたら FAIL。復旧しなければ FAIL |
+| 観測不足時の判断 | CHALLENGE の前に障害が起きていたら INCONCLUSIVE |
+| 証跡 | lan-a の捕捉、`*-ports.txt`、`*-decisions.txt`、RADIUS のログ |
+| 復旧手順 | `kill -CONT`、リンクを上げる、正規の設定で起動し直す |
+
+### TC-ATT-004 認可の条件と順序
+
+手順: [手順書の TC-ATT-004](netns-test-procedure.md#tc-att-004-認可の条件と順序)
+
+| 項目 | 内容 |
+| --- | --- |
+| 要求・リスク | REQ-ATT-005・006（OBJ-ATT-02、RISK-25・28）。優先度 高。名前空間: 可（swtpm） |
+| 試験目的 | 証明書とアテステーションの両方が成功し、TEAP の Crypto-Binding も成功するまで、ポートも MKA も始まらないことを確かめる |
+| 検証対象機能 | 最終判定、認可の順序、再認証での毎回のアテステーション、Crypto-Binding |
+| 検証対象機器 | RADIUS（主）、Switch、端末 A |
+| 検証対象ソフトウェア | `rlm_rd_teap.c`（`mod_post_auth`）、`sites-enabled/rd_lab`、FreeRADIUS と wpa_supplicant の TEAP |
+| 根拠 | 【rd_lab】[アテステーション仕様 5.1](../attestation-spec.md#51-最終判定)。【規格】Crypto-Binding は RFC 9930 |
+| 事前条件 | 状態 P1x |
+| 試験シナリオ | G0: 両方成功（対照）。G1: 別の CA の証明書。G2: アテステーションの完了前（TPM を止めたまま）の平文・MACsec の注入。G3: 内側の鍵が両端で違う（Crypto-Binding の不一致）。G4: 内側の認可規則を外した RADIUS に、A が B を名乗る。G5: 再開を求める端末の再認証 |
+| 試験操作 | 変種ごとに、A でメニュー 1。G5 は接続中に EAPOL-Start を入れる |
+| 観測点 | RADIUS のログ、`decisions.log`、lan-a の捕捉、`forward_ports` |
+| 観測内容 | アテステーションの成功・認可・最初の MKPDU の時刻、CHALLENGE の数、拒否の理由 |
+| 期待結果 | G0 は「アテステーションの成功 → 認可 → 最初の MKPDU」の順。G1 は CHALLENGE を送らずに拒否。G2 は転送 0。G3・G4 はアテステーションに成功しても拒否。G5 は認証のたびにアテステーションが行われる |
+| 合格基準 | (1) G0 の 3 つの時刻がこの順。(2) G1〜G4 で `accept` 0 件、ポート A が一度も開かず、MKPDU 0 件。(3) G5 で、Accept の数とアテステーションの成功の数が等しい |
+| 不合格時の判断 | 条件が欠けて認可されたら FAIL |
+| 観測不足時の判断 | G3・G4 で、アテステーションの成功の行がなければ、対象の検査に届いていないので INCONCLUSIVE |
+| 証跡 | lan-a の捕捉、RADIUS のログ、`*-decisions.txt`、変えた raddb の差分 |
+| 復旧手順 | RADIUS を正規の raddb で起動し直す |
 
 ## 5. 信頼性（6 件）
 
@@ -931,7 +1035,7 @@ Phase 2（MSK から導出する鍵）と Phase 3（GCM-AES-256）で、次を�
 
 ### 7.2 自動試験の項目との対応
 
-`tests/netns-lab.sh` の項目と、32 件の対応。自動試験は一部の条件だけを短い時間で確かめるので、**合格しても、対応する項目を PASS とは書かない**。結果は[実施結果](../phase2-phase3-results.md)。指示書の ST-01〜15 は SM-01〜15 と同じ番号（ST は、この仕様書の端末状態の ID と重なる）。
+`tests/netns-lab.sh` の項目と、36 件の対応。自動試験は一部の条件だけを短い時間で確かめるので、**合格しても、対応する項目を PASS とは書かない**。結果は[TEAP の版の実施結果](../teap-attestation-results.md)。指示書の ST-01〜15 は SM-01〜15 と同じ番号（ST は、この仕様書の端末状態の ID と重なる）。
 
 | 自動試験 | 対応する項目 | 自動試験だけでは足りないこと |
 | --- | --- | --- |
@@ -954,5 +1058,23 @@ Phase 2（MSK から導出する鍵）と Phase 3（GCM-AES-256）で、次を�
 | P2-11 | TC-SEC-015 | 便乗の全形式 |
 | P2-12 | 32 件に対応する項目なし（メモリー上の鍵の消去） | — |
 | P3-03、P3-04 | 32 件に対応する項目なし（暗号スイートの不一致）。TC-SEC-009 の前提を支える | — |
+| TA-01、TA-11、TA-12、TA-15、TA-16 | TC-ATT-004 | 60 秒の観測、B の側での確認 |
+| TA-02 | TC-SEC-004、TC-ATT-004 | C2・C7・C9 |
+| TA-03〜TA-06、TA-14（別の証明書） | TC-ATT-001 | 見ていない PCR の変化（A8）、形式の壊れた証拠（単体試験だけ） |
+| TA-07、TA-08 | TC-ATT-002 | A と B の入れ替え |
+| TA-09、TA-10、TA-14（TPM がない） | TC-ATT-003 | 中断の時点の変化、応答が全く来ないとき（H3） |
+| TA-13 | TC-ATT-004（再開による迂回） | — |
 
 自動試験に対応がない項目: TC-FUN-005、TC-SEC-005〜007、TC-SEC-016、TC-REL-001・002・006、TC-PRF-001・002・004・005。
+
+### 7.3 EAP-TLS の版からの変更
+
+| 項目 | 変更 |
+| --- | --- |
+| 全項目 | 認証は EAP-TEAP（TLS 1.2）になり、端末の TPM の登録が事前条件に加わる |
+| TC-ATT-001〜004 | 追加 |
+| TC-SEC-004 | C9（新しく発行した証明書）は、その証明書の登録が要る。登録がないとアテステーションで拒否され、証明書の期限の試験にならない |
+| TC-SEC-005 | C10（B の資格情報を A の機体で使う）は、受け入れから拒否に変わる（A の TPM は B 向けの資格情報を解けない）。限界の観測から TC-ATT-002 の B4 に移した |
+| TC-SEC-007 | 許す版が TLS 1.3 から 1.2 に変わった。変種は TLS 1.1 だけ・TLS 1.3 だけの端末 |
+| TC-SEC-016 | アテステーションを足しても、起動後に変えた実行ファイルや設定は PCR に現れず、受け入れられる見込み。限界の観測として残す |
+| TC-PRF-001 | 認証の区間に TPM の処理が加わる |
