@@ -4,7 +4,7 @@
  * @details wpa_supplicant 2.12 をこのプロセスに組み込む（main.o を除いたオブジェクトを
  *          リンクする。src/supplicant/Makefile を参照）。2 つの wpa_supplicant
  *          インターフェースが 1 つの wpa_global と 1 つの eloop を共有する。
- *          - "auth": wired ドライバ。アクセスポート上の IEEE 802.1X EAP-TLS（TLS 1.3）。
+ *          - "auth": wired ドライバ。アクセスポート上の IEEE 802.1X EAP-TEAP（TLS 1.2）。
  *          - "kay":  macsec_linux ドライバ。標準 MKA。対向はアクセスポートの Switch
  *                    （もう一方の端末ではない）。自端末の最終 EAP 成功後にだけ追加する。
  *
@@ -12,7 +12,7 @@
  *          導出する（ieee802_1x_notify_create_actor）。本ファイルは鍵の値を読まない。EAP
  *          セッションが変われば KaY を作り直し、MKA が失効したら認証からやり直す。
  *
- *          EAP-TLS、MKA と暗号処理はすべて wpa_supplicant/OpenSSL が行い、MACsec の
+ *          EAP-TEAP、MKA と暗号処理はすべて wpa_supplicant/OpenSSL が行い、MACsec の
  *          データ保護は Linux カーネルが行う。本ファイルの責務は、手順の制御（接続、
  *          KaY の起動、切断）、状態の判定と表示、試験判定用の事象ログに限る。
  *          wpa_ctrl も外部コマンドも使わない。
@@ -89,7 +89,7 @@
  * Private types and state
  *===========================================================================*/
 
-/** EAP-TLS で端末がサーバー証明書を検証した結果（この接続の中で最後のもの）。 */
+/** EAP-TEAP で端末がサーバー証明書を検証した結果（この接続の中で最後のもの）。 */
 enum server_cert_result
 {
     SERVER_CERT_NOT_REACHED, /**< 検証まで進んでいない */
@@ -108,7 +108,7 @@ enum disconnect_mode
 struct supplicant_state
 {
     struct wpa_global *global;
-    struct wpa_supplicant *auth; /**< 有線 EAP-TLS 用インターフェース（未接続なら NULL） */
+    struct wpa_supplicant *auth; /**< 有線 EAP-TEAP 用インターフェース（未接続なら NULL） */
     struct wpa_supplicant *kay; /**< macsec_linux の KaY 用インターフェース（未起動なら NULL） */
 
     /* 設定（起動時に決まり、以後変わらない） */
@@ -145,7 +145,7 @@ struct supplicant_state
     unsigned int eap_failures; /**< この接続で EAP-Failure を受けた回数 */
     char oss_log_path[600];    /**< OSS（wpa_supplicant）のログファイル */
     enum server_cert_result server_cert;
-    char eap_failure_reason[400]; /**< 最後に取得できた EAP-TLS の失敗理由 */
+    char eap_failure_reason[400]; /**< 最後に取得できた EAP-TEAP の失敗理由 */
 };
 
 static struct supplicant_state supplicant;
@@ -630,7 +630,7 @@ static struct wpa_supplicant *add_wpa_interface(const char *driver, const char *
 }
 
 /**
- * @brief アクセスポートで EAP-TLS を始める（メニュー 1）。
+ * @brief アクセスポートで EAP-TEAP を始める（メニュー 1）。
  * @details この接続の記録（EAP の回数、証明書検証の結果、失敗理由）を初期化してから
  *          auth インターフェースを追加する。既に接続中なら何もしない。
  */
@@ -667,9 +667,9 @@ static void connect_access_port(void)
     supplicant.auth = add_wpa_interface("wired", "auth.conf", vars, ARRAY_SIZE(vars));
     if (supplicant.auth == NULL)
     {
-        rd_log(supplicant.tag, "connect: failed to start EAP-TLS interface");
+        rd_log(supplicant.tag, "connect: failed to start EAP-TEAP interface");
         rd_event(supplicant.tag, "接続", supplicant.event_target, "失敗",
-                 "EAP-TLS インターフェースを起動できない（OSS ログを参照）");
+                 "EAP-TEAP インターフェースを起動できない（OSS ログを参照）");
         return;
     }
     /*
@@ -681,10 +681,10 @@ static void connect_access_port(void)
      */
     eapol_sm_configure(supplicant.auth->eapol, -1, -1, supplicant.eapol_start_period_s,
                        supplicant.auth_timeout_s / supplicant.eapol_start_period_s + 1);
-    rd_log(supplicant.tag, "connect: EAP-TLS on %s as %s (server name %s)", supplicant.ifname,
+    rd_log(supplicant.tag, "connect: EAP-TEAP on %s as %s (server name %s)", supplicant.ifname,
            supplicant.identity, supplicant.server_name);
     rd_event(supplicant.tag, "接続", supplicant.event_target, "開始",
-             "EAP-TLS を開始（Identity=%s、期待するサーバー名=%s、期限 %d 秒）",
+             "EAP-TEAP を開始（Identity=%s、期待するサーバー名=%s、期限 %d 秒）",
              supplicant.identity, supplicant.server_name, supplicant.auth_timeout_s);
     update_connection_state();
 }
@@ -970,7 +970,7 @@ static void handle_eap_status(const char *text)
         if (os_strcmp(parameter, "success") == 0)
         {
             supplicant.server_cert = SERVER_CERT_VERIFIED;
-            rd_event(supplicant.tag, "EAP-TLS サーバー証明書検証", supplicant.event_target, "成功",
+            rd_event(supplicant.tag, "EAP-TEAP サーバー証明書検証", supplicant.event_target, "成功",
                      "CA への連鎖・有効期限・サーバー名（%s）を確認", supplicant.server_name);
         }
         else
@@ -985,7 +985,7 @@ static void handle_eap_status(const char *text)
             os_snprintf(supplicant.eap_failure_reason, sizeof(supplicant.eap_failure_reason),
                         "端末が TLS アラートを送信: %s", parameter);
         }
-        rd_event(supplicant.tag, "EAP-TLS", supplicant.event_target, "TLSアラート送信", "%s",
+        rd_event(supplicant.tag, "EAP-TEAP", supplicant.event_target, "TLSアラート送信", "%s",
                  parameter);
     }
     else if (os_strcmp(status, "remote TLS alert") == 0)
@@ -993,7 +993,7 @@ static void handle_eap_status(const char *text)
         os_snprintf(supplicant.eap_failure_reason, sizeof(supplicant.eap_failure_reason),
                     "RADIUS から TLS アラートを受信: %s（サーバー証明書の検証=%s）", parameter,
                     server_cert_label(supplicant.server_cert));
-        rd_event(supplicant.tag, "EAP-TLS", supplicant.event_target, "TLSアラート受信", "%s",
+        rd_event(supplicant.tag, "EAP-TEAP", supplicant.event_target, "TLSアラート受信", "%s",
                  parameter);
     }
 }
@@ -1018,13 +1018,13 @@ static void handle_eap_failure(void)
     }
     if (supplicant.eap_failure_reason[0] != '\0')
     {
-        rd_event(supplicant.tag, "EAP-TLS", supplicant.event_target, "失敗",
+        rd_event(supplicant.tag, "EAP-TEAP", supplicant.event_target, "失敗",
                  "%s。サーバー証明書の検証=%s（RADIUS 側の理由は decisions.log）",
                  supplicant.eap_failure_reason, server_cert_label(supplicant.server_cert));
     }
     else
     {
-        rd_event(supplicant.tag, "EAP-TLS", supplicant.event_target, "失敗",
+        rd_event(supplicant.tag, "EAP-TEAP", supplicant.event_target, "失敗",
                  "EAP-Failure を受信。サーバー証明書の検証に至らず、TLS アラートもない");
     }
 }
@@ -1060,7 +1060,7 @@ static void on_wpa_message(void *ctx, int level, enum wpa_msg_type type, const c
         supplicant.has_new_eap_session = true;
         rd_log(supplicant.tag, "EAP success event");
         /* この時点では「未到達」と「失敗」を区別せず「未確認」とする。 */
-        rd_event(supplicant.tag, "EAP-TLS", supplicant.event_target, "成功",
+        rd_event(supplicant.tag, "EAP-TEAP", supplicant.event_target, "成功",
                  "EAP-Success を受信（サーバー証明書の検証=%s）",
                  supplicant.server_cert == SERVER_CERT_VERIFIED ? "成功" : "未確認");
     }
@@ -1075,7 +1075,7 @@ static void on_wpa_message(void *ctx, int level, enum wpa_msg_type type, const c
 
         os_snprintf(supplicant.eap_failure_reason, sizeof(supplicant.eap_failure_reason),
                     "端末がサーバー証明書を拒否: %s", detail);
-        rd_event(supplicant.tag, "EAP-TLS サーバー証明書検証", supplicant.event_target, "失敗",
+        rd_event(supplicant.tag, "EAP-TEAP サーバー証明書検証", supplicant.event_target, "失敗",
                  "%s", detail);
     }
     else if (starts_with(text, EVENT_EAP_STATUS))
@@ -1110,7 +1110,7 @@ static void stop_on_auth_timeout(void)
     }
     rd_log(supplicant.tag, "EAP did not succeed within %d s; KaY not started",
            supplicant.auth_timeout_s);
-    rd_event(supplicant.tag, "EAP-TLS", supplicant.event_target, "タイムアウト",
+    rd_event(supplicant.tag, "EAP-TEAP", supplicant.event_target, "タイムアウト",
              "%d 秒以内に成功せず、MKA は開始しない。観測: EAP 開始 %u 回、EAP-Failure %u 回、"
              "サーバー証明書の検証=%s、wpa_state=%s、最後の理由=%s",
              supplicant.auth_timeout_s, supplicant.eap_starts, supplicant.eap_failures,

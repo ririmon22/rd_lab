@@ -177,7 +177,7 @@ def main():
         # 形: 要求の EAP-Key-Name、MSK と Session-Id の長さ、Accept の属性番号（EMSK がないことの確認）
         print(f"accept {number} user={accept['user']} request_key_name={accept['asked'].hex() if accept['asked'] is not None else 'なし'} "
               f"msk_len={len(msk)} session_id_len={len(sid)} type={sid[:1].hex() or '-'} session={sid[1:5].hex() or '-'} attributes={','.join(accept['kinds'])}")
-        if len(msk) != 64 or len(sid) != 65:
+        if len(msk) != 64 or len(sid) != 13:
             continue
         station, switch = bytes.fromhex(accept["mac"]), switch_mac[accept["mac"]]
         macs = min(station, switch) + max(station, switch)

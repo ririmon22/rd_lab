@@ -1,7 +1,10 @@
-# EAP-TLS のみ、TLS 1.3 のみ、セッション再開なし（開始・再認証のたびに完全な
-# 証明書認証を行う）。
+# EAP-TEAP のみ、TLS 1.2 のみ、セッション再開なし（開始・再認証のたびに、完全な
+# ハンドシェイクと内側の処理を行う）。外側の TLS でクライアント証明書を必須にする。
+#
+# TLS 1.3 は使わない: FreeRADIUS 3.2.11 の rlm_eap_teap は TLS 1.3 を禁止していて、鍵の導出も
+# TLS 1.2 用しかない（docs/teap-tls13-investigation.md）。
 eap {
-    default_eap_type = tls
+    default_eap_type = teap
     timer_expire = 60
     ignore_unknown_eap_types = no
     max_sessions = 64
@@ -10,16 +13,46 @@ eap {
         private_key_file = $ENV{RD_RADIUS_BUNDLE}/radius.key
         certificate_file = $ENV{RD_RADIUS_BUNDLE}/radius.pem
         ca_file = $ENV{RD_RADIUS_BUNDLE}/ca.pem
-        tls_min_version = "1.3"
-        tls_max_version = "1.3"
+        tls_min_version = "1.2"
+        tls_max_version = "1.2"
+        cipher_list = "ECDHE-ECDSA-AES256-GCM-SHA384"
+        cache {
+            enable = no
+        }
+    }
+
+    teap {
+        tls = rd_lab
+        require_client_cert = yes
+        authority_identity = "rd_lab"
+        virtual_server = rd-inner
+        default_eap_type = tls
+        copy_request_to_tunnel = no
+        use_tunneled_reply = no
+    }
+}
+
+# 【段階 1 の検証用】トンネル内の EAP-TLS。外側の eap とは別のインスタンスにし、外側で
+# EAP-TLS だけの認証ができないようにする。
+eap inner-eap {
+    default_eap_type = tls
+    timer_expire = 60
+    ignore_unknown_eap_types = no
+    max_sessions = 64
+
+    tls-config rd_lab_inner {
+        private_key_file = $ENV{RD_RADIUS_BUNDLE}/radius.key
+        certificate_file = $ENV{RD_RADIUS_BUNDLE}/radius.pem
+        ca_file = $ENV{RD_RADIUS_BUNDLE}/ca.pem
+        tls_min_version = "1.2"
+        tls_max_version = "1.2"
+        fragment_size = 1024
         cache {
             enable = no
         }
     }
 
     tls {
-        tls = rd_lab
-        # 検証済みのクライアント証明書で認可する（sites-enabled/rd_lab を参照）。
-        virtual_server = check-eap-tls
+        tls = rd_lab_inner
     }
 }

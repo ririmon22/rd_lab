@@ -1,0 +1,3 @@
+# rd-radius のモジュール（src/radius/rlm_rd_teap.c）。設定項目はない。
+rd_teap {
+}

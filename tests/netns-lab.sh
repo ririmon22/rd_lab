@@ -316,7 +316,7 @@ run_basic() {
     blocked_both SM-08 st08 "両側未認可: 端末間の遮断"
 
     start_term a; start_term b
-    pass_if SM-01 "A の EAP-TLS 認証" "最終 EAP 成功を A のログで確認" term_connect a
+    pass_if SM-01 "A の EAP-TEAP 認証" "最終 EAP 成功を A のログで確認" term_connect a
     wait_for 30 port_open a || true
     pass_if SM-09 "A だけ認可: 転送を許したポート" "$(forward_set); A=$(term_state a) B=$(term_state b)" only_open a b
     blocked_both SM-09 st09a "A だけ認可: 物理 NIC に入れたフレームの遮断"
@@ -326,7 +326,7 @@ run_basic() {
         test "$ab" = 届かない -a "$(ctr in_a_data)" -gt 0 -a "$(ctr out_b_data)" -eq 0
     term_disconnect a || true
     wait_for 5 port_closed a || true
-    pass_if SM-01 "B の EAP-TLS 認証" "最終 EAP 成功を B のログで確認" term_connect b
+    pass_if SM-01 "B の EAP-TEAP 認証" "最終 EAP 成功を B のログで確認" term_connect b
     wait_for 30 port_open b || true
     pass_if SM-09 "B だけ認可: 転送を許したポート" "$(forward_set)" only_open b a
     blocked_both SM-09 st09b "B だけ認可: 物理 NIC に入れたフレームの遮断"
@@ -616,7 +616,7 @@ run_keys() {
     start_switch "$swlog"
     capture_long radius sw ctl-sw inout; capture_long mka-a sw lan-a inout; capture_long mka-b sw lan-b inout
     connect_both
-    pass_if P2-01 "事前共有鍵なしで EAP-TLS → MKA → SA → 双方向通信" "$(forward_set)" macsec_ping_both
+    pass_if P2-01 "事前共有鍵なしで EAP-TEAP → MKA → SA → 双方向通信" "$(forward_set)" macsec_ping_both
     old_a=$(session_of a switch) old_b=$(session_of b switch)
     for s in a b; do
         pass_if P2-02 "${s^^}: 端末と Switch が同じ EAP セッションから導出" "端末 $(session_of "$s" term) / Switch $(session_of "$s" switch)" sessions_match "$s"
@@ -667,7 +667,7 @@ PY
         --mac "$MAC_A=$mac_sa" --mac "$MAC_B=$mac_sb" --patterns "$SEC/derived.key" \
         --scan "switch=$swpid" --scan "a=${tpid[a]}" --scan "b=${tpid[b]}" > "$out/key-derivation.txt" 2>&1 || rc=$?
     pass_if P2-03 "RADIUS の応答: 要求の EAP-Key-Name、MSK と Session-Id の長さ、属性" "$(grep -c '^accept' "$out/key-derivation.txt") 件の Access-Accept。$(grep -o 'request_key_name=[^ ]*\|msk_len=[0-9]*\|session_id_len=[0-9]*\|type=[0-9a-f]*\|attributes=.*' "$out/key-derivation.txt" | sort | uniq -c | tr -s ' \n' ' ')。属性 311:16・311:17 が MSK、102 が EAP-Key-Name。EMSK を運ぶ属性はない" \
-        bash -c "[[ \$(grep -c '^accept' '$out/key-derivation.txt') == 4 ]] && ! grep '^accept' '$out/key-derivation.txt' | grep -qvE 'request_key_name=00 msk_len=64 session_id_len=65 type=0d ' && ! grep -o 'attributes=.*' '$out/key-derivation.txt' | tr ',' '\n' | sed 's/attributes=//' | grep -qvxE '1|79|80|102|311:16|311:17'"
+        bash -c "[[ \$(grep -c '^accept' '$out/key-derivation.txt') == 4 ]] && ! grep '^accept' '$out/key-derivation.txt' | grep -qvE 'request_key_name=00 msk_len=64 session_id_len=13 type=37 ' && ! grep -o 'attributes=.*' '$out/key-derivation.txt' | tr ',' '\n' | sed 's/attributes=//' | grep -qvxE '1|79|80|102|311:16|311:17'"
     pass_if P2-04 "標準の鍵導出で計算した CAK/CKN と、回線上の MKPDU の CKN・ICV が一致" "$(grep '^  ' "$out/key-derivation.txt" | sed 's/^ *//' | paste -sd'/' | cut -c1-900)" test "$rc" = 0
     pass_if P3-02 "配布された SAK の暗号スイートと長さ（128 bit の CAK から導出した KEK で包む）" "$(grep -o '暗号スイート=.*' "$out/key-derivation.txt" | sort | uniq -c | tr -s ' \n' ' ')" \
         test "$(grep -o '暗号スイート=.*' "$out/key-derivation.txt" | sort -u)" = "暗号スイート=0080c20001000002 SAK の長さ=$SAK_BITS bit"
@@ -688,9 +688,9 @@ run_keying() {
     # 鍵素材の欠落・不正・不一致。どれも端末の認証は成功する
     raddb_variant missing '&EAP-Key-Name !* ANY' '&MS-MPPE-Recv-Key !* ANY'
     bad_keying missing "P2-05|A の応答に EAP-Key-Name がない|lan-a KaY not started (missing or invalid" "P2-05|B の応答に MS-MPPE-Recv-Key がない|lan-b KaY not started (missing or invalid"
-    raddb_variant invalid '&EAP-Key-Name := 0x0d0102030405060708' "&MS-MPPE-Send-Key := 0x$(printf '22%.0s' $(seq 1 16))"
+    raddb_variant invalid '&EAP-Key-Name := 0x370102030405060708' "&MS-MPPE-Send-Key := 0x$(printf '22%.0s' $(seq 1 16))"
     bad_keying invalid "P2-05|A の EAP-Key-Name の長さが不正|lan-a KaY not started (missing or invalid" "P2-05|B の MS-MPPE-Send-Key の長さが不正|lan-b KaY not started (missing or invalid"
-    raddb_variant mismatch "&EAP-Key-Name := 0x0d$(printf '11%.0s' $(seq 1 64))" "&MS-MPPE-Recv-Key := 0x$(printf '22%.0s' $(seq 1 32))"
+    raddb_variant mismatch "&EAP-Key-Name := 0x37$(printf '11%.0s' $(seq 1 12))" "&MS-MPPE-Recv-Key := 0x$(printf '22%.0s' $(seq 1 32))"
     bad_keying mismatch "SM-09|認可済み・MKA 未成立（A の EAP-Key-Name が別のセッションの値）|lan-a KaY started" "SM-09|認可済み・MKA 未成立（B の MSK が別の値）|lan-b KaY started"
     start_radius
     term_connect a || true; term_connect b || true

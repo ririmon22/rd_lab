@@ -11,7 +11,7 @@
  *          - KaY 用: macsec_linux ドライバ。標準 MKA。端末を認可した後にだけ動かす。SAK の
  *                    生成・配布は hostapd、暗号化と復号はカーネル。
  *
- *          CAK/CKN は、端末の EAP-TLS セッションの MSK と EAP Session-Id から hostapd が
+ *          CAK/CKN は、端末の EAP-TEAP セッションの MSK と EAP Session-Id から hostapd が
  *          導出する（ieee802_1x_notify_create_actor_hapd）。本ファイルは鍵の値を読まず、
  *          どのセッションから導出するかだけを決める。EAP セッションが変われば KaY を作り
  *          直し、MKA が失効したセッションの認可は取り消す（再認証が必要になる）。
@@ -1070,7 +1070,7 @@ static void stop_kay(struct access_port *port)
  *          扱う。鍵の値は読まない（有無と長さだけを見る）。
  * @param[in]  sta        認証を通った端末。
  * @param[out] session_id EAP Session-Id。
- * @retval true  EAP-TLS の Session-Id と、64 バイトの MSK がある。
+ * @retval true  TEAP の Session-Id と、64 バイトの MSK がある。
  * @retval false どちらかがない、または長さ・形式が違う。
  */
 static bool read_session_keying(const struct sta_info *sta, struct rd_eap_session_id *session_id)

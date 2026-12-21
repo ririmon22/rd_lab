@@ -7,15 +7,12 @@
 #include <stdio.h>
 #include <string.h>
 
-/** EAP-TLS の EAP Type（RFC 9190 2.3 の Type）。 */
-#define EAP_TLS_TYPE 0x0d
-
 /** @brief Session-Id の形式を確かめて写す。 */
 bool rd_eap_session_id_set(struct rd_eap_session_id *session_id, const uint8_t *id,
                            size_t id_length)
 {
     session_id->length = 0;
-    if (id == NULL || id_length != RD_EAP_TLS_SESSION_ID_LENGTH || id[0] != EAP_TLS_TYPE)
+    if (id == NULL || id_length != RD_EAP_SESSION_ID_LENGTH || id[0] != RD_EAP_TYPE_TEAP)
     {
         return false;
     }

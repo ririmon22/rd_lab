@@ -10,9 +10,9 @@ FR_PREFIX := $(BUILD)/freeradius
 OBJ := $(BUILD)/obj/radius
 VARS := $(OBJ)/vars.mk
 OUT := $(BUILD)/rd-radius
-# 実行に使うライブラリと、raddb/ が読み込むモジュール（eap、eap の tls、linelog）。
+# 実行に使うライブラリと、raddb/ が読み込む上流のモジュール（eap、eap の teap と tls、linelog）。
 FR_LIBRARIES := libfreeradius-server.so libfreeradius-radius.so libfreeradius-eap.so \
-	rlm_eap.so rlm_eap_tls.so rlm_linelog.so
+	rlm_eap.so rlm_eap_teap.so rlm_eap_tls.so rlm_linelog.so
 
 .PHONY: all clean
 all: $(OUT)/bin/rd-radius
@@ -48,6 +48,17 @@ $(OBJ)/main.o: main.c $(COMMON)/rd_common.h $(VARS)
 $(OBJ)/rd_common.o: $(COMMON)/rd_common.c $(COMMON)/rd_common.h $(VARS)
 	cd $(FR) && $(CC) $(FR_CFLAGS) -c -o $@ $<
 
+# rd_lab のモジュール。TEAP のトンネルを読むので、rlm_eap の内部ヘッダを使う。
+MODULE_OBJS := $(addprefix $(OBJ)/module/,rlm_rd_teap.o teap_tunnel.o)
+
+$(OBJ)/module/%.o: %.c $(wildcard *.h $(COMMON)/*.h) $(VARS)
+	mkdir -p $(OBJ)/module
+	cd $(FR) && $(CC) $(FR_CFLAGS) -fPIC -I$(COMMON) -Isrc/modules/rlm_eap \
+		-Isrc/modules/rlm_eap/libeap -c -o $@ $(abspath $<)
+
+$(OBJ)/rlm_rd_teap.so: $(MODULE_OBJS)
+	$(CC) -shared -o $@ $^ -L$(FR_PREFIX)/lib -lfreeradius-server -lfreeradius-radius -lssl -lcrypto
+
 $(OBJ)/rd-radius: $(OBJ)/main.o $(OBJ)/rd_common.o
 	$(CC) -o $@ $^ $(FR_OBJS) \
 		-L$(FR_PREFIX)/lib -Wl,-rpath,'$$ORIGIN/../lib' -Wl,-export-dynamic \
@@ -56,10 +67,10 @@ $(OBJ)/rd-radius: $(OBJ)/main.o $(OBJ)/rd_common.o
 
 # 上流はライブラリの RUNPATH に build/freeradius の絶対パスを入れる。出力ディレクトリを別の
 # 場所へコピーしても動くように、patchelf で $ORIGIN（同じディレクトリ）に直す。
-$(OUT)/bin/rd-radius: $(OBJ)/rd-radius $(wildcard etc/*) $(shell find raddb -type f)
+$(OUT)/bin/rd-radius: $(OBJ)/rd-radius $(OBJ)/rlm_rd_teap.so $(wildcard etc/*) $(shell find raddb -type f)
 	rm -rf $(OUT)/lib $(OUT)/share $(OUT)/raddb
 	install -d -m 0755 $(BUILD) $(OUT) $(OUT)/bin $(OUT)/lib $(OUT)/share $(OUT)/etc
-	install -m 0644 $(addprefix $(FR_PREFIX)/lib/,$(FR_LIBRARIES)) $(OUT)/lib/
+	install -m 0644 $(addprefix $(FR_PREFIX)/lib/,$(FR_LIBRARIES)) $(OBJ)/rlm_rd_teap.so $(OUT)/lib/
 	patchelf --set-rpath '$$ORIGIN' $(OUT)/lib/*.so
 	cp -R $(FR_PREFIX)/share/freeradius $(OUT)/share/
 	cp -R raddb $(OUT)/raddb

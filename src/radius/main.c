@@ -11,7 +11,7 @@
  *          この main は、radiusd を "-f -l stdout -n radiusd -d RADDB" で起動したとき
  *          の固定の起動手順を行う: tls_global_init、main_config_init、radius_event_init、
  *          modules_init、radius_event_start の後、SIGTERM/SIGINT まで
- *          radius_event_process を回す。EAP-TLS、RADIUS、暗号処理は
+ *          radius_event_process を回す。EAP-TEAP、RADIUS、暗号処理は
  *          FreeRADIUS/OpenSSL が行う。
  *
  *          秘密とサイト固有の値は、ここで設定する $ENV{RD_...} としてだけ静的な raddb
