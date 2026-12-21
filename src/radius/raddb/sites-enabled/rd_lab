@@ -22,6 +22,7 @@ server rd_lab {
         eap
     }
     post-auth {
+        # 最終判定: TEAP が受理しても、アテステーションに合格した端末でなければ拒否に変える。
         # Switch が EAP-Key-Name を要求したら、TEAP の EAP Session-Id を返す（RFC 7268 2.2）。
         # Switch は MS-MPPE-Recv-Key・Send-Key（MSK）と合わせて MKA の CAK/CKN を導出する。
         # EMSK は RADIUS の外に出さない（内部属性で、パケットに載らない）。

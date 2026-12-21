@@ -102,6 +102,25 @@ qualifyingData   = SHA-256("rd_lab RDATTEST v3 qualifying data" ‖ 0x00 ‖ non
 | 8 | | PCR の値が、登録した期待値と一致 | 起動した構成の変更 |
 | 9 | Crypto-Binding | 資格情報の秘密から作った鍵が両端で一致（TEAP が確認） | EK を持たない機体、中間者 |
 
+### 5.1 最終判定
+
+Access-Accept は、次のすべてを満たしたときだけ返る。
+
+| 条件 | 確かめる所 |
+| --- | --- |
+| サーバー証明書の検証 | 端末の wpa_supplicant（`ca_cert`、`domain_match`） |
+| 端末証明書の検証 | RADIUS の rlm_eap_teap（`require_client_cert = yes`） |
+| 端末の認可規則（CN が A か B で、外側・内側の Identity と一致） | `sites-enabled/rd_lab` の `rd-inner` の authorize |
+| アテステーションの成功 | `attest_verifier.c`（表の 1〜8） |
+| Crypto-Binding と、両端の TEAP の Result が成功 | rlm_eap_teap と、端末の eap_teap.c |
+| 上をすべて通った後の再確認: 同じトンネルで合格した端末の名前が User-Name と一致 | `rlm_rd_teap.c` の `mod_post_auth` |
+
+最後の再確認は、内側の仮想サーバーの設定を誤っても、合格していない端末を認可しないためのもの。
+成立しなければ EAP-Success を EAP-Failure に置き換え、鍵の属性を消して Access-Reject にする。
+
+セッション再開は使わない。RADIUS はセッションを保存せず（`cache { enable = no }`）、端末はチケットを
+求めず、再開したハンドシェイクのトンネルは `teap_tunnel.c` が受け付けない。
+
 ## 6. エラー処理
 
 | 起きたこと | 端末 | RADIUS | 結果 |

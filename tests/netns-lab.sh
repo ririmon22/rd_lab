@@ -19,7 +19,7 @@
 #   session P2-09〜P2-11  認証失敗、MKA の失効、2 台目の端末
 #   attest  TA-01〜TA-03、TA-07、TA-13、TA-14  TEAP とアテステーションの成立、PCR、登録、再認証
 #   tamper  TA-03〜TA-06  Quote の署名・nonce・PCR の値の改ざん、古い Quote の再提示
-#   relay   TA-07、TA-08、TA-15  別の AK、別の端末の TPM、Crypto-Binding
+#   relay   TA-07、TA-08、TA-15、TA-16  別の AK、別の端末の TPM、Crypto-Binding、最終判定
 #   stall   TA-09〜TA-12  応答の遅れ・通信断・TPM なし、成功前の遮断
 #   cipher  P3-03、P3-04  暗号スイートの不一致（P3-01 は basic、P3-02 は keys）
 # SM-01〜SM-15 は docs/switch-terminated-macsec-instructions.md 5 章の番号に対応する。
@@ -74,7 +74,7 @@ if [[ -z $group ]]; then
         echo "| --- | --- | --- | --- |"
         for g in "${GROUPS_ALL[@]}"; do cat "$out/$g/results.md" 2>/dev/null; done | sort -s -t'|' -k2,2
         echo
-        for n in $(printf 'SM-%02d ' $(seq 1 15)) $(printf 'P2-%02d ' $(seq 1 12)) $(printf 'P3-%02d ' $(seq 1 4)) $(printf 'TA-%02d ' $(seq 1 15)); do
+        for n in $(printf 'SM-%02d ' $(seq 1 15)) $(printf 'P2-%02d ' $(seq 1 12)) $(printf 'P3-%02d ' $(seq 1 4)) $(printf 'TA-%02d ' $(seq 1 16)); do
             rows=$(cat "$out"/*/results.md 2>/dev/null | grep "^| $n |" || true)
             if [[ -z $rows ]]; then v=未実施
             elif grep -q '| 不合格 |' <<< "$rows"; then v=不合格
@@ -517,6 +517,24 @@ PY
     wait_for 5 refused_since "$n" || true
     pass_if TA-15 "内側方式の鍵が両端で違う: アテステーションに成功しても、Crypto-Binding の不一致で認可しない" "Verifier の判定 $(grep '対象=A/' "$out/radius.console" | tail -1 | grep -o '結果=[^ ]*'); 端末のログ「$(grep -oh '[A-Z]* Compound MAC did not match' "$(ls -t "$out"/supplicant-A-wpa*.log | head -1)" | head -1)」; $(decided_since "$d" | grep 'reject user=A' | head -1 | grep -o '理由=.*' | cut -c1-90); Access-Accept $(decided_since "$d" | grep -c 'accept user=A' || true); $(forward_set)" \
         bash -c "grep '対象=A/' '$out/radius.console' | tail -1 | grep -q '結果=成功' && grep -q 'Compound MAC did not match' '$(ls -t "$out"/supplicant-A-wpa*.log | head -1)' && tail -n +$((d + 1)) '$DECISIONS' | grep -q 'reject user=A' && ! tail -n +$((d + 1)) '$DECISIONS' | grep -q 'accept user=A' && [[ '$(forward_set)' != *macsec-a* ]] && ! tail -n +$((n + 1)) '$swlog' | grep -qE 'lan-a (authorized|KaY started)'"
+    term_quit a || true
+    # 内側の認可規則が外れていても、最終判定が、合格した端末（A）と利用者名（B）の違いで拒否する
+    cp -r "$RAD/raddb" "$out/raddb-no-rule"
+    python3 -IB - "$out/raddb-no-rule/sites-enabled/rd_lab" <<'PY'
+import re, sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+text, count = re.subn(r"if \(&outer\.request:TLS-Client-Cert-Common-Name && .*?\) \{\n(?=\s*update control \{\s*&Auth-Type := rd_teap)", "if (&User-Name) {\n", text, flags=re.S)
+assert count == 1
+open(path, "w", encoding="utf-8").write(text)
+PY
+    start_radius "$out/raddb-no-rule"
+    start_term a "$SEC/a" identity=B
+    n=$(wc -l < "$swlog") d=$(decisions)
+    menu a 1 >/dev/null
+    wait_for 20 refused_since "$n" || true
+    pass_if TA-16 "内側の認可規則を外した RADIUS で、A の証明書と TPM の端末が B を名乗る: 最終判定で拒否" "Verifier の判定 $(grep '段階=アテステーション' "$out/radius.console" | tail -1 | grep -o '結果=[^ ]*'); $(grep -o 'Access-Accept refused.*' "$out/radius.console" | tail -1); Access-Reject $(refused_since "$n" | wc -l); $(forward_set)" \
+        bash -c "grep '段階=アテステーション' '$out/radius.console' | tail -1 | grep -q '結果=成功' && grep -q 'Access-Accept refused: User-Name is not the attested terminal' '$out/radius.console' && tail -n +$((n + 1)) '$swlog' | grep -q '対象=lan-a.*結果=失敗' && [[ '$(forward_set)' != *macsec-a* ]] && ! tail -n +$((n + 1)) '$swlog' | grep -qE 'lan-a (authorized|KaY started)'"
     term_quit a || true
     start_radius
     recovers TA-15 "正規の設定に戻すと成立（対照）"

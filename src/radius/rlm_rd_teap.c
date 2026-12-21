@@ -6,8 +6,9 @@
  *            authorize    （外側）確立済みのトンネルの値を読み、要求に付ける
  *            authenticate （内側）アテステーションの EAP 方式 RDATTEST。CHALLENGE を送り、
  *                         EVIDENCE の判定（attest_verifier.c）を TEAP に返す
- *            post-auth    （外側）Access-Accept に、EAP Session-Id を EAP-Key-Name として入れる。
- *                         読めていなければ、受理を拒否に変える
+ *            post-auth    （外側）最終判定。TEAP が受理しても、アテステーションに合格した
+ *                         端末の名前が利用者名と一致しなければ、拒否に変える。受理なら、
+ *                         EAP Session-Id を EAP-Key-Name として入れる
  *
  * @warning 内側の応答の EAP-MSK と EAP-EMSK は秘密。FreeRADIUS のデバッグ出力は属性の値を
  *          表示するので、rd-radius はデバッグ出力を有効にしない。
@@ -129,7 +130,12 @@ static rlm_rcode_t CC_HINT(nonnull) mod_authorize(UNUSED void *instance, REQUEST
     return RLM_MODULE_NOOP;
 }
 
-/** @brief Access-Accept に EAP-Key-Name を入れる。 */
+/**
+ * @brief 最終判定を行い、受理なら Access-Accept に EAP-Key-Name を入れる。
+ * @details 証明書の検証、Crypto-Binding と TEAP の最終結果は、TEAP が受理する前に確かめて
+ *          いる。ここでは、内側の仮想サーバーの設定に頼らずに、アテステーションの合格を
+ *          確かめる。
+ */
 static rlm_rcode_t CC_HINT(nonnull) mod_post_auth(UNUSED void *instance, REQUEST *request)
 {
     if (request->reply->code != PW_CODE_ACCESS_ACCEPT)
@@ -142,6 +148,16 @@ static rlm_rcode_t CC_HINT(nonnull) mod_post_auth(UNUSED void *instance, REQUEST
     if (!tunnel)
     {
         return refuse_access_accept(request, "no TEAP tunnel (TLS 1.2 with EMS, not resumed)");
+    }
+    if (tunnel->attested_name[0] == '\0')
+    {
+        return refuse_access_accept(request, "attestation has not passed");
+    }
+    VALUE_PAIR const *user = fr_pair_find_by_num(request->packet->vps, PW_USER_NAME, 0, TAG_ANY);
+
+    if (!user || strcmp(user->vp_strvalue, tunnel->attested_name) != 0)
+    {
+        return refuse_access_accept(request, "User-Name is not the attested terminal");
     }
     /* Switch が要求したときだけ返す（RFC 7268 2.2）。 */
     if (fr_pair_find_by_num(request->packet->vps, PW_EAP_KEY_NAME, 0, TAG_ANY))

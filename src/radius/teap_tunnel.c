@@ -73,6 +73,12 @@ static bool read_tunnel(eap_handler_t const *handler, struct rd_teap_tunnel *tun
     }
     tunnel->session_id[0] = RD_EAP_TYPE_TEAP;
     tunnel->attestation = get_attestation(ssl);
+    tunnel->attested_name[0] = '\0';
+    if (tunnel->attestation && tunnel->attestation->state == RD_ATTEST_PASSED)
+    {
+        strlcpy(tunnel->attested_name, tunnel->attestation->terminal->name,
+                sizeof(tunnel->attested_name));
+    }
     return tunnel->attestation &&
            SSL_get_peer_finished(ssl, tunnel->session_id + 1, sizeof(tunnel->session_id) - 1) ==
                sizeof(tunnel->session_id) - 1 &&

@@ -26,9 +26,14 @@ struct rd_teap_tunnel
     uint8_t certificate_sha256[RD_SHA256_LENGTH]; /**< 検証済みのクライアント証明書（DER） */
     /**
      * アテステーションの状態。この要求の内側の処理（authenticate）の間だけ使える。
-     * post-auth では、rlm_eap がセッションを解放した後のことがあるので使わない。
+     * post-auth では、rlm_eap がセッションを解放した後のことがあるので使わず、下の写しを使う。
      */
     struct rd_attest_session *attestation;
+    /**
+     * この要求の前までに合格した端末の登録名。合格していなければ空文字列。最終判定は、合格の
+     * 次の要求（Crypto-Binding の確認）で行うので、この写しで足りる。
+     */
+    char attested_name[RD_ATTEST_TERMINAL_NAME_SIZE];
 };
 
 /**

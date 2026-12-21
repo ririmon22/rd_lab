@@ -14,7 +14,7 @@ linelog rd_lab_authz {
 linelog rd_lab_accept {
     filename = $ENV{RD_RUN_DIR}/decisions.log
     permissions = 0644
-    format = "%S accept user=%{User-Name} nas=%{NAS-Identifier} nas_ip=%{NAS-IP-Address} nas_port_id=%{NAS-Port-Id} calling=%{Calling-Station-Id} 事象 段階=認証・認可 結果=受理 理由=EAP-TEAP 成功と認可"
+    format = "%S accept user=%{User-Name} nas=%{NAS-Identifier} nas_ip=%{NAS-IP-Address} nas_port_id=%{NAS-Port-Id} calling=%{Calling-Station-Id} 事象 段階=認証・認可 結果=受理 理由=EAP-TEAP の成功、認可規則、アテステーションの合格"
 }
 linelog rd_lab_reject {
     filename = $ENV{RD_RUN_DIR}/decisions.log
