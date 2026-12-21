@@ -35,7 +35,7 @@ $(WPA_OBJ)/.built: $(VARS)
 	$(WPA_MAKE) $(WPA_LIB_OBJS)
 	touch $@
 
-$(OBJ)/main.o: $(HERE)/main.c $(COMMON)/rd_common.h $(VARS)
+$(OBJ)/main.o: $(HERE)/main.c $(COMMON)/rd_common.h $(COMMON)/rd_mka_status.h $(VARS)
 	mkdir -p $(OBJ)
 	$(CC) $(WPA_CFLAGS) -I$(WPA) -I$(COMMON) -c -o $@ $<
 
@@ -43,9 +43,14 @@ $(OBJ)/rd_common.o: $(COMMON)/rd_common.c $(COMMON)/rd_common.h $(VARS)
 	mkdir -p $(OBJ)
 	$(CC) $(WPA_CFLAGS) -c -o $@ $<
 
-$(STAGE)/bin/rd-supplicant: $(OBJ)/main.o $(OBJ)/rd_common.o $(WPA_OBJ)/.built
+$(OBJ)/rd_mka_status.o: $(COMMON)/rd_mka_status.c $(COMMON)/rd_mka_status.h $(VARS)
+	mkdir -p $(OBJ)
+	$(CC) $(WPA_CFLAGS) -c -o $@ $<
+
+$(STAGE)/bin/rd-supplicant: $(OBJ)/main.o $(OBJ)/rd_common.o $(OBJ)/rd_mka_status.o \
+		$(WPA_OBJ)/.built
 	mkdir -p $(dir $@)
-	$(CC) $(WPA_LDFLAGS) -o $@ $(OBJ)/main.o $(OBJ)/rd_common.o \
+	$(CC) $(WPA_LDFLAGS) -o $@ $(OBJ)/main.o $(OBJ)/rd_common.o $(OBJ)/rd_mka_status.o \
 		$(WPA_LIB_OBJS) $(WPA_LIBS) $(WPA_EXTRALIBS) -lpthread
 
 # 配布物: bin/、templates/（OSS に渡す設定の雛形）、etc/（機体ごとの設定例）、

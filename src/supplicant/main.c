@@ -5,7 +5,8 @@
  *          リンクする。src/supplicant/Makefile を参照）。2 つの wpa_supplicant
  *          インターフェースが 1 つの wpa_global と 1 つの eloop を共有する。
  *          - "auth": wired ドライバ。アクセスポート上の IEEE 802.1X EAP-TLS（TLS 1.3）。
- *          - "kay":  macsec_linux ドライバ。事前共有 CAK/CKN による標準 MKA。
+ *          - "kay":  macsec_linux ドライバ。事前共有 CAK/CKN による標準 MKA。対向は
+ *                    アクセスポートの Switch（もう一方の端末ではない）。
  *                    自端末の最終 EAP 成功後にだけ追加する。
  *
  *          EAP-TLS、MKA と暗号処理はすべて wpa_supplicant/OpenSSL が行い、MACsec の
@@ -37,13 +38,12 @@
 #include "common.h"
 #include "common/version.h"
 #include "eloop.h"
-#include "list.h"
 #include "wpa_supplicant_i.h"
 #include "eapol_supp/eapol_supp_sm.h"
 #include "pae/ieee802_1x_kay.h"
-#include "pae/ieee802_1x_kay_i.h"
 
 #include "rd_common.h"
+#include "rd_mka_status.h"
 
 /*============================================================================
  * Constants
@@ -100,17 +100,6 @@ enum disconnect_mode
     DISCONNECT_LOGOFF /**< EAPOL-Logoff を送ってから止める（メニュー 3・4） */
 };
 
-/** KaY の主参加者（principal participant）の MKA・SA の要約。 */
-struct mka_sa_summary
-{
-    bool principal;               /**< 主参加者がいる */
-    unsigned int live_peers;      /**< Live Peer の数 */
-    unsigned int potential_peers; /**< Potential Peer の数 */
-    unsigned int tx_sa_enabled;   /**< 使用中で送信が有効な送信 SA の数 */
-    unsigned int rx_sa_enabled;   /**< 使用中で受信が有効な受信 SA の数 */
-    bool key_server;              /**< 自身が Key Server */
-};
-
 /** 端末プロセスの状態。所有者は本ファイルだけで、eloop のスレッドからだけ触る。 */
 struct supplicant_state
 {
@@ -134,7 +123,7 @@ struct supplicant_state
     struct os_reltime kay_start_time; /**< KaY を起動した時刻（MKA の記録の起点） */
     bool mka_timeout_logged;          /**< MKA のタイムアウトを記録済み */
     char state[40];                   /**< 最後に記録した接続状態 */
-    struct mka_sa_summary last_reported_sa; /**< 最後に事象ログへ出した MKA・SA */
+    struct rd_mka_status last_reported_sa; /**< 最後に事象ログへ出した MKA・SA */
 
     /* 表示・記録 */
     char tag[32]; /**< rd_log のタグ */
@@ -430,57 +419,12 @@ static void format_auth_summary(char *summary, size_t summary_size)
 }
 
 /**
- * @brief KaY の主参加者の MKA・SA の状態を集める。
- * @details KaY の内部構造（ieee802_1x_kay_i.h）を読むだけで、変更しない。
- *          使用中かつ有効な SA だけを数える。
+ * @brief この端末の KaY の MKA・SA の状態を集める。
  * @return 要約。KaY が動いていなければすべて 0。
  */
-static struct mka_sa_summary collect_mka_sa_summary(void)
+static struct rd_mka_status collect_mka_status(void)
 {
-    struct mka_sa_summary summary = {0};
-    struct ieee802_1x_kay *kay = supplicant.kay != NULL ? supplicant.kay->kay : NULL;
-    struct ieee802_1x_mka_participant *participant;
-
-    if (kay == NULL)
-    {
-        return summary;
-    }
-    dl_list_for_each(participant, &kay->participant_list, struct ieee802_1x_mka_participant, list)
-    {
-        struct transmit_sa *tx_sa;
-        struct receive_sc *rx_sc;
-        struct receive_sa *rx_sa;
-
-        if (!participant->principal)
-        {
-            continue;
-        }
-        summary.principal = true;
-        summary.key_server = participant->is_key_server;
-        summary.live_peers = dl_list_len(&participant->live_peers);
-        summary.potential_peers = dl_list_len(&participant->potential_peers);
-        if (participant->txsc != NULL)
-        {
-            dl_list_for_each(tx_sa, &participant->txsc->sa_list, struct transmit_sa, list)
-            {
-                if (tx_sa->in_use && tx_sa->enable_transmit)
-                {
-                    summary.tx_sa_enabled++;
-                }
-            }
-        }
-        dl_list_for_each(rx_sc, &participant->rxsc_list, struct receive_sc, list)
-        {
-            dl_list_for_each(rx_sa, &rx_sc->sa_list, struct receive_sa, list)
-            {
-                if (rx_sa->in_use && rx_sa->enable_receive)
-                {
-                    summary.rx_sa_enabled++;
-                }
-            }
-        }
-    }
-    return summary;
+    return rd_mka_status_collect(supplicant.kay != NULL ? supplicant.kay->kay : NULL);
 }
 
 /**
@@ -516,8 +460,8 @@ static int count_lines_containing(const char *path, const char *needle)
  * @param[in] last    前回記録した要約。
  * @retval true 事象ログに出す項目（principal 以外）のいずれかが変わった。
  */
-static bool mka_sa_summary_changed(const struct mka_sa_summary *current,
-                                   const struct mka_sa_summary *last)
+static bool mka_sa_summary_changed(const struct rd_mka_status *current,
+                                   const struct rd_mka_status *last)
 {
     return current->live_peers != last->live_peers ||
            current->potential_peers != last->potential_peers ||
@@ -532,8 +476,8 @@ static bool mka_sa_summary_changed(const struct mka_sa_summary *current,
  * @param[in] last    前回記録した要約。
  * @return 結果の語。
  */
-static const char *classify_mka_sa_change(const struct mka_sa_summary *current,
-                                          const struct mka_sa_summary *last)
+static const char *classify_mka_sa_change(const struct rd_mka_status *current,
+                                          const struct rd_mka_status *last)
 {
     if (current->tx_sa_enabled > 0 && current->rx_sa_enabled > 0)
     {
@@ -558,8 +502,8 @@ static const char *classify_mka_sa_change(const struct mka_sa_summary *current,
  */
 static void observe_mka_progress(void)
 {
-    struct mka_sa_summary current = collect_mka_sa_summary();
-    const struct mka_sa_summary *last = &supplicant.last_reported_sa;
+    struct rd_mka_status current = collect_mka_status();
+    const struct rd_mka_status *last = &supplicant.last_reported_sa;
 
     if (supplicant.kay == NULL)
     {
@@ -618,7 +562,7 @@ static const char *derive_connection_state(void)
         return "authenticating";
     }
 
-    struct mka_sa_summary sa = collect_mka_sa_summary();
+    struct rd_mka_status sa = collect_mka_status();
 
     if (supplicant.kay != NULL && sa.tx_sa_enabled > 0 && sa.rx_sa_enabled > 0)
     {
@@ -831,7 +775,7 @@ static void remove_wpa_interface(struct wpa_supplicant **wpa_s)
 static void disconnect_access_port(enum disconnect_mode mode, const char *reason)
 {
     const bool send_logoff = mode == DISCONNECT_LOGOFF;
-    const struct mka_sa_summary sa = collect_mka_sa_summary();
+    const struct rd_mka_status sa = collect_mka_status();
     char macsec_ifname[IFNAMSIZ];
 
     if (supplicant.auth == NULL && supplicant.kay == NULL)
@@ -872,7 +816,7 @@ static void print_status(void)
     static const char *const validate_frames_names[] = {"disabled", "checked", "strict"};
     char auth_summary[600];
     char macsec_ifname[IFNAMSIZ];
-    const struct mka_sa_summary sa = collect_mka_sa_summary();
+    const struct rd_mka_status sa = collect_mka_status();
     const struct ieee802_1x_kay *kay = supplicant.kay != NULL ? supplicant.kay->kay : NULL;
 
     update_connection_state();

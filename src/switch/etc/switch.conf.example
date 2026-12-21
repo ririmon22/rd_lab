@@ -4,7 +4,8 @@
 # 端末 A をつなぐアクセス NIC と、端末 B をつなぐアクセス NIC（IP は付けない）。
 port_a=enp1s0
 port_b=enp2s0
-# A/B のアクセス NIC をまとめるブリッジ（rd-switch が作る）。
+# A/B の MACsec 仮想 NIC（macsec-a、macsec-b）をまとめるブリッジ（rd-switch が作る）。
+# アクセス NIC そのものはブリッジに入れない。
 bridge=br0
 # RADIUS への NIC と、その NIC に OS で設定した NAS のアドレス。RADIUS への経路
 # がこの NIC とアドレスを使うことを起動時に確かめる。
@@ -13,6 +14,11 @@ nas_addr=192.0.2.2
 radius_addr=192.0.2.1
 radius_port=1812
 secret_file=/etc/rd_lab/secrets/switch/radius.secret
+# ポートごとの事前共有 CAK/CKN: a/mka.cak、a/mka.ckn、b/mka.cak、b/mka.ckn。
+# A と B には違う値を使う（同じなら起動しない）。
+mka_bundle=/etc/rd_lab/secrets/switch
+# MKA の Key Server の優先度（0〜254。小さいほうが Key Server になる。端末は 255）。
+mka_priority=16
 # 開いたポートが更新なしで開いたままでいる秒数（異常終了時の fail-closed）。
 lease=10
 log_dir=/var/log/rd_lab

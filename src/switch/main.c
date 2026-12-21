@@ -5,18 +5,28 @@
  *          代わりにはならない。
  *
  *          hostapd 2.12 を組み込む（hostapd/main.o を除いたオブジェクトをリンクする。
- *          src/switch/Makefile を参照）。アクセスポートごとに有線 802.1X Authenticator /
- *          RADIUS NAS を 1 つ置き、このプロセスの eloop で動かす。ポートの認可は hostapd
- *          の sta_authorized_cb から受け、転送ポリシーが drop のブリッジへ libnftables
- *          で反映する。メニュー、標準入力、外部コマンドは使わない。
+ *          src/switch/Makefile を参照）。アクセスポートごとに hostapd のインターフェースを
+ *          2 つ使い、このプロセスの eloop で動かす。
+ *          - 認証用: wired ドライバ。802.1X Authenticator / RADIUS NAS。常に動く。
+ *          - KaY 用: macsec_linux ドライバ。事前共有 CAK/CKN による標準 MKA。端末を認可した
+ *                    後にだけ動かす。SAK の生成・配布は hostapd、暗号化と復号はカーネル。
  *
- *          fail-closed: ポートは閉じた状態で始まる。開いたポートはリース付きの set
+ *          MACsec はポートごとに Switch で終端する。ブリッジには MACsec 仮想 NIC
+ *          （macsec-a、macsec-b）だけを入れ、物理 NIC は入れない。物理 NIC の入口では、
+ *          EAPOL、MKA、MACsec 以外のフレームを nftables が捨てる。
+ *
+ *          転送は、認証・認可・MKA・送受信 SA・リンクの状態を別々に管理し、すべてが成立して
+ *          いるポートにだけ許す（update_forwarding）。hostapd は MKA と SA の変化を通知
+ *          しないので、MONITOR_INTERVAL_US ごとに読む。メニュー、標準入力、外部コマンドは
+ *          使わない。
+ *
+ *          fail-closed: 転送は止めた状態で始まる。許可したポートはリース付きの set
  *          要素で、このプロセスが更新し続ける。プロセスが異常終了・停止するとリース
- *          切れでポートが閉じる。終了時は全ポートを閉じる。
+ *          切れで転送が止まる。終了時は全ポートの転送を止める。
  *
- *          NIC の役割は設定で明示する: A/B 側のアクセス NIC（port_a、port_b）はブリッジ
- *          に入れ、RADIUS への NIC（radius_if）はブリッジに入れない。RADIUS 宛ての送信
- *          元は nas_addr とし、起動時にその経路をカーネルの経路表で確認する。
+ *          NIC の役割は設定で明示する: A/B 側のアクセス NIC（port_a、port_b）と、RADIUS
+ *          への NIC（radius_if）。RADIUS 宛ての送信元は nas_addr とし、起動時にその経路を
+ *          カーネルの経路表で確認する。
  *
  *          使い方: rd-switch CONFIG [KEY=VALUE...]
  *
@@ -39,11 +49,17 @@
 #include "drivers/driver.h"
 #include "ap/hostapd.h"
 #include "ap/ap_config.h"
+#include "ap/sta_info.h"
+#include "ap/wpa_auth_kay.h"
+#include "eapol_auth/eapol_auth_sm.h"
+#include "eapol_auth/eapol_auth_sm_i.h"
 #include "config_file.h"
 #include "eap_register.h"
 #include "eap_server/eap_methods.h"
 
+#include "macsec_link.h"
 #include "rd_common.h"
+#include "rd_mka_status.h"
 
 /*============================================================================
  * Constants
@@ -60,11 +76,27 @@
 #define DEFAULT_RADIUS_PORT 1812
 #define DEFAULT_RADIUS_PORT_TEXT "1812"
 
-/** 認可済みのアクセスポート名を入れる nftables の set（templates/port.nft で定義）。 */
-#define NFT_AUTH_PORTS_SET "bridge rd_lab auth_ports"
+/** 転送を許した MACsec 仮想 NIC を入れる nftables の set（templates/port.nft で定義）。 */
+#define NFT_FORWARD_PORTS_SET "bridge rd_lab forward_ports"
 
-/** ブリッジの group_fwd_mask の値。ビット 3 は PAE グループアドレス 01:80:C2:00:00:03。 */
-#define BRIDGE_GROUP_FWD_MASK_PAE "8"
+/** ブリッジの group_fwd_mask の値。リンクローカルのグループ宛てフレームを転送しない。 */
+#define BRIDGE_GROUP_FWD_MASK_NONE "0"
+
+/** 認証・認可・MKA・SA・リンクの状態を読む間隔（マイクロ秒）。 */
+#define MONITOR_INTERVAL_US 200000
+
+/** MKA の Key Server の優先度の既定値と範囲。255 は「Key Server にならない」（端末の値）。 */
+#define DEFAULT_MKA_PRIORITY 16
+#define MAX_MKA_PRIORITY 254
+
+/** CAK/CKN の 16 進文字数の範囲。CAK は 128 または 256 bit、CKN は 1〜32 バイト。 */
+#define CAK_HEX_LENGTH_128 32
+#define CAK_HEX_LENGTH_256 64
+#define CKN_HEX_MIN_LENGTH 2
+#define CKN_HEX_MAX_LENGTH 64
+
+/** CAK/CKN の文字列を置くバッファの大きさ（バイト）。 */
+#define MKA_KEY_BUFFER_SIZE 128
 
 /** 事象ログ・通常ログのタグ。 */
 #define LOG_TAG "switch"
@@ -85,17 +117,33 @@
  * Private types and state
  *===========================================================================*/
 
+/** 転送を許す条件。すべて true のときだけ転送する。 */
+struct forwarding_conditions
+{
+    bool eap_authenticated;  /**< 認可した端末の EAP 認証が成功している */
+    bool station_authorized; /**< hostapd がポートを認可している */
+    bool mka_established; /**< KaY が端末を Live Peer とし、MACsec の使用を決めている */
+    bool sa_enabled;      /**< 使用中の送信 SA と受信 SA が両方ある */
+    bool link_up;         /**< 物理 NIC のリンクがある */
+};
+
 /** アクセスポート 1 つの状態。 */
 struct access_port
 {
-    const char *ifname;               /**< アクセス NIC の名前 */
-    const char *label;                /**< a / b。nftables のカウンタ名に使う */
-    struct hostapd_iface *iface;      /**< このポートの hostapd インターフェース */
-    unsigned int authorized_stations; /**< このポートで認可済みの端末数 */
-    bool is_open; /**< nftables の set に入っている（転送を許可している） */
+    const char *ifname;                      /**< アクセス NIC（物理 NIC）の名前 */
+    const char *macsec_ifname;               /**< 対応する MACsec 仮想 NIC の名前 */
+    const char *label;                       /**< a / b。秘密のディレクトリ名に使う */
+    struct hostapd_iface *auth_iface;        /**< 認証用の hostapd インターフェース */
+    struct hostapd_iface *kay_iface;         /**< KaY 用。動いていなければ NULL */
+    unsigned int authorized_stations;        /**< このポートで認可済みの端末数 */
+    struct forwarding_conditions conditions; /**< 直近に読んだ、転送を許す条件 */
+    bool is_forwarding; /**< nftables の set に入っている（転送を許可している） */
+    bool kay_start_failed; /**< KaY の起動に失敗した。次の認可まで再試行しない */
+    bool is_key_server;    /**< Switch がこのリンクの Key Server（記録用） */
+    long carrier_changes; /**< 直近に読んだリンクの変化回数 */
 
     /* 事象ログ（rd_event）用: 直近の契機と、今回の認証での RADIUS 要求の集計。 */
-    char close_trigger[160]; /**< 次にポートを閉じたときに記録する契機 */
+    char close_trigger[160]; /**< 次に認可を解除したときに記録する契機 */
     char station_mac[18];    /**< 直近の端末 MAC（xx:xx:xx:xx:xx:xx） */
     unsigned int radius_requests_sent;
     unsigned int radius_responses_received;
@@ -107,6 +155,9 @@ struct switch_state
 {
     struct access_port ports[PORT_COUNT];
     const char *bridge;
+    const char *template_dir;
+    const char *mka_bundle; /**< ポートごとの CAK/CKN を置いたディレクトリ */
+    int mka_priority;       /**< MKA の Key Server の優先度 */
     struct nft_ctx *nft;
     int lease_s;
     struct hapd_interfaces interfaces;
@@ -115,45 +166,13 @@ struct switch_state
     int exit_code;
 };
 
-/** 転送の観測用カウンタで区別するフレームの種類。 */
-struct traffic_class
-{
-    const char *name;        /**< カウンタ名の末尾 */
-    const char *ether_match; /**< nftables の `ether type` に続く条件 */
-};
-
-/*
- * EAPOL の Packet Type（オフセット 15 バイト = 120 ビット）が 5 のものが
- * EAPOL-MKA（IEEE 802.1X）。MACsec は EtherType 0x88E5（IEEE 802.1AE）。
- */
-static const struct traffic_class traffic_classes[] = {
-    {"eapol", "0x888e @ll,120,8 != 5"},
-    {"mka", "0x888e @ll,120,8 5"},
-    {"macsec", "0x88e5"},
-    {"plain", "!= { 0x888e, 0x88e5 }"},
-};
-
 static struct switch_state lab_switch;
+
+static void on_monitor_ports(void *eloop_ctx, void *user_ctx);
 
 /*============================================================================
  * Private functions: nftables
  *===========================================================================*/
-
-/**
- * @brief destination の末尾に source を追加する（容量を超える分は切り詰める）。
- * @param[in,out] destination      NUL 終端の文字列。
- * @param[in]     source           追加する文字列。
- * @param[in]     destination_size destination の容量（バイト）。
- */
-static void append_string(char *destination, const char *source, size_t destination_size)
-{
-    size_t length = os_strlen(destination);
-
-    if (length < destination_size)
-    {
-        os_strlcpy(destination + length, source, destination_size - length);
-    }
-}
 
 /**
  * @brief nftables のコマンドを実行する。失敗したらエラーをログに出す。
@@ -174,68 +193,68 @@ static int run_nft_command(const char *command)
 }
 
 /**
- * @brief すべてのポートを閉じる（set を空にする）。
+ * @brief すべてのポートの転送を止める（set を空にする）。
  */
-static void close_all_ports(void)
+static void block_all_ports(void)
 {
-    run_nft_command("flush set " NFT_AUTH_PORTS_SET);
+    run_nft_command("flush set " NFT_FORWARD_PORTS_SET);
     for (size_t i = 0; i < PORT_COUNT; i++)
     {
-        lab_switch.ports[i].is_open = false;
+        lab_switch.ports[i].is_forwarding = false;
     }
 }
 
 /**
- * @brief ポートをリース付きで開く（set に要素を追加する）。
- * @param[in] port 開くポート。
+ * @brief ポートの転送をリース付きで許す（set に要素を追加する）。
+ * @param[in] port 転送を許すポート。
  * @retval 0      成功。
  * @retval 0 以外 nftables の失敗。
  */
-static int open_port_with_lease(const struct access_port *port)
+static int allow_forwarding_with_lease(const struct access_port *port)
 {
     char command[256];
 
     os_snprintf(command, sizeof(command),
-                "add element " NFT_AUTH_PORTS_SET " { \"%s\" timeout %ds }\n", port->ifname,
-                lab_switch.lease_s);
+                "add element " NFT_FORWARD_PORTS_SET " { \"%s\" timeout %ds }\n",
+                port->macsec_ifname, lab_switch.lease_s);
     return run_nft_command(command);
 }
 
 /**
- * @brief 開いているポートのリースを更新する。
+ * @brief 転送を許しているポートのリースを更新する。
  * @details 1 回のバッチで delete と add を行い、リースを不可分に更新する。
  * @param[in] port 更新するポート。
  * @retval 0      成功。
  * @retval 0 以外 nftables の失敗。
  */
-static int refresh_port_lease(const struct access_port *port)
+static int refresh_forwarding_lease(const struct access_port *port)
 {
     char command[256];
 
     os_snprintf(command, sizeof(command),
-                "delete element " NFT_AUTH_PORTS_SET " { \"%s\" }\n"
-                "add element " NFT_AUTH_PORTS_SET " { \"%s\" timeout %ds }\n",
-                port->ifname, port->ifname, lab_switch.lease_s);
+                "delete element " NFT_FORWARD_PORTS_SET " { \"%s\" }\n"
+                "add element " NFT_FORWARD_PORTS_SET " { \"%s\" timeout %ds }\n",
+                port->macsec_ifname, port->macsec_ifname, lab_switch.lease_s);
     return run_nft_command(command);
 }
 
 /**
- * @brief ポートを閉じる。閉じられなければ全ポートを閉じる（fail-closed）。
- * @param[in,out] port 閉じるポート。
+ * @brief ポートの転送を止める。止められなければ全ポートの転送を止める（fail-closed）。
+ * @param[in,out] port 転送を止めるポート。
  */
-static void close_port(struct access_port *port)
+static void block_forwarding(struct access_port *port)
 {
     char command[128];
 
-    os_snprintf(command, sizeof(command), "delete element " NFT_AUTH_PORTS_SET " { \"%s\" }\n",
-                port->ifname);
+    os_snprintf(command, sizeof(command), "delete element " NFT_FORWARD_PORTS_SET " { \"%s\" }\n",
+                port->macsec_ifname);
     if (run_nft_command(command) != 0)
     {
-        /* このポートを閉じられなかった: 全ポートを閉じる。 */
-        close_all_ports();
-        rd_log(LOG_TAG, "close of %s failed: all ports closed", port->ifname);
+        /* このポートだけを止められなかった: 全ポートを止める。 */
+        block_all_ports();
+        rd_log(LOG_TAG, "cannot block %s: forwarding stopped on all ports", port->ifname);
     }
-    port->is_open = false;
+    port->is_forwarding = false;
 }
 
 /**
@@ -248,83 +267,24 @@ static int lease_refresh_interval_s(void)
 }
 
 /**
- * @brief 転送の観測用カウンタの宣言と規則を、方向とポートの組ごとに追加する。
- * @details 受信（in）は「アクセスポートから入ったフレーム」、送信（out）は
- *          「アクセスポートから転送されてポートへ出たフレーム」だけを数える。
- * @param[in]     outbound      true なら送信（out）方向、false なら受信（in）方向。
- * @param[in]     port          対象のポート。
- * @param[in,out] counters      カウンタの宣言の追加先。
- * @param[in]     counters_size counters の容量（バイト）。
- * @param[in,out] rules         規則の追加先。
- * @param[in]     rules_size    rules の容量（バイト）。
- */
-static void append_traffic_counters(bool outbound, const struct access_port *port, char *counters,
-                                    size_t counters_size, char *rules, size_t rules_size)
-{
-    for (size_t i = 0; i < ARRAY_SIZE(traffic_classes); i++)
-    {
-        char counter_name[32];
-        char line[512];
-
-        os_snprintf(counter_name, sizeof(counter_name), "%s_%s_%s", outbound ? "out" : "in",
-                    port->label, traffic_classes[i].name);
-        os_snprintf(line, sizeof(line), "    counter %s { }\n", counter_name);
-        append_string(counters, line, counters_size);
-        if (outbound)
-        {
-            /* アクセスポートから転送されたフレームだけを数える。 */
-            os_snprintf(line, sizeof(line),
-                        "        iifname { \"%s\", \"%s\" } oifname \"%s\" ether type %s "
-                        "counter name \"%s\"\n",
-                        lab_switch.ports[0].ifname, lab_switch.ports[1].ifname, port->ifname,
-                        traffic_classes[i].ether_match, counter_name);
-        }
-        else
-        {
-            os_snprintf(line, sizeof(line),
-                        "        iifname \"%s\" ether type %s counter name \"%s\"\n", port->ifname,
-                        traffic_classes[i].ether_match, counter_name);
-        }
-        append_string(rules, line, rules_size);
-    }
-}
-
-/**
  * @brief テンプレート（port.nft）から nftables のルールセットを作る。
  * @param[in] template_path テンプレートのパス。
  * @return ルールセットの文字列（呼び出し側が free する）。失敗時は NULL。
  */
 static char *build_ruleset(const char *template_path)
 {
-    char counters[2048] = "";
-    char inbound_rules[4096] = "";
-    char outbound_rules[4096] = "";
-
-    /* 宣言の順序（in の全ポート → out の全ポート）は既存のルールセットと同じにする。 */
-    for (size_t i = 0; i < PORT_COUNT; i++)
-    {
-        append_traffic_counters(false, &lab_switch.ports[i], counters, sizeof(counters),
-                                inbound_rules, sizeof(inbound_rules));
-    }
-    for (size_t i = 0; i < PORT_COUNT; i++)
-    {
-        append_traffic_counters(true, &lab_switch.ports[i], counters, sizeof(counters),
-                                outbound_rules, sizeof(outbound_rules));
-    }
-
     const struct rd_template_var vars[] = {
         {"PORT_A", lab_switch.ports[0].ifname},
         {"PORT_B", lab_switch.ports[1].ifname},
-        {"COUNTERS", counters},
-        {"OBS_IN", inbound_rules},
-        {"OBS_OUT", outbound_rules},
+        {"MACSEC_A", lab_switch.ports[0].macsec_ifname},
+        {"MACSEC_B", lab_switch.ports[1].macsec_ifname},
     };
 
     return rd_render_template_file(template_path, vars, ARRAY_SIZE(vars));
 }
 
 /*============================================================================
- * Private functions: ブリッジ
+ * Private functions: MACsec 仮想 NIC とブリッジ
  *===========================================================================*/
 
 /**
@@ -387,66 +347,158 @@ static void disable_ipv6(const char *ifname)
 }
 
 /**
- * @brief ブリッジを用意し、アクセスポートを入れる。
- * @details ブリッジがなければ作る。PAE グループアドレスの転送を許し（可否は nftables
- *          が決める）、STP と IPv6 を止める。
- * @pre nftables のルールセットを読み込み済み（ポートは閉じている）。
+ * @brief ブリッジがなければ作り、端末間の中継だけをする設定にする。
+ * @details リンクローカルのグループ宛てフレーム（EAPOL・MKA）の転送、STP、IPv6 を止める。
+ * @param[in] sock ioctl 用のソケット。
  * @retval 0  成功。
- * @retval -1 ブリッジを作れない、アクセス NIC がない、ブリッジに入れられない。
+ * @retval -1 ブリッジを作れない、または group_fwd_mask を設定できない。
+ */
+static int create_bridge(int sock)
+{
+    char path[256];
+
+    if (if_nametoindex(lab_switch.bridge) == 0 && ioctl(sock, SIOCBRADDBR, lab_switch.bridge) < 0)
+    {
+        rd_log(LOG_TAG, "cannot create bridge %s: %s", lab_switch.bridge, strerror(errno));
+        return -1;
+    }
+    os_snprintf(path, sizeof(path), "/sys/class/net/%s/bridge/group_fwd_mask", lab_switch.bridge);
+    if (write_text_file(path, BRIDGE_GROUP_FWD_MASK_NONE) < 0)
+    {
+        rd_log(LOG_TAG, "cannot set group_fwd_mask of %s", lab_switch.bridge);
+        return -1;
+    }
+    os_snprintf(path, sizeof(path), "/sys/class/net/%s/bridge/stp_state", lab_switch.bridge);
+    write_text_file(path, "0");
+    disable_ipv6(lab_switch.bridge);
+    return set_interface_up(sock, lab_switch.bridge);
+}
+
+/**
+ * @brief ブリッジのポートを追加または削除する。
+ * @param[in] sock    ioctl 用のソケット。
+ * @param[in] request SIOCBRADDIF または SIOCBRDELIF。
+ * @param[in] ifname  対象のインターフェース名。
+ * @retval 0  成功。
+ * @retval -1 失敗（errno）。
+ */
+static int change_bridge_port(int sock, unsigned long request, const char *ifname)
+{
+    struct ifreq ifr;
+
+    os_memset(&ifr, 0, sizeof(ifr));
+    os_strlcpy(ifr.ifr_name, lab_switch.bridge, IFNAMSIZ);
+    ifr.ifr_ifindex = (int)if_nametoindex(ifname);
+    return ioctl(sock, request, &ifr);
+}
+
+/**
+ * @brief アクセスポートの MACsec 仮想 NIC を作り、ブリッジに入れる。
+ * @details 物理 NIC がブリッジに入っていれば外す（端末間 MACsec の版が残したもの）。前回の
+ *          異常終了で残った仮想 NIC は、古い SA ごと削除して作り直す。仮想 NIC を up に
+ *          するのは、MKA が成立したときの hostapd のドライバ。
+ * @param[in] sock ioctl 用のソケット。
+ * @param[in] port 対象のポート。
+ * @retval 0  成功。
+ * @retval -1 失敗（理由をログに出す）。
+ */
+static int setup_access_port(int sock, const struct access_port *port)
+{
+    disable_ipv6(port->ifname);
+    if (change_bridge_port(sock, SIOCBRDELIF, port->ifname) == 0)
+    {
+        rd_log(LOG_TAG, "removed access NIC %s from bridge %s", port->ifname, lab_switch.bridge);
+    }
+    if (rd_macsec_link_delete(port->macsec_ifname) < 0 ||
+        rd_macsec_link_create(port->macsec_ifname, port->ifname) < 0)
+    {
+        return -1;
+    }
+    disable_ipv6(port->macsec_ifname);
+    if (change_bridge_port(sock, SIOCBRADDIF, port->macsec_ifname) < 0)
+    {
+        rd_log(LOG_TAG, "cannot add %s to %s: %s", port->macsec_ifname, lab_switch.bridge,
+               strerror(errno));
+        return -1;
+    }
+    if (set_interface_up(sock, port->ifname) < 0)
+    {
+        rd_log(LOG_TAG, "cannot bring up %s: %s", port->ifname, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+/**
+ * @brief 全ポートの MACsec 仮想 NIC を削除する。
+ */
+static void delete_macsec_links(void)
+{
+    for (size_t i = 0; i < PORT_COUNT; i++)
+    {
+        rd_macsec_link_delete(lab_switch.ports[i].macsec_ifname);
+    }
+}
+
+/**
+ * @brief ブリッジと、全ポートの MACsec 仮想 NIC を用意する。
+ * @pre nftables のルールセットを読み込み済み（転送は止まっている）。
+ * @retval 0  成功。
+ * @retval -1 失敗（作った仮想 NIC は削除する）。
  */
 static int setup_bridge(void)
 {
-    char path[256];
     int sock = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
 
     if (sock < 0)
     {
         return -1;
     }
-    if (if_nametoindex(lab_switch.bridge) == 0 && ioctl(sock, SIOCBRADDBR, lab_switch.bridge) < 0)
-    {
-        rd_log(LOG_TAG, "cannot create bridge %s: %s", lab_switch.bridge, strerror(errno));
-        close(sock);
-        return -1;
-    }
-    /* MKA が通れるよう PAE グループアドレスを転送対象にする。可否は nft が決める。 */
-    os_snprintf(path, sizeof(path), "/sys/class/net/%s/bridge/group_fwd_mask", lab_switch.bridge);
-    if (write_text_file(path, BRIDGE_GROUP_FWD_MASK_PAE) < 0)
-    {
-        rd_log(LOG_TAG, "warning: cannot set group_fwd_mask");
-    }
-    os_snprintf(path, sizeof(path), "/sys/class/net/%s/bridge/stp_state", lab_switch.bridge);
-    write_text_file(path, "0");
-    disable_ipv6(lab_switch.bridge);
-    set_interface_up(sock, lab_switch.bridge);
-    for (size_t i = 0; i < PORT_COUNT; i++)
-    {
-        const char *port_ifname = lab_switch.ports[i].ifname;
-        int ifindex = (int)if_nametoindex(port_ifname);
 
-        if (ifindex == 0)
-        {
-            rd_log(LOG_TAG, "no interface %s", port_ifname);
-            close(sock);
-            return -1;
-        }
-        disable_ipv6(port_ifname);
+    int result = create_bridge(sock);
 
-        struct ifreq ifr;
-
-        os_memset(&ifr, 0, sizeof(ifr));
-        os_strlcpy(ifr.ifr_name, lab_switch.bridge, IFNAMSIZ);
-        ifr.ifr_ifindex = ifindex;
-        if (ioctl(sock, SIOCBRADDIF, &ifr) < 0 && errno != EBUSY)
-        {
-            rd_log(LOG_TAG, "cannot add %s to %s: %s", port_ifname, lab_switch.bridge,
-                   strerror(errno));
-            close(sock);
-            return -1;
-        }
-        set_interface_up(sock, port_ifname);
+    for (size_t i = 0; i < PORT_COUNT && result == 0; i++)
+    {
+        result = setup_access_port(sock, &lab_switch.ports[i]);
     }
     close(sock);
+    if (result < 0)
+    {
+        delete_macsec_links();
+    }
+    return result;
+}
+
+/**
+ * @brief NIC の sysfs の数値を読む。
+ * @param[in]  ifname    インターフェース名。
+ * @param[in]  attribute /sys/class/net/<ifname>/ の下のファイル名。
+ * @param[out] value     読んだ値。失敗時は変えない。
+ * @retval 0  成功。
+ * @retval -1 読めない（NIC がない、または carrier のように down の間は読めない項目）。
+ */
+static int read_link_attribute(const char *ifname, const char *attribute, long *value)
+{
+    char path[256];
+    long number;
+
+    os_snprintf(path, sizeof(path), "/sys/class/net/%s/%s", ifname, attribute);
+
+    FILE *file = fopen(path, "r");
+
+    if (file == NULL)
+    {
+        return -1;
+    }
+
+    int matched = fscanf(file, "%ld", &number);
+
+    fclose(file);
+    if (matched != 1)
+    {
+        return -1;
+    }
+    *value = number;
     return 0;
 }
 
@@ -470,8 +522,102 @@ static const char *format_port_target(const struct access_port *port, char *buff
 }
 
 /**
- * @brief 端末の認可・認可解除を受けてポートを開閉する（hostapd の sta_authorized_cb）。
- * @details ポートは、認可済みの端末が 1 台以上なら開き、0 台になったら閉じる。
+ * @brief 転送を許す条件がすべて成立しているかを判定する。
+ * @param[in] conditions 条件。
+ * @retval true すべて成立している。
+ */
+static bool is_forwarding_permitted(const struct forwarding_conditions *conditions)
+{
+    return conditions->eap_authenticated && conditions->station_authorized &&
+           conditions->mka_established && conditions->sa_enabled && conditions->link_up;
+}
+
+/**
+ * @brief 転送を許す条件をログ用の文字列にする。
+ * @param[in]  conditions  条件。
+ * @param[out] buffer      書き込み先。
+ * @param[in]  buffer_size buffer の容量（バイト）。
+ * @return buffer。
+ */
+static const char *format_conditions(const struct forwarding_conditions *conditions, char *buffer,
+                                     size_t buffer_size)
+{
+    os_snprintf(buffer, buffer_size, "eap=%s authorized=%s mka=%s sa=%s link=%s",
+                conditions->eap_authenticated ? "yes" : "no",
+                conditions->station_authorized ? "yes" : "no",
+                conditions->mka_established ? "yes" : "no", conditions->sa_enabled ? "yes" : "no",
+                conditions->link_up ? "yes" : "no");
+    return buffer;
+}
+
+/**
+ * @brief ポートの条件に合わせて、転送を許す、または止める。
+ * @details 転送を許すのは本関数だけ。許す・止めるが変わったときだけ記録する。
+ * @param[in,out] port ポート。
+ */
+static void update_forwarding(struct access_port *port)
+{
+    const bool permitted = is_forwarding_permitted(&port->conditions);
+    char target[64];
+    char conditions[96];
+
+    if (permitted == port->is_forwarding)
+    {
+        return;
+    }
+    format_port_target(port, target, sizeof(target));
+    format_conditions(&port->conditions, conditions, sizeof(conditions));
+    if (!permitted)
+    {
+        block_forwarding(port);
+        rd_log(LOG_TAG, "port %s forwarding blocked (%s)", port->ifname, conditions);
+        rd_event(LOG_TAG, "データ転送", target, "遮断", "%s", conditions);
+        return;
+    }
+    if (allow_forwarding_with_lease(port) != 0)
+    {
+        /* 閉じたまま。次の監視周期でもう一度試みる。 */
+        rd_log(LOG_TAG, "port %s could not be opened for forwarding", port->ifname);
+        rd_event(LOG_TAG, "データ転送", target, "許可できない",
+                 "nftables の更新に失敗（遮断のまま）");
+        return;
+    }
+    port->is_forwarding = true;
+    rd_log(LOG_TAG, "port %s forwarding allowed via %s (%s), lease %ds", port->ifname,
+           port->macsec_ifname, conditions, lab_switch.lease_s);
+    rd_event(LOG_TAG, "データ転送", target, "許可", "%s", conditions);
+}
+
+/**
+ * @brief 監視をすぐに 1 回行うように予約する。
+ * @details hostapd のコールバックの中で hostapd のインターフェースを作成・削除しないため、
+ *          KaY の起動と停止は eloop に戻ってから on_monitor_ports で行う。
+ */
+static void schedule_monitor_now(void)
+{
+    eloop_cancel_timeout(on_monitor_ports, NULL, NULL);
+    eloop_register_timeout(0, 0, on_monitor_ports, NULL, NULL);
+}
+
+/**
+ * @brief 端末の EAP 認証が成功した状態にあるかを、hostapd の状態機械から読む。
+ * @param[in] port ポート。
+ * @param[in] addr 端末の MAC アドレス。
+ * @retval true Authenticator PAE が AUTHENTICATED。
+ */
+static bool is_station_authenticated(const struct access_port *port, const u8 *addr)
+{
+    const struct sta_info *sta = ap_get_sta(port->auth_iface->bss[0], addr);
+
+    return sta != NULL && sta->eapol_sm != NULL &&
+           sta->eapol_sm->auth_pae_state == AUTH_PAE_AUTHENTICATED;
+}
+
+/**
+ * @brief 端末の認可・認可解除を受ける（hostapd の sta_authorized_cb）。
+ * @details ポートは、認可済みの端末が 1 台以上なら認可、0 台になったら認可解除とする。
+ *          認可だけでは転送を許さない（MKA と SA の成立を監視が確かめる）。認可解除では
+ *          その場で転送を止め、KaY の停止を予約する。
  * @param[in] ctx          対象のポート（struct access_port）。
  * @param[in] addr         端末の MAC アドレス。
  * @param[in] authorized   0 以外なら認可、0 なら認可解除。
@@ -492,47 +638,44 @@ static void on_station_authorized(void *ctx, const u8 *addr, int authorized, con
         {
             port->authorized_stations--;
         }
-        if (port->authorized_stations == 0 && port->is_open)
+        if (port->authorized_stations == 0 && port->conditions.station_authorized)
         {
-            close_port(port);
-            rd_log(LOG_TAG, "port %s unauthorized (station " MACSTR ") -> closed", port->ifname,
+            port->conditions.station_authorized = false;
+            port->conditions.eap_authenticated = false;
+            update_forwarding(port);
+            rd_log(LOG_TAG, "port %s unauthorized (station " MACSTR ")", port->ifname,
                    MAC2STR(addr));
             os_snprintf(port->station_mac, sizeof(port->station_mac), MACSTR, MAC2STR(addr));
             rd_event(LOG_TAG, "ポート認可", format_port_target(port, target, sizeof(target)),
-                     "解除（閉）", "契機=%s",
+                     "解除", "契機=%s",
                      port->close_trigger[0] != '\0' ? port->close_trigger
                                                     : "不明（直前に hostapd の事象なし）");
+            schedule_monitor_now();
         }
         return;
     }
 
     port->authorized_stations++;
-    if (port->is_open)
+    port->conditions.eap_authenticated = is_station_authenticated(port, addr);
+    if (port->conditions.station_authorized)
     {
         return;
     }
-    if (open_port_with_lease(port) == 0)
-    {
-        port->is_open = true;
-        rd_log(LOG_TAG, "port %s authorized (station " MACSTR ") -> open, lease %ds", port->ifname,
-               MAC2STR(addr), lab_switch.lease_s);
-        os_snprintf(port->station_mac, sizeof(port->station_mac), MACSTR, MAC2STR(addr));
-        /* 認可の通知は 802.1X の認証成功（Access-Accept）でだけ来る。 */
-        rd_event(LOG_TAG, "ポート認可", format_port_target(port, target, sizeof(target)),
-                 "認可（開）", "契機=802.1X 認証成功（RADIUS Access-Accept）");
-        port->close_trigger[0] = '\0';
-    }
-    else
-    {
-        rd_log(LOG_TAG, "port %s authorized but could not be opened", port->ifname);
-        rd_event(LOG_TAG, "ポート認可", format_port_target(port, target, sizeof(target)),
-                 "開けない", "nftables の更新に失敗（閉じたまま）");
-    }
+    port->conditions.station_authorized = true;
+    port->kay_start_failed = false;
+    rd_log(LOG_TAG, "port %s authorized (station " MACSTR ")", port->ifname, MAC2STR(addr));
+    os_snprintf(port->station_mac, sizeof(port->station_mac), MACSTR, MAC2STR(addr));
+    /* 認可の通知は 802.1X の認証成功（Access-Accept）でだけ来る。 */
+    rd_event(LOG_TAG, "ポート認可", format_port_target(port, target, sizeof(target)), "認可",
+             "契機=802.1X 認証成功（RADIUS Access-Accept）。転送は MKA と SA の成立まで遮断");
+    port->close_trigger[0] = '\0';
+    schedule_monitor_now();
 }
 
 /**
- * @brief 開いているポートのリースを更新する（eloop のタイムアウトとして周期実行する）。
- * @details 更新に失敗したポートは閉じる（fail-closed）。
+ * @brief 転送を許しているポートのリースを更新する（eloop のタイムアウトとして周期実行）。
+ * @details 更新に失敗したポートは転送を止める（fail-closed）。条件が成立していれば、次の
+ *          監視周期がもう一度許可を試みる。
  * @param[in] eloop_ctx 使わない。
  * @param[in] user_ctx  使わない。
  */
@@ -544,11 +687,11 @@ static void on_lease_refresh(void *eloop_ctx, void *user_ctx)
     {
         struct access_port *port = &lab_switch.ports[i];
 
-        if (port->is_open && refresh_port_lease(port) != 0)
+        if (port->is_forwarding && refresh_forwarding_lease(port) != 0)
         {
-            close_port(port);
-            rd_log(LOG_TAG, "lease refresh failed: %s closed", port->ifname);
-            rd_event(LOG_TAG, "ポート認可", port->ifname, "解除（閉）", "契機=リースの更新に失敗");
+            block_forwarding(port);
+            rd_log(LOG_TAG, "lease refresh failed: %s blocked", port->ifname);
+            rd_event(LOG_TAG, "データ転送", port->ifname, "遮断", "契機=リースの更新に失敗");
         }
     }
     eloop_register_timeout(lease_refresh_interval_s(), 0, on_lease_refresh, NULL, NULL);
@@ -557,7 +700,7 @@ static void on_lease_refresh(void *eloop_ctx, void *user_ctx)
 /**
  * @brief hostapd の BSS に対応するアクセスポートを探す。
  * @param[in] hapd hostapd の BSS（NULL 可）。
- * @return ポート。見つからなければ NULL。
+ * @return ポート。KaY 用の BSS、または見つからなければ NULL。
  */
 static struct access_port *find_port_by_hapd(const struct hostapd_data *hapd)
 {
@@ -567,7 +710,7 @@ static struct access_port *find_port_by_hapd(const struct hostapd_data *hapd)
     }
     for (size_t i = 0; i < PORT_COUNT; i++)
     {
-        if (os_strcmp(lab_switch.ports[i].ifname, hapd->conf->iface) == 0)
+        if (hapd->conf->ieee802_1x && os_strcmp(lab_switch.ports[i].ifname, hapd->conf->iface) == 0)
         {
             return &lab_switch.ports[i];
         }
@@ -739,14 +882,14 @@ static void on_hostapd_log(void *ctx, const u8 *addr, unsigned int module, int l
  *===========================================================================*/
 
 /**
- * @brief wired ドライバを初期化する（hapd_interfaces の driver_init）。
+ * @brief hostapd のドライバを初期化する（hapd_interfaces の driver_init）。
  * @details hostapd main.c の（static な）hostapd_driver_init のうち、MLD を使わない
  *          有線ポートに当てはまる部分。
  * @param[in,out] iface 初期化する hostapd インターフェース。
  * @retval 0  成功。
  * @retval -1 失敗。
  */
-static int init_wired_driver(struct hostapd_iface *iface)
+static int init_interface_driver(struct hostapd_iface *iface)
 {
     struct hostapd_data *hapd = iface->bss[0];
     struct wpa_init_params params;
@@ -802,31 +945,25 @@ static int init_wired_driver(struct hostapd_iface *iface)
 }
 
 /**
- * @brief テンプレートから hostapd の設定を作り、ポートの hostapd インターフェースを作る。
- * @details 設定は RADIUS 共有秘密を含むので、memfd に置いてパスで渡し、ディスクには
- *          書かない。展開した文字列は渡した後に消去する。
- * @param[in] port          対象のポート。
- * @param[in] template_dir  テンプレートのディレクトリ。
- * @param[in] radius_secret RADIUS 共有秘密。
+ * @brief テンプレートから hostapd の設定を作り、hostapd のインターフェースを作る。
+ * @details 設定は秘密（RADIUS 共有秘密、CAK）を含むので、memfd に置いてパスで渡し、
+ *          ディスクには書かない。展開した文字列は渡した後に消去する。
+ * @param[in] template_name テンプレートのファイル名（template_dir の下）。
+ * @param[in] vars          置換変数。
+ * @param[in] var_count     vars の要素数。
  * @return 作ったインターフェース。失敗時は NULL。
  */
-static struct hostapd_iface *
-create_port_interface(struct access_port *port, const char *template_dir, const char *radius_secret)
+static struct hostapd_iface *create_hostapd_interface(const char *template_name,
+                                                      const struct rd_template_var *vars,
+                                                      size_t var_count)
 {
-    const struct rd_template_var vars[] = {
-        {"PORT", port->ifname},
-        {"NAS_ADDR", rd_config_get_required("nas_addr")},
-        {"RADIUS_ADDR", rd_config_get_required("radius_addr")},
-        {"RADIUS_PORT", rd_config_get("radius_port", DEFAULT_RADIUS_PORT_TEXT)},
-        {"RADIUS_SECRET", radius_secret},
-        {"RADIUS_IF", rd_config_get_required("radius_if")},
-    };
     char template_path[512];
     char config_path[64];
 
-    os_snprintf(template_path, sizeof(template_path), "%s/hostapd.conf", template_dir);
+    os_snprintf(template_path, sizeof(template_path), "%s/%s", lab_switch.template_dir,
+                template_name);
 
-    char *config_text = rd_render_template_file(template_path, vars, ARRAY_SIZE(vars));
+    char *config_text = rd_render_template_file(template_path, vars, var_count);
 
     if (config_text == NULL)
     {
@@ -834,7 +971,7 @@ create_port_interface(struct access_port *port, const char *template_dir, const 
     }
 
     int config_fd =
-        rd_create_memfd_file("hostapd.conf", config_text, config_path, sizeof(config_path));
+        rd_create_memfd_file(template_name, config_text, config_path, sizeof(config_path));
 
     rd_secure_wipe(config_text, os_strlen(config_text));
     free(config_text);
@@ -847,15 +984,294 @@ create_port_interface(struct access_port *port, const char *template_dir, const 
     struct hostapd_iface *iface = hostapd_init(&lab_switch.interfaces, config_path);
 
     close(config_fd);
-    if (iface == NULL)
+    if (iface != NULL)
     {
-        return NULL;
+        iface->interfaces = &lab_switch.interfaces;
     }
-    iface->interfaces = &lab_switch.interfaces;
-    iface->bss[0]->sta_authorized_cb = on_station_authorized;
-    iface->bss[0]->sta_authorized_cb_ctx = port;
     return iface;
 }
+
+/**
+ * @brief ポートの認証用の hostapd インターフェースを作る。
+ * @param[in,out] port          対象のポート。
+ * @param[in]     radius_secret RADIUS 共有秘密。
+ * @return 作ったインターフェース。失敗時は NULL。
+ */
+static struct hostapd_iface *create_auth_interface(struct access_port *port,
+                                                   const char *radius_secret)
+{
+    const struct rd_template_var vars[] = {
+        {"PORT", port->ifname},
+        {"NAS_ADDR", rd_config_get_required("nas_addr")},
+        {"RADIUS_ADDR", rd_config_get_required("radius_addr")},
+        {"RADIUS_PORT", rd_config_get("radius_port", DEFAULT_RADIUS_PORT_TEXT)},
+        {"RADIUS_SECRET", radius_secret},
+        {"RADIUS_IF", rd_config_get_required("radius_if")},
+    };
+    struct hostapd_iface *iface = create_hostapd_interface("hostapd.conf", vars, ARRAY_SIZE(vars));
+
+    if (iface != NULL)
+    {
+        iface->bss[0]->sta_authorized_cb = on_station_authorized;
+        iface->bss[0]->sta_authorized_cb_ctx = port;
+    }
+    return iface;
+}
+
+/*============================================================================
+ * Private functions: KaY（MKA）の起動・停止とポートの監視
+ *===========================================================================*/
+
+/**
+ * @brief ポートの事前共有 CAK/CKN を読み、形式を確かめる。値はログに出さない。
+ * @details hostapd の設定の解析は、形式が誤った CAK をログに出すので、渡す前に確かめる。
+ * @param[in]  port 対象のポート。
+ * @param[out] cak  CAK（16 進文字列）。容量は MKA_KEY_BUFFER_SIZE。
+ * @param[out] ckn  CKN（16 進文字列）。容量は MKA_KEY_BUFFER_SIZE。
+ * @retval 0  成功。呼び出し側が使用後に消去する。
+ * @retval -1 読めない、または形式が誤っている（cak と ckn は消去済み）。
+ */
+static int read_mka_keys(const struct access_port *port, char *cak, char *ckn)
+{
+    char path[512];
+    bool is_valid = false;
+
+    os_snprintf(path, sizeof(path), "%s/%s/mka.cak", lab_switch.mka_bundle, port->label);
+    if (rd_read_secret_file(path, cak, MKA_KEY_BUFFER_SIZE) >= 0)
+    {
+        is_valid = rd_is_hex_string(cak, CAK_HEX_LENGTH_128, CAK_HEX_LENGTH_128) ||
+                   rd_is_hex_string(cak, CAK_HEX_LENGTH_256, CAK_HEX_LENGTH_256);
+    }
+    if (is_valid)
+    {
+        os_snprintf(path, sizeof(path), "%s/%s/mka.ckn", lab_switch.mka_bundle, port->label);
+        is_valid = rd_read_secret_file(path, ckn, MKA_KEY_BUFFER_SIZE) >= 0 &&
+                   rd_is_hex_string(ckn, CKN_HEX_MIN_LENGTH, CKN_HEX_MAX_LENGTH) &&
+                   os_strlen(ckn) % 2 == 0;
+    }
+    if (!is_valid)
+    {
+        rd_secure_wipe(cak, MKA_KEY_BUFFER_SIZE);
+        rd_secure_wipe(ckn, MKA_KEY_BUFFER_SIZE);
+        rd_log(LOG_TAG, "invalid CAK/CKN file: %s", path);
+        return -1;
+    }
+    return 0;
+}
+
+/**
+ * @brief 両ポートの CAK/CKN が使え、互いに異なることを確かめる（起動時）。
+ * @retval 0  問題なし。
+ * @retval -1 読めない、形式の誤り、または CAK か CKN が両ポートで同じ。
+ */
+static int check_mka_keys(void)
+{
+    char cak[PORT_COUNT][MKA_KEY_BUFFER_SIZE] = {{0}};
+    char ckn[PORT_COUNT][MKA_KEY_BUFFER_SIZE] = {{0}};
+    int result = 0;
+
+    for (size_t i = 0; i < PORT_COUNT && result == 0; i++)
+    {
+        result = read_mka_keys(&lab_switch.ports[i], cak[i], ckn[i]);
+    }
+    if (result == 0 && (os_strcasecmp(cak[0], cak[1]) == 0 || os_strcasecmp(ckn[0], ckn[1]) == 0))
+    {
+        rd_log(LOG_TAG, "ports A and B must use different CAK and CKN");
+        result = -1;
+    }
+    rd_secure_wipe(cak, sizeof(cak));
+    rd_secure_wipe(ckn, sizeof(ckn));
+    return result;
+}
+
+/**
+ * @brief KaY を止め、その hostapd インターフェースを解放する。
+ * @details SA はドライバが削除する。MACsec 仮想 NIC は残る（rd-switch が作ったもの）。
+ * @param[in,out] port 対象のポート。KaY が動いていなければ何もしない。
+ */
+static void stop_kay(struct access_port *port)
+{
+    if (port->kay_iface == NULL)
+    {
+        return;
+    }
+    port->kay_iface->driver_ap_teardown = 0;
+    hostapd_interface_deinit_free(port->kay_iface);
+    port->kay_iface = NULL;
+    port->is_key_server = false;
+    rd_log(LOG_TAG, "port %s KaY stopped", port->ifname);
+}
+
+/**
+ * @brief 事前共有 CAK/CKN で、ポートの KaY（MKA）を起動する。
+ * @details 端末を認可した後にだけ呼ぶ。hostapd は端末の接続を契機に MKA を作るが、KaY 用の
+ *          インターフェースは端末を扱わないので、MKA の作成を直接呼ぶ。
+ * @param[in,out] port 対象のポート。
+ * @pre port->kay_iface == NULL。
+ * @retval 0  成功。
+ * @retval -1 失敗（KaY は動いていない）。
+ */
+static int start_kay(struct access_port *port)
+{
+    char cak[MKA_KEY_BUFFER_SIZE] = "";
+    char ckn[MKA_KEY_BUFFER_SIZE] = "";
+    char priority[16];
+    const struct rd_template_var vars[] = {
+        {"PORT", port->ifname},
+        {"MKA_PRIORITY", priority},
+        {"MKA_CAK", cak},
+        {"MKA_CKN", ckn},
+    };
+
+    if (read_mka_keys(port, cak, ckn) < 0)
+    {
+        return -1;
+    }
+    os_snprintf(priority, sizeof(priority), "%d", lab_switch.mka_priority);
+    port->kay_iface = create_hostapd_interface("kay.conf", vars, ARRAY_SIZE(vars));
+    rd_secure_wipe(cak, sizeof(cak));
+    rd_secure_wipe(ckn, sizeof(ckn));
+    if (port->kay_iface == NULL)
+    {
+        return -1;
+    }
+
+    struct hostapd_data *hapd = port->kay_iface->bss[0];
+    const bool is_started = init_interface_driver(port->kay_iface) == 0 &&
+                            hostapd_setup_interface(port->kay_iface) == 0 &&
+                            ieee802_1x_create_preshared_mka_hapd(hapd, NULL) != NULL;
+
+    /* KaY は CAK を複製して持つので、設定に残った値は要らない。 */
+    rd_secure_wipe(hapd->conf->mka_cak, sizeof(hapd->conf->mka_cak));
+    if (!is_started)
+    {
+        stop_kay(port);
+        return -1;
+    }
+    rd_log(LOG_TAG, "port %s KaY started (pre-shared CKN, key server priority %d)", port->ifname,
+           lab_switch.mka_priority);
+    return 0;
+}
+
+/**
+ * @brief 物理 NIC のリンクを読む。前回から一度でも変化していれば「断があった」とする。
+ * @details 監視周期より短い断も、カーネルの変化回数（carrier_changes）で検出する。
+ * @param[in,out] port    対象のポート。
+ * @param[out]    link_up 現在リンクがあるか。
+ * @retval true 前回から断があった、または現在リンクがない。
+ */
+static bool detect_link_loss(struct access_port *port, bool *link_up)
+{
+    long carrier = 0;
+    long carrier_changes = -1;
+
+    *link_up = read_link_attribute(port->ifname, "carrier", &carrier) == 0 && carrier == 1;
+    if (read_link_attribute(port->ifname, "carrier_changes", &carrier_changes) < 0)
+    {
+        *link_up = false;
+    }
+
+    const bool has_changed = carrier_changes != port->carrier_changes;
+
+    port->carrier_changes = carrier_changes;
+    return has_changed || !*link_up;
+}
+
+/**
+ * @brief リンク断のあったポートの端末の認可を取り消す。再び通信するには再認証が必要になる。
+ * @param[in,out] port 対象のポート。
+ */
+static void revoke_authorization(struct access_port *port)
+{
+    port->conditions.link_up = false;
+    update_forwarding(port);
+    os_strlcpy(port->close_trigger, "物理リンクの断", sizeof(port->close_trigger));
+    rd_log(LOG_TAG, "port %s link lost: revoking authorization", port->ifname);
+    hostapd_free_stas(port->auth_iface->bss[0]);
+}
+
+/**
+ * @brief KaY の MKA・SA の状態を条件に写し、変化を記録する。
+ * @param[in,out] port 対象のポート。
+ */
+static void update_mka_conditions(struct access_port *port)
+{
+    const struct ieee802_1x_kay *kay =
+        port->kay_iface != NULL ? port->kay_iface->bss[0]->kay : NULL;
+    const struct rd_mka_status status = rd_mka_status_collect(kay);
+    const bool mka_established = status.principal && status.secured && status.live_peers > 0;
+    const bool sa_enabled = status.tx_sa_enabled > 0 && status.rx_sa_enabled > 0;
+    char target[64];
+
+    if (mka_established == port->conditions.mka_established &&
+        sa_enabled == port->conditions.sa_enabled && status.key_server == port->is_key_server)
+    {
+        return;
+    }
+    port->conditions.mka_established = mka_established;
+    port->conditions.sa_enabled = sa_enabled;
+    port->is_key_server = status.key_server;
+    rd_log(LOG_TAG, "port %s MKA: established=%s live_peers=%u key_server=%s tx_sa=%u rx_sa=%u",
+           port->ifname, mka_established ? "yes" : "no", status.live_peers,
+           status.key_server ? "yes" : "no", status.tx_sa_enabled, status.rx_sa_enabled);
+    rd_event(LOG_TAG, "MKA/SA", format_port_target(port, target, sizeof(target)),
+             mka_established && sa_enabled ? "送受信SA有効" : "未成立",
+             "live=%u key_server=%s tx_sa=%u rx_sa=%u", status.live_peers,
+             status.key_server ? "yes" : "no", status.tx_sa_enabled, status.rx_sa_enabled);
+}
+
+/**
+ * @brief ポート 1 つの状態を読み、KaY の起動・停止と転送の可否を決める。
+ * @param[in,out] port 対象のポート。
+ */
+static void monitor_port(struct access_port *port)
+{
+    bool link_up;
+
+    if (detect_link_loss(port, &link_up) && port->auth_iface->bss[0]->sta_list != NULL)
+    {
+        revoke_authorization(port);
+    }
+    port->conditions.link_up = link_up;
+
+    if (!port->conditions.station_authorized)
+    {
+        stop_kay(port);
+    }
+    else if (port->kay_iface == NULL && !port->kay_start_failed && start_kay(port) < 0)
+    {
+        char target[64];
+
+        port->kay_start_failed = true;
+        rd_log(LOG_TAG, "port %s KaY failed to start: forwarding stays blocked", port->ifname);
+        rd_event(LOG_TAG, "MKA", format_port_target(port, target, sizeof(target)), "開始失敗",
+                 "CAK/CKN のファイルか hostapd のログを確認。転送は遮断のまま");
+    }
+    update_mka_conditions(port);
+    update_forwarding(port);
+}
+
+/**
+ * @brief 全ポートを監視する（eloop のタイムアウトとして周期実行する）。
+ * @param[in] eloop_ctx 使わない。
+ * @param[in] user_ctx  使わない。
+ */
+static void on_monitor_ports(void *eloop_ctx, void *user_ctx)
+{
+    (void)eloop_ctx;
+    (void)user_ctx;
+    for (size_t i = 0; i < PORT_COUNT; i++)
+    {
+        monitor_port(&lab_switch.ports[i]);
+    }
+    /* 監視の中で即時の監視が予約されていれば、周期の予約に置き換える。 */
+    eloop_cancel_timeout(on_monitor_ports, NULL, NULL);
+    eloop_register_timeout(0, MONITOR_INTERVAL_US, on_monitor_ports, NULL, NULL);
+}
+
+/*============================================================================
+ * Private functions: 起動前の確認
+ *===========================================================================*/
 
 /**
  * @brief NIC と RADIUS への経路を起動前に確かめる。
@@ -937,14 +1353,13 @@ static void on_terminate_signal(int signal_number, void *signal_ctx)
 /**
  * @brief 設定ファイルと起動引数から Switch の設定を読む。
  * @details 必須項目がなければ rd_common がプロセスを終了する（終了コード 2）。
- * @param[in]  argc         main の argc（2 以上）。
- * @param[in]  argv         main の argv。
- * @param[out] template_dir テンプレートのディレクトリ。
- * @param[out] log_dir      ログのディレクトリ。
+ * @param[in]  argc    main の argc（2 以上）。
+ * @param[in]  argv    main の argv。
+ * @param[out] log_dir ログのディレクトリ。
  * @retval 0  成功。
- * @retval -1 設定ファイルを読めない、または形式の誤り。
+ * @retval -1 設定ファイルを読めない、形式の誤り、または範囲外の値。
  */
-static int load_settings(int argc, char *argv[], const char **template_dir, const char **log_dir)
+static int load_settings(int argc, char *argv[], const char **log_dir)
 {
     if (rd_config_load(argv[1], argc - 2, argv + 2) < 0)
     {
@@ -952,26 +1367,34 @@ static int load_settings(int argc, char *argv[], const char **template_dir, cons
     }
     lab_switch.ports[0].ifname = rd_config_get_required("port_a");
     lab_switch.ports[0].label = "a";
+    lab_switch.ports[0].macsec_ifname = "macsec-a";
     lab_switch.ports[1].ifname = rd_config_get_required("port_b");
     lab_switch.ports[1].label = "b";
+    lab_switch.ports[1].macsec_ifname = "macsec-b";
     lab_switch.bridge = rd_config_get("bridge", "br0");
     lab_switch.lease_s = rd_config_get_int("lease", DEFAULT_LEASE_S);
     if (lab_switch.lease_s < MIN_LEASE_S)
     {
         lab_switch.lease_s = MIN_LEASE_S;
     }
-    *template_dir = rd_config_get_path("template_dir", rd_install_path("templates"));
+    lab_switch.mka_bundle = rd_config_get_path("mka_bundle", NULL);
+    lab_switch.mka_priority = rd_config_get_int("mka_priority", DEFAULT_MKA_PRIORITY);
+    if (lab_switch.mka_priority < 0 || lab_switch.mka_priority > MAX_MKA_PRIORITY)
+    {
+        fprintf(stderr, "mka_priority must be 0..%d\n", MAX_MKA_PRIORITY);
+        return -1;
+    }
+    lab_switch.template_dir = rd_config_get_path("template_dir", rd_install_path("templates"));
     *log_dir = rd_config_get_path("log_dir", rd_install_path("var/log"));
     return 0;
 }
 
 /**
- * @brief nftables のルールセットを読み込む（全ポートが閉じた状態で始める）。
- * @param[in] template_dir テンプレートのディレクトリ。
+ * @brief nftables のルールセットを読み込む（全ポートの転送を止めた状態で始める）。
  * @retval 0  成功。
  * @retval -1 nftables の初期化、ルールセットの生成または読み込みの失敗。
  */
-static int load_packet_filter(const char *template_dir)
+static int load_packet_filter(void)
 {
     char template_path[512];
 
@@ -982,7 +1405,7 @@ static int load_packet_filter(const char *template_dir)
     }
     nft_ctx_buffer_output(lab_switch.nft);
     nft_ctx_buffer_error(lab_switch.nft);
-    os_snprintf(template_path, sizeof(template_path), "%s/port.nft", template_dir);
+    os_snprintf(template_path, sizeof(template_path), "%s/port.nft", lab_switch.template_dir);
 
     char *ruleset = build_ruleset(template_path);
 
@@ -1022,7 +1445,7 @@ static int init_hostapd_library(void)
     lab_switch.interfaces.reload_config = hostapd_reload_config;
     lab_switch.interfaces.config_read_cb = hostapd_config_read;
     lab_switch.interfaces.for_each_interface = hostapd_for_each_interface;
-    lab_switch.interfaces.driver_init = init_wired_driver;
+    lab_switch.interfaces.driver_init = init_interface_driver;
     lab_switch.interfaces.global_ctrl_sock = -1;
     lab_switch.interfaces.eloop_initialized = 1;
     dl_list_init(&lab_switch.interfaces.global_ctrl_dst);
@@ -1034,14 +1457,13 @@ static int init_hostapd_library(void)
 }
 
 /**
- * @brief RADIUS 共有秘密を読み、ポートごとの hostapd インターフェースを作る。
+ * @brief RADIUS 共有秘密を読み、ポートごとの認証用の hostapd インターフェースを作る。
  * @details 途中で失敗したら、そこまでに作ったものだけを interfaces に残す。
  *          共有秘密は使い終わったら消去する。
- * @param[in] template_dir テンプレートのディレクトリ。
  * @retval 0  共有秘密を読めた（インターフェースの作成結果は interfaces.count で分かる）。
  * @retval -1 共有秘密を読めない。
  */
-static int create_port_interfaces(const char *template_dir)
+static int create_auth_interfaces(void)
 {
     char radius_secret[256];
 
@@ -1052,24 +1474,25 @@ static int create_port_interfaces(const char *template_dir)
     }
     for (size_t i = 0; i < PORT_COUNT; i++)
     {
-        lab_switch.ports[i].iface =
-            create_port_interface(&lab_switch.ports[i], template_dir, radius_secret);
-        if (lab_switch.ports[i].iface == NULL)
+        struct access_port *port = &lab_switch.ports[i];
+
+        port->auth_iface = create_auth_interface(port, radius_secret);
+        if (port->auth_iface == NULL)
         {
             break;
         }
-        lab_switch.interfaces.iface[lab_switch.interfaces.count++] = lab_switch.ports[i].iface;
+        lab_switch.interfaces.iface[lab_switch.interfaces.count++] = port->auth_iface;
     }
     rd_secure_wipe(radius_secret, sizeof(radius_secret));
     return 0;
 }
 
 /**
- * @brief 全ポートのドライバと hostapd インターフェースを起動する。
+ * @brief 全ポートの認証用の hostapd インターフェースを起動する。
  * @retval 0 すべてのポートを起動できた。
  * @retval 1 作れなかったポートがある、または起動に失敗した（プロセスの終了コード）。
  */
-static int start_port_interfaces(void)
+static int start_auth_interfaces(void)
 {
     lab_switch.interfaces.terminate_on_error = lab_switch.interfaces.count;
     if (lab_switch.interfaces.count != PORT_COUNT)
@@ -1078,7 +1501,7 @@ static int start_port_interfaces(void)
     }
     for (size_t i = 0; i < lab_switch.interfaces.count; i++)
     {
-        if (init_wired_driver(lab_switch.interfaces.iface[i]) ||
+        if (init_interface_driver(lab_switch.interfaces.iface[i]) ||
             hostapd_setup_interface(lab_switch.interfaces.iface[i]))
         {
             return 1;
@@ -1088,20 +1511,27 @@ static int start_port_interfaces(void)
 }
 
 /**
- * @brief 全ポートを閉じてから hostapd を解放する。
- * @details 先にポートを閉じるのは、解放の途中で異常終了してもポートが開いたまま
- *          にならないようにするため（fail-closed）。
+ * @brief 全ポートの転送を止めてから hostapd を解放し、MACsec 仮想 NIC を削除する。
+ * @details 先に転送を止めるのは、解放の途中で異常終了しても転送を許したままにしないため
+ *          （fail-closed）。nftables のルールは残し、物理 NIC の平文を捨て続ける。
  */
 static void shutdown_switch(void)
 {
-    close_all_ports();
+    block_all_ports();
     rd_log(LOG_TAG, "ports closed (forward policy drop remains)");
     eloop_cancel_timeout(on_lease_refresh, NULL, NULL);
+    for (size_t i = 0; i < PORT_COUNT; i++)
+    {
+        stop_kay(&lab_switch.ports[i]);
+    }
     for (size_t i = 0; i < lab_switch.interfaces.count; i++)
     {
         lab_switch.interfaces.iface[i]->driver_ap_teardown = 0;
         hostapd_interface_deinit_free(lab_switch.interfaces.iface[i]);
     }
+    /* 端末の解放が監視を予約し直すので、解放の後に取り消す。 */
+    eloop_cancel_timeout(on_monitor_ports, NULL, NULL);
+    delete_macsec_links();
     os_free(lab_switch.interfaces.iface);
     for (size_t i = 0; wpa_drivers[i] != NULL && lab_switch.driver_global_privs != NULL; i++)
     {
@@ -1125,9 +1555,9 @@ static void shutdown_switch(void)
 
 /**
  * @brief rd-switch のエントリポイント。
- * @details 手順: 1. 全ポートを閉じた nftables を読み込み、ブリッジを用意する。
- *          2. ポートごとに hostapd の NAS を起動し、eloop を回す。
- *          3. 全ポートを閉じてから hostapd を解放する。
+ * @details 手順: 1. 転送を止めた nftables を読み込み、MACsec 仮想 NIC とブリッジを用意する。
+ *          2. ポートごとに hostapd の NAS を起動し、eloop を回す。KaY は認可の後に起動する。
+ *          3. 全ポートの転送を止めてから hostapd を解放する。
  * @param[in] argc 引数の数。
  * @param[in] argv `CONFIG [KEY=VALUE...]`。
  * @retval 0 正常終了。
@@ -1136,7 +1566,6 @@ static void shutdown_switch(void)
  */
 int main(int argc, char *argv[])
 {
-    const char *template_dir;
     const char *log_dir;
 
     if (argc < 2)
@@ -1144,7 +1573,7 @@ int main(int argc, char *argv[])
         fprintf(stderr, "usage: %s CONFIG [KEY=VALUE...]\n", argv[0]);
         return 2;
     }
-    if (load_settings(argc, argv, &template_dir, &log_dir) < 0)
+    if (load_settings(argc, argv, &log_dir) < 0)
     {
         return 2;
     }
@@ -1152,7 +1581,7 @@ int main(int argc, char *argv[])
     {
         return 1;
     }
-    if (check_network_topology() < 0)
+    if (check_network_topology() < 0 || check_mka_keys() < 0)
     {
         return 1;
     }
@@ -1163,34 +1592,32 @@ int main(int argc, char *argv[])
     wpa_debug_timestamp = 1;
     wpa_debug_level = MSG_INFO; /* 鍵を出力しない */
 
-    /* 1. どのポートもブリッジに入れる前に閉じておく。 */
-    if (load_packet_filter(template_dir) < 0)
+    /* 1. MACsec 仮想 NIC をブリッジに入れる前に、転送を止めておく。 */
+    if (load_packet_filter() < 0)
     {
         return 1;
     }
     if (setup_bridge() < 0)
     {
-        close_all_ports();
+        block_all_ports();
         return 1;
     }
-    rd_log(LOG_TAG, "bridge %s ports %s %s up; all ports unauthorized; log %s", lab_switch.bridge,
-           lab_switch.ports[0].ifname, lab_switch.ports[1].ifname, rd_log_file_path());
+    rd_log(LOG_TAG, "bridge %s ports %s(%s) %s(%s); all ports blocked; log %s", lab_switch.bridge,
+           lab_switch.ports[0].macsec_ifname, lab_switch.ports[0].ifname,
+           lab_switch.ports[1].macsec_ifname, lab_switch.ports[1].ifname, rd_log_file_path());
 
     /* 2. hostapd ライブラリ: イベントループ、ドライバ、ポートごとに1つの NAS。 */
-    if (init_hostapd_library() < 0)
+    if (init_hostapd_library() < 0 || create_auth_interfaces() < 0)
     {
-        close_all_ports();
+        block_all_ports();
+        delete_macsec_links();
         return 1;
     }
-    if (create_port_interfaces(template_dir) < 0)
-    {
-        close_all_ports();
-        return 1;
-    }
-    lab_switch.exit_code = start_port_interfaces();
+    lab_switch.exit_code = start_auth_interfaces();
     if (lab_switch.exit_code == 0)
     {
         eloop_register_timeout(lease_refresh_interval_s(), 0, on_lease_refresh, NULL, NULL);
+        schedule_monitor_now();
         rd_log(LOG_TAG, "ready: embedded hostapd %s NAS on %s %s (RADIUS %s:%s)", VERSION_STR,
                lab_switch.ports[0].ifname, lab_switch.ports[1].ifname,
                rd_config_get_required("radius_addr"),
@@ -1202,7 +1629,7 @@ int main(int argc, char *argv[])
         rd_log(LOG_TAG, "hostapd interface setup failed");
     }
 
-    /* 3. 全ポートを閉じてから hostapd を解放する。 */
+    /* 3. 全ポートの転送を止めてから hostapd を解放する。 */
     shutdown_switch();
     return lab_switch.exit_code;
 }

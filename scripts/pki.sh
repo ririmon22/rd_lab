@@ -7,7 +7,8 @@
 # バンドル（それぞれ自分の役割にだけコピーし、モード 0700/0600 を保つ）:
 #   DIR/issuer/  CA 秘密鍵と CA 証明書 - 発行用ホストに残す
 #   DIR/radius/  ca.pem radius.pem radius.key radius.secret
-#   DIR/switch/  radius.secret            （Linux Switch 用。商用機では NAS に入力する）
+#   DIR/switch/  radius.secret  a/mka.cak a/mka.ckn  b/mka.cak b/mka.ckn
+#                （Linux Switch 用。商用機では共有秘密と CAK/CKN を NAS に入力する）
 #   DIR/a/ DIR/b/  ca.pem client.pem client.key mka.cak mka.ckn
 # 秘密の値は表示しない。名前は各役割の設定と一致させる:
 # RADIUS_SERVER_NAME = radius_server_name（src/supplicant/etc/terminal-*.conf.example）、A/B の
@@ -64,11 +65,13 @@ for role in radius a b; do cp issuer/ca.pem "$role/ca.pem"; done
 # RADIUS 共有秘密（NAS <-> RADIUS）。NAS の CLI で引用符の問題が出ないよう hex にする。
 openssl rand -hex 16 > radius/radius.secret
 cp radius/radius.secret switch/radius.secret
-# 固定の A/B 組に1組の事前共有 CAK/CKN（CAK 256 bit、CKN 128 bit）。
-openssl rand -hex 32 > a/mka.cak
-openssl rand -hex 16 > a/mka.ckn
-cp a/mka.cak b/mka.cak
-cp a/mka.ckn b/mka.ckn
+# 端末と Switch の間のリンクごとに、別々の事前共有 CAK/CKN（CAK 256 bit、CKN 128 bit）。
+for side in a b; do
+    openssl rand -hex 32 > "$side/mka.cak"
+    openssl rand -hex 16 > "$side/mka.ckn"
+    mkdir "switch/$side"
+    cp "$side/mka.cak" "$side/mka.ckn" "switch/$side/"
+done
 
 chmod -R go-rwx "$dir"
 for side in a b; do

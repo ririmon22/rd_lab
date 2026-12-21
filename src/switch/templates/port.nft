@@ -1,49 +1,78 @@
-# Linux Switch 予備確認プロファイル: Linux ブリッジ上のポート単位の認可。
-# rd-switch が libnftables で一括して読み込む。ポートは未認可で始まる。
+# Linux Switch のポート制御。rd-switch が libnftables で一括して読み込む。すべてのポートは
+# 転送不可で始まる。
+
+# 物理アクセス NIC の入口。通すのは認証 EAPOL、MKA（EAPOL の Packet Type 5）、MACsec
+# だけで、平文はここで捨てる（MACsec の迂回の防止）。物理 NIC はブリッジに入れないので、
+# 通したフレームも端末間では転送されない。EAPOL と MKA はそのポートの hostapd が受け、
+# MACsec はカーネルが検証・復号して MACsec 仮想 NIC に渡す。
+table netdev rd_lab
+delete table netdev rd_lab
+table netdev rd_lab {
+    # 観測用: 物理 NIC に入ったフレームの数（plain は捨てた数）。
+    counter in_a_eapol { }
+    counter in_a_mka { }
+    counter in_a_macsec { }
+    counter in_a_plain { }
+    counter in_b_eapol { }
+    counter in_b_mka { }
+    counter in_b_macsec { }
+    counter in_b_plain { }
+
+    chain ingress_a {
+        type filter hook ingress device "@PORT_A@" priority -500; policy drop;
+        ether type 0x888e @ll,120,8 != 5 counter name in_a_eapol accept
+        ether type 0x888e @ll,120,8 5 counter name in_a_mka accept
+        ether type 0x88e5 counter name in_a_macsec accept
+        counter name in_a_plain
+    }
+
+    chain ingress_b {
+        type filter hook ingress device "@PORT_B@" priority -500; policy drop;
+        ether type 0x888e @ll,120,8 != 5 counter name in_b_eapol accept
+        ether type 0x888e @ll,120,8 5 counter name in_b_mka accept
+        ether type 0x88e5 counter name in_b_macsec accept
+        counter name in_b_plain
+    }
+}
+
 table bridge rd_lab
 delete table bridge rd_lab
 table bridge rd_lab {
-    # 認可済みのアクセスポート。rd-switch の hostapd 認可イベントでだけ変わる。
-    # 各要素はリースで、rd-switch が更新し続ける。
-    set auth_ports {
+    # 転送を許した MACsec 仮想 NIC。認証・認可・MKA・送受信 SA のすべてが有効な間だけ、
+    # rd-switch が入れる。各要素はリースで、rd-switch が更新し続ける。
+    set forward_ports {
         type ifname
         flags timeout
     }
 
-    # 観測用: ポートごとの入力（prerouting）と転送出力（forward の policy
-    # チェーンの後）を、種別ごとに数える: 認証 EAPOL（0x888e、type != 5）、
-    # MKA（0x888e、type 5）、MACsec（0x88e5）、それ以外のすべて（"plain"）。
-@COUNTERS@
+    # 観測用: 仮想 NIC から入った復号済みフレームと、仮想 NIC へ転送したフレームの数。
+    counter in_a_data { }
+    counter in_b_data { }
+    counter out_a_data { }
+    counter out_b_data { }
 
-    # 認証 EAPOL（type != 5）はブリッジせずポート自身に渡し、そのポートの
-    # hostapd が受ける。MKA（type 5）はブリッジの経路に残し、forward チェーン
-    # で可否を決める。
-    chain eapol_local {
-        type filter hook prerouting priority -300; policy accept;
-        iifname { "@PORT_A@", "@PORT_B@" } ether type 0x888e @ll,120,8 != 5 meta broute set 1
-    }
-
-    # brouting される認証 EAPOL も数えるため、eapol_local より先に数える。
     chain obs_in {
         type filter hook prerouting priority -350; policy accept;
-@OBS_IN@
+        iifname "@MACSEC_A@" counter name in_a_data
+        iifname "@MACSEC_B@" counter name in_b_data
     }
 
-    # "forward"（priority 0）の後に動く: そのチェーンが受け入れたフレーム、
-    # つまり実際に出力ポートへ転送したフレームだけがここに来る。（ブリッジの
-    # postrouting には入力デバイスがないため、転送したフレームとブリッジ自身の
-    # フレームを区別できない。）
-    chain obs_out {
-        type filter hook forward priority 100; policy accept;
-@OBS_OUT@
-    }
-
-    # アクセスポート間の転送: 両ポートとも認可済みの場合の MKA と MACsec だけ。
-    # 平文データに MACsec を迂回させない。認証 EAPOL は転送せず、ポートごとの
-    # hostapd が直接受ける。
+    # EAPOL と MACsec のフレームは、復号した中身であっても端末間で転送しない。
     chain forward {
         type filter hook forward priority 0; policy drop;
-        iifname @auth_ports oifname @auth_ports ether type 0x88e5 accept
-        iifname @auth_ports oifname @auth_ports ether type 0x888e @ll,120,8 5 accept
+        ether type { 0x888e, 0x88e5 } drop
+        iifname @forward_ports oifname @forward_ports accept
+    }
+
+    # forward が通したフレームだけがここに来る。
+    chain obs_out {
+        type filter hook forward priority 100; policy accept;
+        oifname "@MACSEC_A@" counter name out_a_data
+        oifname "@MACSEC_B@" counter name out_b_data
+    }
+
+    # Switch 自身は端末からのデータを受けない。
+    chain input {
+        type filter hook input priority 0; policy drop;
     }
 }

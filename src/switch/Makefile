@@ -14,7 +14,7 @@ OBJ := $(BUILD)/obj/switch
 VARS := $(BUILD)/obj/switch-vars.mk
 STAGE := $(DIST)/rd-switch
 HAPD_MAKE = $(MAKE) --no-print-directory -C $(HAPD) CONFIG_FILE=$(HAPD_CONFIG) \
-	BUILDDIR=$(HAPD_OBJ)
+	BUILDDIR=$(HAPD_OBJ) LIBNL_INC=/usr/include/libnl3
 NFT_CFLAGS = $(shell pkg-config --cflags libnftables)
 NFT_LIBS = $(shell pkg-config --libs libnftables)
 
@@ -35,7 +35,8 @@ $(HAPD_OBJ)/.built: $(VARS)
 	$(HAPD_MAKE) $(HAPD_LIB_OBJS)
 	touch $@
 
-$(OBJ)/main.o: $(HERE)/main.c $(COMMON)/rd_common.h $(VARS)
+$(OBJ)/main.o: $(HERE)/main.c $(HERE)/macsec_link.h $(COMMON)/rd_common.h \
+		$(COMMON)/rd_mka_status.h $(VARS)
 	mkdir -p $(OBJ)
 	$(CC) $(HAPD_CFLAGS) -I$(HAPD) -I$(COMMON) $(NFT_CFLAGS) -c -o $@ $<
 
@@ -43,9 +44,19 @@ $(OBJ)/rd_common.o: $(COMMON)/rd_common.c $(COMMON)/rd_common.h $(VARS)
 	mkdir -p $(OBJ)
 	$(CC) $(HAPD_CFLAGS) -c -o $@ $<
 
-$(STAGE)/bin/rd-switch: $(OBJ)/main.o $(OBJ)/rd_common.o $(HAPD_OBJ)/.built
+$(OBJ)/macsec_link.o: $(HERE)/macsec_link.c $(HERE)/macsec_link.h $(COMMON)/rd_common.h $(VARS)
+	mkdir -p $(OBJ)
+	$(CC) $(HAPD_CFLAGS) -I$(COMMON) -I/usr/include/libnl3 -c -o $@ $<
+
+$(OBJ)/rd_mka_status.o: $(COMMON)/rd_mka_status.c $(COMMON)/rd_mka_status.h $(VARS)
+	mkdir -p $(OBJ)
+	$(CC) $(HAPD_CFLAGS) -c -o $@ $<
+
+RD_OBJS = $(OBJ)/main.o $(OBJ)/macsec_link.o $(OBJ)/rd_common.o $(OBJ)/rd_mka_status.o
+
+$(STAGE)/bin/rd-switch: $(RD_OBJS) $(HAPD_OBJ)/.built
 	mkdir -p $(dir $@)
-	$(CC) $(HAPD_LDFLAGS) -o $@ $(OBJ)/main.o $(OBJ)/rd_common.o \
+	$(CC) $(HAPD_LDFLAGS) -o $@ $(RD_OBJS) \
 		$(HAPD_LIB_OBJS) $(HAPD_LIBS) $(NFT_LIBS) -lpthread
 
 # 配布物: bin/、templates/（hostapd の設定と nft ルールの雛形）、etc/（設定例）、
@@ -54,7 +65,8 @@ dist: $(STAGE)/bin/rd-switch
 	rm -rf $(STAGE)/templates $(STAGE)/etc $(STAGE)/tools
 	install -d -m 0755 $(STAGE)/templates $(STAGE)/etc $(STAGE)/tools
 	install -m 0755 $(ROOT)/tests/switch-observe.sh $(STAGE)/tools/
-	install -m 0644 $(HERE)/templates/hostapd.conf $(HERE)/templates/port.nft $(STAGE)/templates/
+	install -m 0644 $(HERE)/templates/hostapd.conf $(HERE)/templates/kay.conf \
+		$(HERE)/templates/port.nft $(STAGE)/templates/
 	install -m 0644 $(HERE)/etc/switch.conf.example $(STAGE)/etc/
 	sh $(MKDIST) $(STAGE) rd-switch $(VERSION) $(ARCH) $(HERE)/runtime.md $(BUILD) $(ROOT)
 
