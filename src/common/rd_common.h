@@ -17,7 +17,6 @@
 #ifndef RD_COMMON_H
 #define RD_COMMON_H
 
-#include <stdbool.h>
 #include <stddef.h>
 
 /*============================================================================
@@ -88,19 +87,13 @@ const char *rd_config_get_path(const char *key, const char *default_absolute_pat
  *===========================================================================*/
 
 /**
- * @brief 配備先の基準ディレクトリ <prefix> を返す。
+ * @brief 配備先ディレクトリ <prefix> の下のパスを返す。
  * @details 実行ファイルが <prefix>/bin/ にある前提で、/proc/self/exe から求める。
  *          ビルド機のパスやソースツリーには依存しない。
- * @return <prefix> の絶対パス（プロセス終了まで有効）。
- * @warning 実行ファイルのパスを解決できなければプロセスを終了する（終了コード 2）。
- */
-const char *rd_install_prefix(void);
-
-/**
- * @brief <prefix> の下のパスを返す。
  * @param[in] relative_path <prefix> からの相対パス。NULL 不可。
  * @return `<prefix>/<relative_path>` の絶対パス（プロセス終了まで有効）。
- * @warning メモリを確保できなければプロセスを終了する（終了コード 2）。
+ * @warning 実行ファイルのパスを解決できない、またはメモリを確保できなければ、
+ *          プロセスを終了する（終了コード 2）。
  */
 const char *rd_install_path(const char *relative_path);
 
@@ -132,16 +125,42 @@ int rd_route_source_address(const char *destination_ip, int destination_port, ch
 int rd_interface_has_ipv4(const char *ifname, const char *ipv4_address);
 
 /*============================================================================
- * ログ
+ * ログと出力ディレクトリ
+ *
+ * ログに秘密は出さないので、一般ユーザーが読める権限（ファイル 0644、ディレクトリ
+ * 0755）で作る。sudo で起動したときは、作ったものを実行元のユーザーの所有にする。
  *===========================================================================*/
+
+/**
+ * @brief ディレクトリを途中の階層も含めて作る（`mkdir -p` 相当）。
+ * @details 新しく作るディレクトリのモードは umask によらず 0755。sudo での実行なら、
+ *          所有者を実行元のユーザーにする。既存のディレクトリは変えない。
+ * @param[in] path 作るディレクトリのパス。NULL 不可。
+ * @retval 0  成功（既に存在する場合を含む）。
+ * @retval -1 パスが長すぎる、または作成に失敗した（errno を設定する）。
+ */
+int rd_make_directories(const char *path);
+
+/**
+ * @brief ログファイル `<log_dir>/<log_name>-<時刻>.log` を追記用に開く。
+ * @details なければモード 0644（umask によらない）で作る。sudo での実行なら、所有者を
+ *          実行元のユーザーにする。log_dir もなければ作る。
+ * @param[in]  log_dir   ログのディレクトリ。NULL 不可。
+ * @param[in]  log_name  ファイル名の接頭辞。NULL 不可。
+ * @param[out] path      開いたファイルのパスの書き込み先。NULL 不可。
+ * @param[in]  path_size path の容量（バイト）。
+ * @return ファイル記述子（close-on-exec。呼び出し側が close する）。失敗時は -1 で、
+ *         原因は標準エラーに出す。
+ */
+int rd_open_log_file(const char *log_dir, const char *log_name, char *path, size_t path_size);
 
 /**
  * @brief プロセス全体の標準出力と標準エラーを、端末とログファイルの両方へ送る。
  * @details 標準出力・標準エラーをパイプに付け替え、プロセス内の tee スレッドが
- *          端末と `<log_dir>/<log_name>-<時刻>.log`（モード 0600）へ写す。
+ *          端末と `<log_dir>/<log_name>-<時刻>.log` へ写す。
  *          組み込んだ OSS の出力も含む。rd-switch と rd-radius が使う。
  *          終了時の後始末（rd_log_close）を atexit に登録する。
- * @param[in] log_dir  ログのディレクトリ。なければモード 0700 で作る。NULL 不可。
+ * @param[in] log_dir  ログのディレクトリ。なければ作る。NULL 不可。
  * @param[in] log_name ログファイル名の接頭辞。NULL 不可。
  * @retval 0  成功。
  * @retval -1 ディレクトリ・ファイル・パイプ・スレッドを用意できない。
@@ -152,7 +171,7 @@ int rd_log_start_tee(const char *log_dir, const char *log_name);
 /**
  * @brief rd_log の行だけを、端末とログファイルの両方へ出す。
  * @details 対話型の rd-supplicant が使う。OSS のログは OSS 側で別ファイルに出す。
- * @param[in] log_dir  ログのディレクトリ。なければモード 0700 で作る。NULL 不可。
+ * @param[in] log_dir  ログのディレクトリ。なければ作る。NULL 不可。
  * @param[in] log_name ログファイル名の接頭辞。NULL 不可。
  * @retval 0  成功。
  * @retval -1 ディレクトリまたはファイルを用意できない。
@@ -197,20 +216,6 @@ void rd_log(const char *tag, const char *format, ...) __attribute__((format(prin
 void rd_event(const char *tag, const char *stage, const char *target, const char *result,
               const char *reason_format, ...) __attribute__((format(printf, 5, 6)));
 
-/**
- * @brief 現在の実時刻を `YYYY-mm-ddTHH:MM:SS.uuuuuu`（ローカル時刻）で書く。
- * @param[out] buffer      書き込み先。NULL 不可。
- * @param[in]  buffer_size buffer の容量（バイト）。27 以上で切り詰めなし。
- */
-void rd_format_wall_time(char *buffer, size_t buffer_size);
-
-/**
- * @brief ファイル名に使う現在時刻を `YYYYmmddTHHMMSS`（ローカル時刻）で書く。
- * @param[out] buffer      書き込み先。NULL 不可。
- * @param[in]  buffer_size buffer の容量（バイト）。16 以上。
- */
-void rd_format_file_timestamp(char *buffer, size_t buffer_size);
-
 /*============================================================================
  * 秘密
  *===========================================================================*/
@@ -236,18 +241,8 @@ int rd_read_secret_file(const char *path, char *buffer, size_t buffer_size);
  */
 void rd_secure_wipe(void *memory, size_t length);
 
-/**
- * @brief 偶数長の 16 進文字列かを判定する。
- * @param[in] text       判定する文字列。NULL 不可。
- * @param[in] min_length 許す最小の文字数。
- * @param[in] max_length 許す最大の文字数。
- * @retval true  長さが範囲内かつ偶数で、すべて 16 進数字。
- * @retval false それ以外。
- */
-bool rd_is_hex_string(const char *text, size_t min_length, size_t max_length);
-
 /*============================================================================
- * テンプレートとメモリ上のファイル
+ * テンプレート
  *===========================================================================*/
 
 /** テンプレートの置換変数。`@name@` を value に置き換える。 */
@@ -272,26 +267,18 @@ char *rd_render_template_file(const char *template_path, const struct rd_templat
                               size_t var_count);
 
 /**
- * @brief 内容をメモリ上のファイル（memfd）に書き、パスで開ける形にする。
- * @details パスで設定を受け取る OSS のパーサへ、秘密を含みうる設定をディスクに
- *          書かずに渡すため。fd は close-on-exec。
- * @param[in]  name           memfd の名前（デバッグ用）。NULL 不可。
- * @param[in]  content        書き込む内容（NUL 終端）。NULL 不可。
+ * @brief テンプレートを展開した設定をメモリ上のファイル（memfd）に置き、パスで開ける形にする。
+ * @details パスで設定を受け取る OSS のパーサへ、秘密を含みうる設定をディスクに書かずに
+ *          渡すため。展開した文字列は、memfd に写した後に消去する。
+ * @param[in]  template_path  テンプレートのパス。NULL 不可。
+ * @param[in]  vars           置換変数の配列（rd_render_template_file と同じ）。
+ * @param[in]  var_count      vars の要素数。
  * @param[out] proc_path      `/proc/self/fd/N` の書き込み先。NULL 不可。
  * @param[in]  proc_path_size proc_path の容量（バイト）。
- * @return memfd のファイル記述子（呼び出し側が close する）。失敗時は -1。
+ * @return memfd のファイル記述子（close-on-exec。呼び出し側が、OSS の解析が終わったら
+ *         close する）。失敗時は -1。
  */
-int rd_create_memfd_file(const char *name, const char *content, char *proc_path,
-                         size_t proc_path_size);
-
-/**
- * @brief ディレクトリを途中の階層も含めて作る（`mkdir -p` 相当）。
- * @details 新しく作るディレクトリのモードはすべて 0700。既存のディレクトリの
- *          モードは変えない。
- * @param[in] path 作るディレクトリのパス。NULL 不可。
- * @retval 0  成功（既に存在する場合を含む）。
- * @retval -1 パスが長すぎる、または作成に失敗した（errno を保持）。
- */
-int rd_make_private_directories(const char *path);
+int rd_render_template_memfd(const char *template_path, const struct rd_template_var *vars,
+                             size_t var_count, char *proc_path, size_t proc_path_size);
 
 #endif /* RD_COMMON_H */

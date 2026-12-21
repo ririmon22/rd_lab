@@ -1,10 +1,11 @@
 # rd_lab
 
-RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。MACsec と MKA は、端末どうしではなく、端末ごとに Switch のアクセスポートで終端する（端末 A ⇔ Switch ⇔ 端末 B の 2 区間を、別々の鍵で保護する）。複数の物理 Linux 機に役割別の配布物を置き、有線 LAN で試験する。この README は、ビルド、配布、各機での設定・起動・停止の手順を扱う。
+RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。MACsec と MKA は、端末どうしではなく、端末ごとに Switch のアクセスポートで終端する（端末 A ⇔ Switch ⇔ 端末 B の 2 区間を、別々の鍵で保護する）。ビルドしたディレクトリから直接起動でき、別の物理 Linux 機に置いて有線 LAN でも試験できる。この README は、ビルド、起動、配布、各機での設定・起動・停止の手順を扱う。
 
 - 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[端末のメニュー操作と障害時の内部動作](docs/supplicant-operation-and-faults.md)（各番号の処理、リンク断・異常終了、実機との違い）、[MKA・MACsec 技術資料](docs/mka_macsec_technical_reference.md)。作業の指示は[スイッチ終端への変更](docs/switch-terminated-macsec-instructions.md)と[Phase 2・3](docs/phase2-phase3-instructions.md)
 - 試験（32 件。機能 5、セキュリティ 16、信頼性 6、性能 5）: [試験仕様書](docs/testing/test-specification.md)（目的と合格基準）、[試験実施手順書](docs/testing/netns-test-procedure.md)（名前空間での操作）、[試験設計書](docs/testing/test-design.md)（要求・リスク、異常検知の仕組みと障害検知マトリクス、制限事項）、[性能試験計画書](docs/testing/performance-plan.md)、[トレーサビリティ表](docs/testing/traceability.md)
 - スイッチ終端の構成で実行した試験: `tests/netns-lab.sh` の 31 項目（SM-01〜15、P2-01〜12、P3-01〜04。[実施結果](docs/phase2-phase3-results.md)）。上の 32 件は、この構成に合わせて見直したが、まだ正式に実施していない
+- ビルド構成・権限の簡素化（2026-12-21）の[変更内容と試験結果](docs/build-simplification.md)
 - 過去の試験（旧体系 T01〜T11。**端末間 MACsec の版の結果で、いまの構成の合格には使わない**）: [検査結果](docs/test-results.md)（QEMU 4 台の予備確認）、[旧 ID と新しい項目の対応](docs/test-spec.md)
 - 基準タグ（どれも端末間 MACsec の版）: `baseline-v0.2.3`（`baseline-v0.2.2` の実装のまま、T09 の改変点を Switch の中継点に移した検査と、接続中の SAK 世代交代の検査 T11 を足した版）。`baseline-v0.2.2`（`baseline-v0.2.1` の実装のまま、MACsec の追加検査 T08〜T10 と検査結果を足した版。アテステーション導入の比較基準）も固定のまま残す。`baseline-v0.2.1`（`baseline-v0.2.0` に試験判定用の事象ログと QEMU 4 台の試験・検査結果を足した版。方針は同じ）も固定のまま残す。`baseline-v0.2.0`（Ubuntu 24.04 での役割別ビルド、実機への配布、有線試験手順）は固定のまま残す。前の基本形 `baseline-v0.1.0`（単一機の netns 予備確認まで）は固定のまま残す
 - 範囲外: TEAP、独自の鍵導出・鍵配送、アテステーション、VLAN/ACL の動的割り当て
@@ -32,39 +33,37 @@ RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。MACsec と MKA は、端�
 ### 1.1 ビルド
 
 ```sh
-sudo apt install build-essential pkg-config patchelf libssl-dev libnl-3-dev \
+sudo apt install build-essential pkg-config patchelf curl libssl-dev libnl-3-dev \
     libnl-genl-3-dev libnl-route-3-dev libnftables-dev libtalloc-dev
-# <dir> に固定版の配布 tar を置く（展開前に SHA-256 を照合する。値は src/common/oss.mk）:
-#   wpa_supplicant-2.12.tar.gz  hostapd-2.12.tar.gz  freeradius-server-3.2.11.tar.gz
-make -C src/supplicant OSS_SOURCES=<dir>   # 端末 A/B 用
-make -C src/radius     OSS_SOURCES=<dir>   # RADIUS 用
-make -C src/switch     OSS_SOURCES=<dir>   # Linux Switch 用（構成 B のみ）
-make OSS_SOURCES=<dir> all                 # 3 つとも（ルートの Makefile は上の 3 つを呼ぶだけ）
+make                      # 3 役割すべて。make -j4 のように並列でもよい
+make -C src/radius        # 1 役割だけなら、次のどれか
+make -C src/switch
+make -C src/supplicant
+make clean                # build/ を消す
 ```
 
-- 出力は `build/dist/` に置かれる。`build/dist/<役割>/` は展開済みの中身、`build/dist/<役割>-<版>-<arch>.tar.gz` は配布する tar。
-- `BUILD=<絶対パス>` で出力先を変えられる。`VERSION=` で配布物の版名を指定できる。既定は `git describe`。
-- `make -C src/<役割> clean` でその役割を、`make clean` で `build/` 全体を消す。
-- 配布物を作るときに `src/common/mkdist.sh` が次の点を検査する。どれかに当たればビルドは失敗する。
-  - ELF の RPATH/RUNPATH が `$ORIGIN` 相対だけであること
-  - ビルド機のパス（`build/`、リポジトリ）が残っていないこと
-  - 同梱しない共有ライブラリがすべて OS のパッケージで解決できること
+- 出力は `build/rd-radius/`、`build/rd-switch/`、`build/rd-supplicant/`。実行ファイル、ライブラリ、設定例、テンプレートだけが入り、そのまま起動できる（[1.2](#12-ビルドしたディレクトリから起動する)）。
+- OSS は固定版（wpa_supplicant 2.12、hostapd 2.12、FreeRADIUS 3.2.11）を使う。リリース tar は `oss-src/` になければ配布元から取得し、展開する前に SHA-256 を照合する（版・URL・値は `src/common/oss.mk`）。ネットワークのない機体では、3 つの tar を `oss-src/` に置いてから `make` する。別の場所にあるときは `make OSS_SOURCES=<dir>` とする。`make clean` は `oss-src/` を消さない。
+- `sudo make` はしない。生成物が root の所有になり、一般ユーザーで消せなくなる。
 
-### 1.2 配布物の中身
+### 1.2 ビルドしたディレクトリから起動する
 
-| 配布物 | 中身 | OS 側で入れるもの |
-| --- | --- | --- |
-| `rd-supplicant-<版>-<arch>.tar.gz` | `bin/rd-supplicant`、`templates/`（auth.conf、kay.conf）、`etc/terminal-{a,b}.conf.example`、`tools/send-frames.py`（試験フレーム送信） | `libssl3t64 libnl-3-200 libnl-genl-3-200 libnl-route-3-200`。カーネルの `macsec` モジュール |
-| `rd-radius-<版>-<arch>.tar.gz` | `bin/rd-radius`、`lib/`（同梱の libfreeradius-*.so と rlm_eap、rlm_eap_tls、rlm_linelog）、`share/freeradius/`（辞書）、`raddb/`、`etc/radius.conf.example` | `libssl3t64 libtalloc2 libcrypt1`（一覧は `DEPENDS.txt`） |
-| `rd-switch-<版>-<arch>.tar.gz` | `bin/rd-switch`、`templates/`（hostapd.conf、kay.conf、port.nft）、`etc/switch.conf.example`、`tools/switch-observe.sh`（転送の許可・カウンタの観測） | `libssl3t64 libnftables1 libnl-3-200 libnl-genl-3-200 libnl-route-3-200`（と、その依存の libnftnl11 など。一覧は `DEPENDS.txt`）。カーネルの `macsec`、`bridge`、`nf_tables`（netdev・bridge ファミリー） |
+リポジトリの一番上で行う。設定例に、NIC 名・アドレス・秘密・ログの場所だけを `KEY=VALUE` で上書きする。
 
-- どの配布物にも `DEPENDS.txt`、`VERSION`、`MANIFEST.sha256` が入る。
-  - `DEPENDS.txt`: 対象 CPU アーキテクチャ、OS、必要なカーネル機能と、ビルド機で `ldd` と `dpkg` から求めたパッケージ一覧。
-  - `VERSION`: 配布物の名前・版・arch。
-  - `MANIFEST.sha256`: 中身のファイルのチェックサム。
-- 配布物は展開先の絶対パスに依存しない。実行ファイルは自分の位置（`/proc/self/exe`）から `<展開先>` を求め、`templates/`、`raddb/`、`lib/`、`share/freeradius/` の既定値に使う。`rd-radius` の RUNPATH は `$ORIGIN/../lib`、同梱ライブラリの RUNPATH は `$ORIGIN`。
-- 配布物には秘密を入れない。設定例も秘密を含まない。
-- 対象: ビルド機と同じ CPU アーキテクチャ（`<arch>`。`dpkg --print-architecture` の値）と Ubuntu 24.04。他の版の OS は対象外。
+```sh
+scripts/pki.sh init                       # 初回だけ。secrets/ を作る（1.3）
+sudo modprobe macsec
+# RADIUS、Linux Switch、端末 A を、それぞれのターミナル（またはそれぞれの機体・名前空間）で起動する
+sudo build/rd-radius/bin/rd-radius build/rd-radius/etc/radius.conf.example \
+    listen_if=<RADIUS側NIC> bundle=secrets/radius run_dir=run/radius log_dir=logs
+sudo build/rd-switch/bin/rd-switch build/rd-switch/etc/switch.conf.example \
+    port_a=<A側NIC> port_b=<B側NIC> radius_if=<RADIUS側NIC> \
+    secret_file=secrets/switch/radius.secret log_dir=logs
+sudo build/rd-supplicant/bin/rd-supplicant build/rd-supplicant/etc/terminal-a.conf.example \
+    access_if=<NIC> bundle=secrets/a log_dir=logs
+```
+
+アドレスの設定、機体ごとの設定ファイルの作り方、メニューの使い方は [4 章](#4-各実機での設定起動停止)にある（パスの `/opt/` は `build/` に読み替える）。3 役割を 1 台で動かして確かめるだけなら、名前空間・配線・秘密まで自動で用意する `sudo tests/netns-lab.sh` が早い（[6 章](#6-netns-による予備確認ビルド機または-vm)）。
 
 ### 1.3 証明書と秘密（発行用ホスト。ビルド機と兼ねてよい）
 
@@ -86,7 +85,48 @@ scripts/pki.sh init            # secrets/ に役割別バンドルを作る（�
 - 前の版で作った `secrets/` も使える。`mka.cak`・`mka.ckn` は読まないので、各機から消してよい。前の版の設定ファイルに `mka_bundle` が残っていても無視する。
 - 秘密はディスクに展開しない。OSS へはメモリ上で渡す（memfd または自プロセスの環境変数）。OSS のログは鍵を出さない水準に固定する。
 
-## 2. 配布物と秘密を各機へコピーする
+### 1.4 ログ・試験結果の権限
+
+秘密を含まない生成物（ログ、試験結果、pcap、ビルドの出力、設定例）は、ファイル 0644、ディレクトリ 0755 で作る。`sudo` で起動した役割と試験が作るログ・ディレクトリ・試験結果は、実行元のユーザーの所有になる。そのため、一般ユーザーのまま閲覧・コピー・編集・削除ができる。
+
+- 例外は RADIUS の `decisions.log`。組み込みの FreeRADIUS が作るので root の所有（0644）になる。閲覧・コピーと、`run_dir` を役割が作った場合の削除は、一般ユーザーでできる。
+- root で直接ログインして起動した場合（`sudo` を使わない場合）は、root の所有になる。
+- 既にあるディレクトリの権限は変えない。
+- 秘密（`secrets/`、`/etc/rd_lab/secrets/`）は 0700/0600 のまま。group/world から読める秘密ファイルは、各役割が読み込みを拒否する。
+
+前の版で作った生成物（0700/0600、root の所有）は、次のように直す。途中で止まった試験の結果には試験用の `secrets/` が残っていることがあるので、それは除く。
+
+```sh
+D=logs                                    # または /var/log/rd_lab、build など
+sudo chown -R "$USER:" "$D"
+find "$D" -name secrets -prune -o -type d -exec chmod 0755 {} + -o -type f -exec chmod 0644 {} +
+```
+
+`build/` は実行ファイルを含むので、`chown` の後に `make clean` して作り直すほうが確実。
+
+## 2. 別の機体へ配布する（必要なときだけ）
+
+### 2.1 配布用の tar を作る
+
+```sh
+make dist      # build/dist/rd-<役割>-<版>-<arch>.tar.gz を作る
+```
+
+通常のビルドと試験には要らない。`scripts/mkdist.sh` が、ビルドの出力に次を足して tar にする。
+
+| 追加するもの | 内容 |
+| --- | --- |
+| `tools/` | 試験の補助。端末は `send-frames.py`（試験フレーム送信）、Switch は `switch-observe.sh`（転送の許可・カウンタの観測） |
+| `DEPENDS.txt` | 必要なカーネル機能と、`ldd`・`dpkg` で求めた OS のパッケージ一覧 |
+| `VERSION` | 名前・版（`git describe`）・CPU アーキテクチャ |
+| `MANIFEST.sha256` | 中身のファイルのチェックサム |
+
+- 実行ファイルとライブラリの RUNPATH が `$ORIGIN` 相対だけであること、ビルド機のパスが残っていないこと、使う共有ライブラリがすべて OS のパッケージで解決できることを検査し、外れれば失敗する。
+- 展開先の絶対パスに依存しない。実行ファイルは自分の位置（`/proc/self/exe`）から `<展開先>` を求め、`templates/`、`raddb/`、`lib/`、`share/freeradius/` の既定値に使う。
+- 秘密は入れない。設定例も秘密を含まない。
+- 対象は、ビルド機と同じ CPU アーキテクチャと Ubuntu 24.04。
+
+### 2.2 コピーする
 
 ビルド機から、SSH などの管理用ネットワークでコピーする。試験用の有線リンク（アクセス回線、RADIUS 回線）は使わない。
 
@@ -119,7 +159,7 @@ sudoedit /etc/rd_lab/<役割>.conf     # NIC 名・アドレス・秘密の場�
 
 - NIC 名は `ip -br link` で確認する。試験用の NIC は NetworkManager / systemd-networkd の管理対象から外す。例: `nmcli device set <NIC> managed no`。OS の 802.1X サプリカントも動かさない。
 - 設定ファイルの相対パスは、そのファイルのあるディレクトリ基準で解決する。起動時の `KEY=VALUE` 引数で一時的に上書きでき、その相対パスは作業ディレクトリ基準になる。
-- ログは `log_dir`（例 `/var/log/rd_lab`）に出る。各役割は起動時にそのディレクトリを作る（0700）。
+- ログは `log_dir`（例 `/var/log/rd_lab`）に出る。各役割は起動時に、なければそのディレクトリを作る（0755。ログは 0644。[1.4](#14-ログ試験結果の権限)）。
 
 ## 4. 各実機での設定・起動・停止
 
@@ -209,38 +249,35 @@ sudo /opt/rd-switch/tools/switch-observe.sh show                 # 転送の許�
 
 正式な試験は[試験実施手順書](docs/testing/netns-test-procedure.md)を見ながら人が行う。ここのスクリプトは、スイッチ終端の構成が動くかを自動で見るためのもので、出力の IDのうち SM は[スイッチ終端への変更の指示](docs/switch-terminated-macsec-instructions.md)の 5 章、P2・P3 は [Phase 2・3 の指示](docs/phase2-phase3-instructions.md)の 4 章・5 章に対応する（[内容](docs/detailed-design.md#9-試験の実施方法)）。
 
-物理試験の前に、配布物が組み合わせて動くことを1台で確かめる。名前空間と veth で構成 B を模擬する。物理 NIC とケーブルによる実機試験の代わりにはならない。
+物理試験の前に、3 役割が組み合わせて動くことを1台で確かめる。名前空間と veth で構成 B を模擬する。物理 NIC とケーブルによる実機試験の代わりにはならない。
 
 ```sh
-sudo tests/netns-lab.sh                       # build/dist の配布物を使う。logs/netns-<時刻>/results.md
-sudo RD_DIST=<dir> tests/netns-lab.sh         # tar を別の場所に展開した配布物を使う
+sudo tests/netns-lab.sh                       # make の出力（build/）を使う。結果は logs/netns-<時刻>/results.md
+sudo RD_DIST=<dir> tests/netns-lab.sh         # 配布用の tar を <dir> に展開したものを使う
 sudo tests/netns-lab.sh --group basic OUT_DIR # 1 つの組だけ（basic / attack / fault / keys / keying / session / cipher）
 tests/check-secrets.sh SECRETS_DIR LOG_DIR... # ログ・捕捉・git 履歴への秘密混入確認
 ```
 
-- 各役割は、配布物の `etc/*.conf.example` を設定に使い、NIC 名・アドレス・秘密・ログ先だけを `KEY=VALUE` で上書きして起動する。
-- `rd-radius` は `FR_LIBRARY_PATH` に存在しないパスを入れて起動する。配布物の `lib/` だけからモジュールを読むことを確かめるため。
+- 各役割は、`etc/*.conf.example` を設定に使い、NIC 名・アドレス・秘密・ログ先だけを `KEY=VALUE` で上書きして起動する。
+- `rd-radius` は `FR_LIBRARY_PATH` に存在しないパスを入れて起動する。`build/rd-radius/lib/` だけからモジュールを読むことを確かめるため。
+- 結果は、`sudo` を実行したユーザーの所有になる（0644/0755）。
 - 互いに依存しない 7 つの組を、別々の名前空間で同時に動かす（全体で約 1 分半）。
 - 試験用の秘密はその場で作り、終了時に削除する。
 
 ### 共通処理の単体試験
 
-`src/common/rd_common.c`（設定、秘密ファイル、テンプレート、memfd、ディレクトリ、経路、ログの書式）と `src/common/rd_eap_session.c`（EAP Session-Id の検査）を、OSS を使わずにホストで確かめる。root 権限は不要で、ループバックだけを使う。
+`src/common/rd_common.c`（設定、秘密ファイル、テンプレート、memfd、ログとディレクトリの権限、経路、ログの書式）と `src/common/rd_eap_session.c`（EAP Session-Id の検査）を、OSS を使わずにホストで確かめる。root 権限は不要で、ループバックだけを使う。
 
 ```sh
-make -C tests/unit              # 101 項目。失敗した項目は条件・期待値・実測値を出す
-make -C tests/unit SANITIZE=1   # ASan・UBSan を有効にする
+make -C tests/unit              # 96 項目。失敗した項目は条件・期待値・実測値を出す
+make -C tests/unit SANITIZE=1   # ASan・UBSan を有効にする（切り替えるときは先に make -C tests/unit clean）
 ```
-
-### QEMU 4 台による予備確認（端末間 MACsec の版だけ）
-
-`tests/qemu4/` は、独立した仮想機 4 台に `baseline-v0.2.3` までの配布物を展開し、旧体系の T01〜T11 を行うもの。端末間 MACsec を前提にしているので、**スイッチ終端の配布物には使えない**（未対応）。手順は [tests/qemu4/README.md](tests/qemu4/README.md)、結果は[検査結果](docs/test-results.md)。物理 NIC・ケーブル・商用 Switch の試験の代わりにはならない。
 
 ## 7. 結果の記録
 
 [試験仕様書 2.4](docs/testing/test-specification.md#24-証跡と秘密)と[トレーサビリティ表 6 章](docs/testing/traceability.md#6-実行結果の記録の形式)に従う。主な記録項目は次のとおり。
 
-- 配布物の `VERSION` と `MANIFEST.sha256`
+- Git のコミット（配布用の tar を使ったときは `VERSION` と `MANIFEST.sha256`）
 - 機器・NIC・ケーブルの対応
 - OS とカーネルの版
 - 商用 Switch の機種・FW・設定

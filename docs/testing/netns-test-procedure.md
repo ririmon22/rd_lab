@@ -94,7 +94,7 @@ root で行う。隔離した試験機を使う。名前空間の中だけで通
 sudo apt-get install -y iproute2 nftables tcpdump tshark iperf3 iputils-ping python3 binutils openssl ethtool wpasupplicant tmux
 ```
 
-ビルドは README の手順で行い、`build/dist/rd-radius`、`rd-switch`、`rd-supplicant` ができていること。
+README の手順で `make dist` を行い、`build/dist/rd-radius`、`rd-switch`、`rd-supplicant` ができていること（この手順では、`VERSION` と `MANIFEST.sha256` も使うため、配布用の中身を `/opt` に置く）。
 
 ### 2.3 配置（初回だけ）
 
@@ -103,8 +103,7 @@ sudo apt-get install -y iproute2 nftables tcpdump tshark iperf3 iputils-ping pyt
 ```bash
 for r in radius switch supplicant; do rm -rf /opt/rd-$r; cp -r build/dist/rd-$r /opt/; done
 chown -R root:root /opt/rd-radius /opt/rd-switch /opt/rd-supplicant
-umask 077
-mkdir -p /etc/rd_lab /var/log/rd_lab/evidence
+install -d -m 0755 /etc/rd_lab /var/log/rd_lab /var/log/rd_lab/evidence   # 既にあれば 0755 に直る。秘密は次の 2 つが 0700/0600 で作る
 scripts/pki.sh init /etc/rd_lab/secrets                      # CA・証明書・RADIUS 共有秘密を作る（値は表示されない。MKA の鍵は作らない）
 tests/netns/mkvariants.sh /etc/rd_lab/secrets /etc/rd_lab/variants   # 試験用の不正な証明書と鍵
 cp /opt/rd-radius/etc/radius.conf.example /etc/rd_lab/radius.conf
@@ -210,6 +209,7 @@ cp -p $(ls -t /var/log/rd_lab/supplicant-A-2*.log | head -1) $(ls -t /var/log/rd
       /run/rd_lab/radius/decisions.log $E/
 cat /opt/rd-*/VERSION > $E/versions.txt; uname -r >> $E/versions.txt; ip -V >> $E/versions.txt
 bash $RD/tests/check-secrets.sh $CONF/secrets $E      # 「no … found」なら秘密の値は入っていない
+chown -R "${SUDO_USER:-root}:" /var/log/rd_lab           # 一般ユーザーで閲覧・コピー・編集・削除できるようにする
 ```
 
 証跡（とくに pcap）はコミットしない。秘密鍵・MSK・CAK・共有秘密の値を記録に書かない。`ip macsec show` の `key` は鍵の識別子で、鍵の値ではない。
@@ -1928,7 +1928,7 @@ grep -h rtt rtt-sec-*.txt rtt-plain-*.txt | tee rtt.txt | head
 | [`wire_times.py`](../../tests/netns/wire_times.py) | 捕捉から回線上の時刻を取る | `python3 $T/wire_times.py connect/rekey CSV --lan-a P --lan-b P … --out F` | 試行ごとの区間（ミリ秒） | PRF-001〜003 |
 | [`stats.py`](../../tests/netns/stats.py) | 統計 | `python3 $T/stats.py CSV [列…]` | 件数、最小、中央値と 95% 信頼区間、平均、最大、標準偏差、IQR、P95（20 件以上）、P99（100 件以上） | PRF-001〜004 |
 
-既存の道具: [`tests/send-frames.py`](../../tests/send-frames.py)（`$SF`。試験フレーム）、[`tests/qemu4/macsec-frames.py`](../../tests/qemu4/macsec-frames.py)（`$MF`。MACsec フレームの一覧・比較・再送。`stats` は `ip -s macsec show` の統計を 1 行にし、前後の差分に使う。`pingstat` は ping の欠落と最大間隔）、[`tests/check-secrets.sh`](../../tests/check-secrets.sh)（秘密の走査）、`/opt/rd-switch/tools/switch-observe.sh`（`$OBS`。カウンタの差分）。
+既存の道具: [`tests/send-frames.py`](../../tests/send-frames.py)（`$SF`。試験フレーム）、[`tests/netns/macsec-frames.py`](../../tests/netns/macsec-frames.py)（`$MF`。MACsec フレームの一覧・比較・再送。`stats` は `ip -s macsec show` の統計を 1 行にし、前後の差分に使う。`pingstat` は ping の欠落と最大間隔）、[`tests/check-secrets.sh`](../../tests/check-secrets.sh)（秘密の走査）、[`tests/switch-observe.sh`](../../tests/switch-observe.sh)（`$OBS`。カウンタの差分）。
 
 `cycle.py` の CSV の主な列: `T_OP`（操作の時刻）、`E00` 接続開始、`E05` EAP 成功、`E06` KaY 起動、`E09` 送受信 SA 有効、`E12` 最初の ping の応答、`T_DISC`・`DISC_DONE` 切断の操作と完了。区間は `S_AUTH`=E05−E00、`S_KAY`=E06−E05、`S_MKA`=E09−E06、`S_FIRST`=E12−E09、`S_TOTAL`=E12−E00。`E09` は端末の 0.2 秒ごとの確認で検出するので、最大 0.2 秒遅れる。
 

@@ -592,7 +592,6 @@ static void update_connection_state(void)
 /**
  * @brief テンプレートから設定を作り、wpa_supplicant のインターフェースを追加する。
  * @details 設定は秘密の置き場所を含むので、memfd に置いてパスで渡し、ディスクには書かない。
- *          展開した文字列は渡した後に消去する。
  * @param[in] driver        wpa_supplicant のドライバ名。
  * @param[in] template_name テンプレートのファイル名（template_dir の下）。
  * @param[in] vars          置換変数。
@@ -609,18 +608,9 @@ static struct wpa_supplicant *add_wpa_interface(const char *driver, const char *
     os_snprintf(template_path, sizeof(template_path), "%s/%s", supplicant.template_dir,
                 template_name);
 
-    char *config_text = rd_render_template_file(template_path, vars, var_count);
-
-    if (config_text == NULL)
-    {
-        return NULL;
-    }
-
     int config_fd =
-        rd_create_memfd_file(template_name, config_text, config_path, sizeof(config_path));
+        rd_render_template_memfd(template_path, vars, var_count, config_path, sizeof(config_path));
 
-    rd_secure_wipe(config_text, os_strlen(config_text));
-    free(config_text);
     if (config_fd < 0)
     {
         return NULL;
@@ -1394,16 +1384,27 @@ static int load_settings(int argc, char *argv[], const char **log_dir)
  * @brief 組み込みの wpa_supplicant を初期化し、事象のコールバックを登録する。
  * @param[in] log_dir OSS ログを置くディレクトリ。
  * @retval 0  成功。
- * @retval -1 wpa_supplicant_init の失敗。
+ * @retval -1 ログファイルを作れない、または wpa_supplicant_init の失敗。
  */
 static int start_wpa_supplicant(const char *log_dir)
 {
     struct wpa_params params;
-    char stamp[32];
+    char log_name[64];
 
-    rd_format_file_timestamp(stamp, sizeof(stamp));
-    os_snprintf(supplicant.oss_log_path, sizeof(supplicant.oss_log_path),
-                "%s/supplicant-%s-wpa-%s.log", log_dir, supplicant.identity, stamp);
+    /*
+     * wpa_supplicant は既存のファイルには追記する。なければ 0640 で作るので、rd_common の
+     * 権限と所有者で先に作っておく。
+     */
+    os_snprintf(log_name, sizeof(log_name), "supplicant-%s-wpa", supplicant.identity);
+
+    int log_fd = rd_open_log_file(log_dir, log_name, supplicant.oss_log_path,
+                                  sizeof(supplicant.oss_log_path));
+
+    if (log_fd < 0)
+    {
+        return -1;
+    }
+    close(log_fd);
 
     os_memset(&params, 0, sizeof(params));
     params.wpa_debug_level = MSG_INFO; /* MSG_DEBUG や -K 相当は使わない: 鍵を出力しない */

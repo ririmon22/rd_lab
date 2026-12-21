@@ -23,7 +23,6 @@ A_IDENTITY=A B_IDENTITY=B
 dir=${2:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/secrets}
 command -v openssl >/dev/null || die "missing command: openssl"
 [[ ! -e $dir ]] || die "refusing to overwrite existing $dir"
-umask 077
 mkdir -p -- "$dir"
 dir=$(cd -- "$dir" && pwd)
 mkdir -- "$dir"/{issuer,radius,switch,a,b}

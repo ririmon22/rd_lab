@@ -354,7 +354,7 @@ int main(int argc, char *argv[])
     {
         return 2;
     }
-    if (rd_make_private_directories(settings.run_dir) < 0)
+    if (rd_make_directories(settings.run_dir) < 0)
     {
         fprintf(stderr, "cannot create %s\n", settings.run_dir);
         return 1;

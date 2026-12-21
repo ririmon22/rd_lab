@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ネットワーク名前空間で、スイッチ終端の MACsec/MKA を確かめる（予備確認、プロファイル
-# B-L）。役割別の配布物（rd-radius、rd-switch、rd-supplicant）の実行ファイルと設定例を
+# B-L）。ビルドした 3 役割（rd-radius、rd-switch、rd-supplicant）の実行ファイルと設定例を
 # 使う。実機の物理配線による試験や、商用 Switch の試験の代わりにはならない。
 #
 #   sudo [RD_DIST=<dir>] tests/netns-lab.sh [OUT_DIR]
 #   sudo [RD_DIST=<dir>] tests/netns-lab.sh --group basic|attack|fault|keys|keying|session|cipher OUT_DIR
 #       RD_DIST: rd-radius/、rd-switch/、rd-supplicant/ を含むディレクトリ
-#                （既定: build/dist。tar を別の場所に展開したものでもよい）
-#       OUT_DIR の既定: logs/netns-<時刻>
+#                （既定: build。配布用の tar を展開したディレクトリでもよい）
+#       OUT_DIR の既定: logs/netns-<時刻>。所有者は sudo の実行元のユーザーになる
 #
 # 確認は互いに依存しない 7 つの組に分かれ、--group なしではすべてを同時に実行する。
 # 各組は専用の名前空間（rd-<組>-a、-b、-sw、-r）と秘密を作り、終了時に削除する。
@@ -24,10 +24,9 @@
 # rd-supplicant の端末メニューは、人が番号を入力するのと同じく FIFO を標準入力にして操作
 # する。判定と観測事実を OUT_DIR/results.md に書き出す。
 set -euo pipefail
-umask 077
-export PYTHONDONTWRITEBYTECODE=1
+umask 022  # 結果は一般ユーザーが読める。秘密（$SEC）は pki.sh が 0700/0600 で作る
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-DIST=$(cd -- "${RD_DIST:-$root/build/dist}" && pwd)
+DIST=$(cd -- "${RD_DIST:-$root/build}" && pwd)
 SUP=$DIST/rd-supplicant SW=$DIST/rd-switch RAD=$DIST/rd-radius
 GROUPS_ALL=(basic attack fault keys keying session cipher)
 group=''
@@ -37,7 +36,11 @@ out=${1:-$root/logs/netns-$(date +%Y%m%dT%H%M%S)}
 [[ ! -e $out ]] || { echo "exists: $out" >&2; exit 1; }
 for c in ip nft tcpdump ping python3 bridge; do command -v "$c" >/dev/null || { echo "missing $c" >&2; exit 1; }; done
 for b in rd-radius rd-switch rd-supplicant; do [[ -x $DIST/$b/bin/$b ]] || { echo "missing $DIST/$b/bin/$b (run make)" >&2; exit 1; }; done
-install -d -m 0700 -- "$out"
+# 結果は、sudo の実行元のユーザーの所有にする（組ごとの実行と全体のまとめの終わりに直す）
+owner=${SUDO_UID:-0}:${SUDO_GID:-0}
+[[ $# -gt 0 || -d $root/logs ]] || install -d -m 0755 -o "${owner%:*}" -g "${owner#*:}" -- "$root/logs"
+mkdir -p -- "$out"
+trap 'chown -R "$owner" "$out"' EXIT
 out=$(cd -- "$out" && pwd)
 modprobe macsec 2>/dev/null || true
 
@@ -53,7 +56,8 @@ if [[ -z $group ]]; then
         echo "# netns 予備確認（スイッチ終端 MACsec/MKA、Linux Switch）"
         echo
         echo "- 実施: $(date -Is)"
-        echo "- 配布物: $(cat "$SUP/VERSION"); $(cat "$SW/VERSION"); $(cat "$RAD/VERSION")（$DIST）"
+        echo "- 実行ファイル: $DIST"
+        for b in rd-radius rd-switch rd-supplicant; do echo "  - $b SHA-256 $(sha256sum < "$DIST/$b/bin/$b" | cut -d' ' -f1)"; done
         echo "- 試験スクリプト: $(git -C "$root" describe --tags --always --dirty 2>/dev/null || cat "$root/.source-commit" 2>/dev/null || echo unknown)"
         echo "- OS/カーネル: $(. /etc/os-release; echo "$PRETTY_NAME") / $(uname -r)"
         echo "- 組み込みOSS: $(grep -ho 'FreeRADIUS Version [0-9.]*' "$out"/basic/radius.console | head -1); $(grep -ho 'embedded hostapd [^ ]*' "$out"/basic/switch.console | head -1)"
@@ -86,7 +90,7 @@ PLAIN_A=198.18.40.11 PLAIN_B=198.18.40.12
 MSEC_A=198.18.30.11 MSEC_B=198.18.30.12
 NAS_ADDR=192.0.2.2 RADIUS_ADDR=192.0.2.1
 NS=rd-$group
-FRAMES=$root/tests/qemu4/macsec-frames.py INJECT=$root/tests/netns/inject.py KEYS=$root/tests/netns/eap_mka_keys.py
+FRAMES=$root/tests/netns/macsec-frames.py INJECT=$root/tests/netns/inject.py KEYS=$root/tests/netns/eap_mka_keys.py
 SAK_BITS=256 SUITE=GCM-AES-256
 MARK=deadbeefcafef00d1122334455667788
 MARK_BYTES=$(printf '\xde\xad\xbe\xef\xca\xfe\xf0\x0d')
@@ -129,6 +133,7 @@ cleanup() {
     (( ${#captures[@]} + ${#long_captures[@]} )) && kill "${captures[@]}" "${long_captures[@]}" 2>/dev/null
     sleep 0.5
     for s in a b c h sw r; do ip netns del "$NS-$s" 2>/dev/null; done
+    chown -R "$owner" "$out"
     return 0
 }
 trap cleanup EXIT
@@ -147,7 +152,7 @@ console() { echo "$out/supplicant-$1.console"; }
 start_term() { # start_term a|b [バンドル] [KEY=VALUE...]: メニュー付きの rd-supplicant を起動する
     local s=$1 fd
     rm -f -- "$out/$s.menu"
-    mkfifo -m 0600 "$out/$s.menu"
+    mkfifo "$out/$s.menu"
     [[ -e $(console "$s") ]] && mv -- "$(console "$s")" "$(console "$s").$SECONDS"
     ip netns exec "$NS-$s" "$SUP/bin/rd-supplicant" "$SUP/etc/terminal-$s.conf.example" \
         access_if=access0 "bundle=${2:-$SEC/$s}" "log_dir=$out" "${@:3}" < "$out/$s.menu" > "$(console "$s")" 2>&1 &
@@ -201,8 +206,8 @@ port_closed() { ! port_open "$1"; }
 both_open() { port_open a && port_open b; }
 both_closed() { port_closed a && port_closed b; }
 only_open() { port_open "$1" && port_closed "$2"; }
-probe() { in_ns "$NS-$1" python3 -I "$root/tests/send-frames.py" access0 "$2" "$3" "$4"; }
-inject() { in_ns "$NS-$1" python3 -I "$INJECT" access0 "${@:2}" >> "$out/inject.log"; }
+probe() { in_ns "$NS-$1" python3 -IB "$root/tests/send-frames.py" access0 "$2" "$3" "$4"; }
+inject() { in_ns "$NS-$1" python3 -IB "$INJECT" access0 "${@:2}" >> "$out/inject.log"; }
 ping_ok() { in_ns "$NS-$1" ping -q -c 3 -i 0.2 -W 1 "${@:2}" >/dev/null 2>&1; }
 reach() { if ping_ok "$@"; then echo 届いた; else echo 届かない; fi; }
 macsec_ping_both() { ping_ok a "$MSEC_B" && ping_ok b "$MSEC_A"; }
@@ -363,7 +368,7 @@ run_basic() {
     for s in a b; do
         local n x e
         n=$(pcap_count "st06-lan-$s" 'ether proto 0x88e5'); x=$(pcap_count "st06-lan-$s" 'not ether proto 0x88e5 and not ether proto 0x888e')
-        e=$(python3 -I "$FRAMES" tci "$out/st06-lan-$s.pcap" | grep -c 'E=0' || true)
+        e=$(python3 -IB "$FRAMES" tci "$out/st06-lan-$s.pcap" | grep -c 'E=0' || true)
         pass_if SM-06 "lan-$s の暗号化" "MACsec $n、MACsec/EAPOL 以外 $x、E=0 の種類 $e、試験データの一致 $(mark_count "st06-lan-$s")" \
             test "$n" -gt 0 -a "$x" -eq 0 -a "$e" -eq 0 -a "$(mark_count "st06-lan-$s")" -eq 0
         n=$(pcap_count "st07-macsec-$s" 'icmp'); x=$(pcap_count "st07-macsec-$s" 'ether proto 0x88e5')
@@ -418,7 +423,7 @@ rekey() { # rekey a|b 手段 コマンド...: 1 つのリンクだけ SAK を更
     sw ip macsec show "macsec-$s" | grep -q "cipher suite: $SUITE," || ok=0
     pass_if SM-12 "${s^^} 側だけの SAK 更新（$how）" "${s^^} の鍵識別子 $ks → $(key_id "$s")（AN $an → $(tx_an "$s")）、${other^^} は $ko → $(key_id "$other"); 更新中の ping: $lost; $(forward_set)" test "$ok" = 1
 }
-rx_stats() { sw ip -s macsec show macsec-a > "$out/$1"; python3 -I "$FRAMES" stats "$out/$1"; }
+rx_stats() { sw ip -s macsec show macsec-a > "$out/$1"; python3 -IB "$FRAMES" stats "$out/$1"; }
 stat_sum() { tr ' ' '\n' <<< "$1" | awk -F= -v k="$2" '$1 ~ "[.]" k "$" {s += $2} END {print s + 0}'; }
 # 送った不正フレームが macsec-a に現れず、カーネルの受信統計のどれかで数えられたことを確かめる
 drop_check() { # drop_check ID 名前 確認 統計名(|区切り) コマンド...
@@ -434,7 +439,7 @@ drop_check() { # drop_check ID 名前 確認 統計名(|区切り) コマンド.
     elif (( total < 5 )); then record "$id" "$what" 観測不足 "$fact; macsec-a に出現 0（破棄の統計を確認できない）"
     else record "$id" "$what" 合格 "$fact; macsec-a に出現 0"; fi
 }
-send_hex() { in_ns "$NS-$1" python3 -I "$FRAMES" send access0 0.02 < "$2"; }
+send_hex() { in_ns "$NS-$1" python3 -IB "$FRAMES" send access0 0.02 < "$2"; }
 
 run_attack() {
     start_switch "$swlog"
@@ -445,7 +450,7 @@ run_attack() {
     capture st13-valid sw lan-a in
     ping_ok a -c 10 -p "$MARK" "$MSEC_B" || true
     stop_captures
-    python3 -I - "$out/st13-valid.pcap" "$out" "$FRAMES" <<'PY'
+    python3 -IB - "$out/st13-valid.pcap" "$out" "$FRAMES" <<'PY'
 import importlib.util, struct, sys
 spec = importlib.util.spec_from_file_location("frames", sys.argv[3])
 frames = importlib.util.module_from_spec(spec); spec.loader.exec_module(frames)
@@ -576,7 +581,7 @@ sessions_match() { [[ -n $(session_of "$1" switch) && $(session_of "$1" switch) 
 # RADIUS の Access-Accept を端末ごとに書き換える raddb を作る（試験用。製品の raddb は変えない）
 raddb_variant() { # raddb_variant 名前 A の応答 B の応答
     cp -r "$RAD/raddb" "$out/raddb-$1"
-    A_REPLY=$2 B_REPLY=$3 python3 -I - "$out/raddb-$1/sites-enabled/rd_lab" <<'PY'
+    A_REPLY=$2 B_REPLY=$3 python3 -IB - "$out/raddb-$1/sites-enabled/rd_lab" <<'PY'
 import os, sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
@@ -629,7 +634,7 @@ run_keys() {
         bash -c "[[ '$(session_of a switch)' != '$old_a' && '$(session_of a switch)' == '$(session_of a term)' && '$(key_id a)' != '$ka' && $recovered_s != なし ]]"
     pass_if P2-06 "A の再認証: B の鍵は変わらない" "セッション $old_b → $(session_of b switch)、鍵識別子 $kb → $(key_id b)" test "$old_b$kb" = "$(session_of b switch)$(key_id b)"
     # 前のセッションの正規フレームと MKPDU を入れる。PN は受信側の期待値より先にして、再送の検査で落ちないようにする
-    python3 -I - "$out/keys-old.pcap" "$out/keys-old.hex" "$FRAMES" <<'PY'
+    python3 -IB - "$out/keys-old.pcap" "$out/keys-old.hex" "$FRAMES" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("frames", sys.argv[3])
 frames = importlib.util.module_from_spec(spec); spec.loader.exec_module(frames)
@@ -658,7 +663,7 @@ PY
     # 製品とは別の実装で RADIUS の応答から鍵を導出し、回線上の MKPDU と照合する
     local rc=0 mac_sa mac_sb
     mac_sa=$(sw cat /sys/class/net/lan-a/address) mac_sb=$(sw cat /sys/class/net/lan-b/address)
-    python3 -I "$KEYS" --radius "$out/radius.pcap" --secret "$SEC/radius/radius.secret" --mka "$out/mka-a.pcap" --mka "$out/mka-b.pcap" \
+    python3 -IB "$KEYS" --radius "$out/radius.pcap" --secret "$SEC/radius/radius.secret" --mka "$out/mka-a.pcap" --mka "$out/mka-b.pcap" \
         --mac "$MAC_A=$mac_sa" --mac "$MAC_B=$mac_sb" --patterns "$SEC/derived.key" \
         --scan "switch=$swpid" --scan "a=${tpid[a]}" --scan "b=${tpid[b]}" > "$out/key-derivation.txt" 2>&1 || rc=$?
     pass_if P2-03 "RADIUS の応答: 要求の EAP-Key-Name、MSK と Session-Id の長さ、属性" "$(grep -c '^accept' "$out/key-derivation.txt") 件の Access-Accept。$(grep -o 'request_key_name=[^ ]*\|msk_len=[0-9]*\|session_id_len=[0-9]*\|type=[0-9a-f]*\|attributes=.*' "$out/key-derivation.txt" | sort | uniq -c | tr -s ' \n' ' ')。属性 311:16・311:17 が MSK、102 が EAP-Key-Name。EMSK を運ぶ属性はない" \
@@ -746,7 +751,7 @@ NFT
     local other
     capture second-b b access0 in; capture second-br sw macsec-b out
     n=$(wc -l < "$swlog")
-    mkfifo -m 0600 "$out/c.menu"
+    mkfifo "$out/c.menu"
     ip netns exec "$NS-c" "$SUP/bin/rd-supplicant" "$SUP/etc/terminal-a.conf.example" access_if=access0 \
         macsec_addr=198.18.30.13/24 "bundle=$SEC/a" "log_dir=$out" < "$out/c.menu" > "$out/second.console" 2>&1 &
     other=$!
@@ -834,4 +839,5 @@ fi
 rm -rf -- "$SEC"  # この実行のためだけに作った試験用の秘密
 echo "終了: $(date -Is) fail=$fails insufficient=$insufficient" > "$out/done"
 log summary "group=$group fail=$fails insufficient=$insufficient; results: $results"
+chown -R "$owner" "$out"
 (( fails == 0 && insufficient == 0 ))

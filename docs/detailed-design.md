@@ -4,7 +4,7 @@
 | --- | --- |
 | 版 | スイッチ終端 MACsec の版（ブランチ `feature/switch-terminated-macsec`、2026-12-21）。前の版 `baseline-v0.2.3` は端末間 MACsec（実装は `baseline-v0.2.1` と同じ。`baseline-v0.2.2` で MACsec の追加検査 T08〜T10 の観測方法を、`baseline-v0.2.3` で T09 の Switch の中継点での改変と T11 の SAK の世代交代の観測方法を足した。`baseline-v0.2.1` は `baseline-v0.2.0` に試験判定用の事象ログを足した版。認証・認可・鍵処理の方針は同じ） |
 | 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[試験仕様書](testing/test-specification.md)（32 件の判定基準）、[検査結果](test-results.md)（旧体系 T01〜T11） |
-| 対象 | `src/common/`、`src/supplicant/`、`src/switch/`、`src/radius/` の C ソース、Makefile、設定例・テンプレート・raddb、`src/common/mkdist.sh`、ルートの `Makefile`、`scripts/pki.sh`、`tests/` |
+| 対象 | `src/common/`、`src/supplicant/`、`src/switch/`、`src/radius/` の C ソース、Makefile、設定例・テンプレート・raddb、ルートの `Makefile`、`scripts/`、`tests/` |
 
 この文書は、基本設計の振る舞いを内部でどう実現するかを、現行コードを追える粒度で書く。対象はモジュール分割、主要関数、データ、処理の流れ、異常時の処理、資源と秘密の扱い、ビルド成果物と実機に配備したときのパス解決。処理の根拠には `ファイル: 関数名` の形でソースを示す。OSS の関数は、採用版のソースで確認した名前を書く。
 
@@ -50,29 +50,28 @@ flowchart TB
 
 | ディレクトリ | ファイル | 内容 |
 | --- | --- | --- |
-| 最上位 | `Makefile` | `make -C src/<役割>` を呼ぶだけ（`supplicant`、`switch`、`radius`、`all`、`clean`） |
+| 最上位 | `Makefile` | `make -C src/<役割>` を呼ぶ（`all`、`radius`、`switch`、`supplicant`）。`dist` は配布用の tar の作成、`clean` は `build/` の削除 |
 | `src/common/` | `rd_common.h`、`rd_common.c` | 3 役割が共有する関数（OSS のヘッダに依存しない） |
 | `src/common/` | `rd_mka_status.h`、`rd_mka_status.c` | 端末と Switch が共有する、KaY の MKA・SA の状態の読み取り（hostap の内部ヘッダを使う。各役割が自分の hostap と同じ `CFLAGS` でコンパイルする） |
 | `src/common/` | `rd_eap_session.h`、`rd_eap_session.c` | EAP Session-Id の検査・比較・ログ用の短い表示（OSS のヘッダに依存しない） |
 | `src/common/` | `rd_macsec_cipher.h`、`rd_macsec_cipher.c` | カーネルの MACsec 仮想 NIC の暗号スイートが GCM-AES-256 かを、libnl で読んで確かめる |
-| `src/common/` | `oss.mk`、`print.mk`、`mkdist.sh` | OSS の tar の照合・展開、上流 Makefile の変数の読み出し、配布物の検査と tar 化 |
+| `src/common/` | `oss.mk` | 3 役割の Makefile の共通部分（OSS の版・URL・SHA-256、取得・照合・展開、上流 Makefile の変数の読み出し） |
 | `src/supplicant/` | `main.c`、`Makefile`、`wpa_supplicant.config`、`templates/`（auth.conf、kay.conf）、`etc/terminal-{a,b}.conf.example`、`runtime.md` | 端末 A/B |
 | `src/switch/` | `main.c`、`macsec_link.{c,h}`、`Makefile`、`hostapd.config`、`templates/`（hostapd.conf、kay.conf、port.nft）、`etc/switch.conf.example`、`runtime.md` | Linux Switch |
-| `src/radius/` | `main.c`、`Makefile`、`fr-sources.mk`、`raddb/`、`etc/radius.conf.example`、`runtime.md` | RADIUS |
-| `scripts/` | `pki.sh` | 証明書と秘密の発行（役割別バンドル。MKA の鍵は発行しない） |
-| `tests/` | `netns-lab.sh`、`send-frames.py`、`switch-observe.sh`、`check-secrets.sh`、`netns/`、`qemu4/` | netns 予備確認、試験フレーム注入、Linux Switch の観測、秘密混入検査、[試験実施手順書](testing/netns-test-procedure.md)の補助スクリプト（`netns/`）、QEMU 4 台による旧体系の T01〜T11 の予備確認（端末間 MACsec の版だけ）。`send-frames.py` と `switch-observe.sh` は配布物の `tools/` にも入る |
+| `src/radius/` | `main.c`、`Makefile`、`raddb/`、`etc/radius.conf.example`、`runtime.md` | RADIUS |
+| `scripts/` | `pki.sh`、`mkdist.sh` | 証明書と秘密の発行（役割別バンドル。MKA の鍵は発行しない）、配布用の tar の作成（`make dist`） |
+| `tests/` | `netns-lab.sh`、`send-frames.py`、`switch-observe.sh`、`check-secrets.sh`、`unit/`、`netns/` | netns 予備確認、試験フレーム注入、Linux Switch の観測、秘密混入検査、[試験実施手順書](testing/netns-test-procedure.md)の補助スクリプト（`netns/`）、共通処理の単体試験（`unit/`）。`send-frames.py` と `switch-observe.sh` は配布用の tar の `tools/` にも入る |
 
 各役割の実行ファイルは単一プロセス・単一スレッドのイベントループ（OSS の `eloop`）で動く。例外は `rd-switch` と `rd-radius` のログ用 tee スレッドと、FreeRADIUS が内部で使うスレッドプール。自作コードは外部コマンドを起動しない。OSS の制御インターフェース（wpa_ctrl、hostapd_cli）も使わない。
 
 ## 2. ビルドと組み込み方
 
-### 2.1 共通（`Makefile`、`src/common/oss.mk`、`src/common/print.mk`）
+### 2.1 共通（`Makefile`、`src/common/oss.mk`）
 
-- ビルドは役割ごとに `make -C src/<役割> OSS_SOURCES=<dir>` で行う。ルートの `Makefile` は、`BUILD`（既定 `<リポジトリ>/build`。絶対パスにする）と `OSS_SOURCES` を渡して、それを呼ぶだけ。
+- `make` で 3 役割、`make -C src/<役割>` で 1 役割をビルドする。引数は要らない。出力は `build/rd-<役割>/` で、そのまま起動できる。権限は、実行ファイルとディレクトリが 0755、ほかが 0644。
 - `src/common/oss.mk`: 各役割の Makefile が include する。
-  - `ROOT`（リポジトリ）、`BUILD`、`OSS`、`DIST`（`$(BUILD)/dist`）を決める。
-  - `VERSION`（既定 `git describe --tags --always --dirty`）と `ARCH`（`dpkg --print-architecture`）を決める。
-  - `$(OSS)/<名前>/.extracted` ルールで、tar の SHA-256 を照合してから `$(BUILD)/oss/` に展開する。
+  - `ROOT`（リポジトリ）、`BUILD`（`<リポジトリ>/build`）、`OSS`（`build/oss`）を決める。
+  - `build/oss/<名前>/.extracted` ルールで、リリース tar が `oss-src/`（`OSS_SOURCES` で変えられる）になければ取得し、SHA-256 を照合してから `build/oss/` に展開する。
 
   | OSS | 採用版 | SHA-256 |
   | --- | --- | --- |
@@ -80,7 +79,7 @@ flowchart TB
   | hostapd | 2.12 | `f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd` |
   | FreeRADIUS | 3.2.11 | `6cc6be535ca33ad13080b7d4114b75f810a946f11ae0788f54557a271066b114` |
 
-- `src/common/print.mk`: 上流 Makefile に `-f` で追加し、`rd-print-<変数>` で上流が計算した `OBJS`、`CFLAGS`、`LIBS` などを表示する。結果は `build/obj/<役割>-vars.mk` に保存して `include` する。上流のファイルは変更せず、パッチも当てない。
+- `oss.mk` の `PRINT_VARIABLE`: 上流の Makefile に `--eval` で足すルールで、`rd-print-<変数>` を make すると、上流が計算した `OBJS`、`CFLAGS`、`LIBS` などを表示する。結果は `build/obj/<役割>/vars.mk` に保存して `include` する。上流のファイルは変更せず、パッチも当てない。
 - hostapd と wpa_supplicant は `-fno-tree-dse -fno-dse` を付けてビルドする（`hostapd.config`、`wpa_supplicant.config`）。OSS の KaY は CAK・KEK・ICK を消去してから解放するが、解放の直前の書き込みは最適化で取り除かれ、鍵がメモリーに残ることを観測したため（7 章）。
 - 自作のソースは、組み込む OSS と同じ `CFLAGS` でコンパイルする。そのため、参照する OSS の構造体のレイアウトはリンクするオブジェクトと一致する。
 
@@ -90,37 +89,32 @@ flowchart TB
 | --- | --- | --- | --- |
 | `rd-supplicant` | `src/supplicant/wpa_supplicant.config`（wired、macsec_linux、MACsec、EAP-TLS、TLS 1.3、OpenSSL、libnl。制御インターフェースなし） | 上流の `CONFIG_MAIN=main_none` でオブジェクトを `build/obj/wpa` に作り、`main_none.o` を除いた `OBJS` を `main.o`、`rd_common.o` とリンクする（`src/supplicant/Makefile`） | libnl-3、libnl-genl-3、libnl-route-3、libssl、libcrypto |
 | `rd-switch` | `src/switch/hostapd.config`（wired と macsec_linux のドライバ、`CONFIG_MACSEC`、`CONFIG_L2_PACKET`、libnl、OpenSSL、`CONFIG_NO_CTRL_IFACE`、`CONFIG_NO_VLAN`）。`CONFIG_L2_PACKET=y` がないと、上流の Makefile は何も送受信しない `l2_packet_none` をリンクし、MKPDU が出ない | 上流のオブジェクトを `build/obj/hostapd` に作り、`hostapd/main.o` を除いた `OBJS` を自作オブジェクトと libnftables にリンクする（`src/switch/Makefile`） | libcrypto、libnftables、libnl-3、libnl-genl-3、libnl-route-3 |
-| `rd-radius` | `configure --prefix=build/freeradius --without-rlm_sql --without-pcre` の後に `make` と `make install` | `src/radius/fr-sources.mk` が上流の `src/main/radiusd.mk` の `SOURCES` から `radiusd.c` を除いて表示する。対応する `build/objs/src/main/*.o` を自作オブジェクトとリンクする。`-lfreeradius-server -lfreeradius-radius -lfreeradius-eap`、`-Wl,-export-dynamic`（dlopen する rlm_* のため）、`-Wl,-rpath,'$ORIGIN/../lib'` を付ける（`src/radius/Makefile`） | libfreeradius-*、libssl、libcrypto、libtalloc、libcrypt |
+| `rd-radius` | `configure --prefix=build/freeradius --without-rlm_sql --without-pcre` の後に `make` と `make install` | 上流の `src/main/radiusd.mk` の `SOURCES` を読み出して `radiusd.c` を除き、対応する `build/objs/src/main/*.o` を自作オブジェクトとリンクする。`-lfreeradius-server -lfreeradius-radius -lfreeradius-eap`、`-Wl,-export-dynamic`（dlopen する rlm_* のため）、`-Wl,-rpath,'$ORIGIN/../lib'` を付ける（`src/radius/Makefile`） | libfreeradius-*、libssl、libcrypto、libtalloc、libcrypt |
 
-### 2.3 配布物と実機でのパス解決
+### 2.3 出力ディレクトリ・配布物とパス解決
 
-各役割の `dist` ターゲット（既定のターゲット `all` が呼ぶ）は、`$(BUILD)/dist/<役割>/` に配布物の中身を置き、`src/common/mkdist.sh` で検査して tar にまとめる。
+通常のビルドは、次だけを `build/rd-<役割>/` に置く。
 
-| 配布物 | 中身（`<prefix>` は展開先。例 `/opt/rd-radius`） |
+| 役割 | 中身（`<prefix>` はこのディレクトリ、または tar の展開先。例 `/opt/rd-radius`） |
 | --- | --- |
-| `rd-supplicant-<版>-<arch>.tar.gz` | `bin/rd-supplicant`、`templates/auth.conf`、`templates/kay.conf`、`etc/terminal-{a,b}.conf.example`、`tools/send-frames.py` |
-| `rd-switch-<版>-<arch>.tar.gz` | `bin/rd-switch`、`templates/hostapd.conf`、`templates/kay.conf`、`templates/port.nft`、`etc/switch.conf.example`、`tools/switch-observe.sh` |
-| `rd-radius-<版>-<arch>.tar.gz` | `bin/rd-radius`、`lib/`（libfreeradius-eap/radius/server.so、rlm_eap.so、rlm_eap_tls.so、rlm_linelog.so）、`share/freeradius/`（辞書）、`raddb/`、`etc/radius.conf.example` |
-| 共通 | `DEPENDS.txt`（`runtime.md` と、`ldd`・`dpkg` で求めた OS パッケージ）、`VERSION`、`MANIFEST.sha256` |
+| `rd-supplicant` | `bin/rd-supplicant`、`templates/auth.conf`、`templates/kay.conf`、`etc/terminal-{a,b}.conf.example` |
+| `rd-switch` | `bin/rd-switch`、`templates/hostapd.conf`、`templates/kay.conf`、`templates/port.nft`、`etc/switch.conf.example` |
+| `rd-radius` | `bin/rd-radius`、`lib/`（libfreeradius-eap/radius/server.so、rlm_eap.so、rlm_eap_tls.so、rlm_linelog.so）、`share/freeradius/`（辞書）、`raddb/`、`etc/radius.conf.example` |
 
-`rd-radius` の同梱ライブラリは、`src/radius/Makefile` の `dist` が次のように集める。
+`rd-radius` の同梱ライブラリは、`src/radius/Makefile` の `FR_LIBRARIES` に挙げた 6 つ。上流は RUNPATH に `build/freeradius/lib` の絶対パスを入れるので、`patchelf --set-rpath '$ORIGIN'` で書き換える。
 
-1. `FR_MODULES`（`rlm_eap rlm_eap_tls rlm_linelog`。raddb が読み込むモジュール）を `lib/` に置く。
-2. 置いたものと `rd-radius` の `NEEDED` のうち、`$(BUILD)/freeradius/lib` にあるものを推移的に `lib/` へ加える。
-3. `patchelf --set-rpath '$ORIGIN'` で、同梱ライブラリの RUNPATH を書き換える（上流の libtool はビルド機の絶対パスを入れるため）。
-
-`mkdist.sh` は次を検査し、外れれば失敗する。
+`make dist` は、`scripts/mkdist.sh` で上の中身を `build/dist/rd-<役割>/` に写し、`tools/`（試験の補助）、`DEPENDS.txt`（`runtime.md` と、`ldd`・`dpkg` で求めた OS パッケージ）、`VERSION`、`MANIFEST.sha256` を足して `rd-<役割>-<版>-<arch>.tar.gz` にする。次を検査し、外れれば失敗する。
 
 - ELF の RPATH/RUNPATH が `$ORIGIN` 相対だけであること。
 - 同梱しない共有ライブラリが、すべて `ldd` で解決でき、dpkg のパッケージが持つものであること。
-- ELF の動的セクションとテキストファイルに、`$(BUILD)` とリポジトリの絶対パスが残っていないこと。
+- ELF の動的セクションとテキストファイルに、リポジトリの絶対パスが残っていないこと。
 - tar は所有者 0:0、group/other の書き込み権なし、時刻 0 で作る。
 
 実機での解決（`src/common/rd_common.c`）:
 
 | 解決するもの | 方法 | 根拠 |
 | --- | --- | --- |
-| `<prefix>` | `realpath("/proc/self/exe")` の 2 つ上のディレクトリ（`<prefix>/bin/<実行ファイル>`） | `rd_install_prefix` |
+| `<prefix>` | `realpath("/proc/self/exe")` の 2 つ上のディレクトリ（`<prefix>/bin/<実行ファイル>`） | `rd_install_path` |
 | 既定のテンプレート・raddb・ライブラリ・辞書・ログ | `<prefix>/templates`、`<prefix>/raddb`、`<prefix>/lib`、`<prefix>/share/freeradius`、`<prefix>/var/log`（設定で上書きしなかった場合） | `rd_install_path`。呼び出しは各 `main` |
 | 設定ファイル中の相対パス | その設定ファイルのあるディレクトリ基準。起動引数 `KEY=VALUE` の相対パスは作業ディレクトリ基準 | `rd_config_load`（項目ごとに基準を保存）、`rd_config_get_path` |
 | `rd-radius` が読む共有ライブラリ | 実行ファイルの RUNPATH `$ORIGIN/../lib`。同梱ライブラリどうしは RUNPATH `$ORIGIN` | `src/radius/Makefile` |
@@ -138,20 +132,20 @@ flowchart TB
 | 設定 | `rd_config_load` | 設定ファイルのパス、`KEY=VALUE` 引数 | ファイルの `key=value` 行（`#` で始まる行と空行は無視）を読み、引数で上書きする。最大 64 キー。項目ごとに相対パスの基準（ファイルのディレクトリ、または作業ディレクトリ）を保存する。形式誤りは `-1` |
 | 設定 | `rd_config_get`、`rd_config_get_required`、`rd_config_get_int` | キー、既定値 | 値を返す。`rd_config_get_required` は未設定、`rd_config_get_int` は数値でない・負の値のとき、メッセージを出して `exit(2)` |
 | 設定 | `rd_config_get_path` | キー、既定値（絶対パス） | 相対パスを、その項目の基準ディレクトリで絶対パスに変換して返す。未設定なら既定値（NULL なら必須として `exit(2)`） |
-| 配備 | `rd_install_prefix`、`rd_install_path` | —、`<prefix>` からの相対パス | 実行ファイルの位置から `<prefix>` を求め、その下のパスを返す（2.3） |
+| 配備 | `rd_install_path` | `<prefix>` からの相対パス | 実行ファイルの位置から `<prefix>` を求め、その下のパスを返す（2.3） |
 | ネットワーク | `rd_interface_has_ipv4` | IF 名、IPv4 アドレス | `getifaddrs` で、その IF にアドレスがあるかを返す |
 | ネットワーク | `rd_route_source_address` | 宛先 IPv4、ポート | UDP ソケットを `connect` し（パケットは送らない）、`getsockname` で、カーネルが選ぶ送信元アドレスを返す |
-| ログ | `rd_log_start_tee` | ディレクトリ、名前 | stdout/stderr をパイプに付け替え、tee スレッド（`tee_thread_main`）が端末と `<dir>/<name>-<時刻>.log`（0600）へ写す。OSS の出力も含む。`rd-switch` と `rd-radius` が使う |
+| ログ | `rd_log_start_tee` | ディレクトリ、名前 | stdout/stderr をパイプに付け替え、tee スレッド（`tee_thread_main`）が端末と `<dir>/<name>-<時刻>.log` へ写す。OSS の出力も含む。`rd-switch` と `rd-radius` が使う |
 | ログ | `rd_log_start_dual` | ディレクトリ、名前 | ログファイルだけを開く。`rd_log` の行を端末とファイルへ書く。`rd-supplicant` が使う（OSS のログは別ファイル） |
+| ログ | `rd_open_log_file` | ディレクトリ、名前 | `<dir>/<name>-<時刻>.log` を追記用に開く。umask によらず 0644 で作り、sudo での実行なら所有者を `SUDO_UID`・`SUDO_GID` にする。上の 2 つが内部で使うほか、`rd-supplicant` が wpa_supplicant のログ（何もしなければ 0640）を先に作るのに使う |
+| ログ | `rd_make_directories` | パス | `mkdir -p` 相当。新しく作るディレクトリは umask によらず 0755 で、所有者は `rd_open_log_file` と同じ。既存のものは変えない。`rd-radius` は `run_dir` にも使う |
 | ログ | `rd_log` | タグ、書式 | `YYYY-mm-ddTHH:MM:SS.uuuuuu [タグ] 本文` の1行を書く |
 | ログ | `rd_event` | タグ、段階、対象、結果、理由の書式 | 判定用の事象ログを、`rd_log` の1行として `事象 段階=… 対象=… 結果=… 理由=…` の形で書く（3.3） |
 | ログ | `rd_log_close` | — | tee を止めて（`tee_stop_pipe` パイプに1バイト書き、スレッドを join）、ログファイルを閉じる。`atexit` でも呼ばれる。fork した子プロセス（`tee_owner_pid` と異なる PID）では何もしない |
 | 秘密 | `rd_read_secret_file` | パス、バッファ | ファイルを読み、末尾の改行を除く。group/world の権限があるファイルや空のファイルは拒否する |
 | 秘密 | `rd_secure_wipe` | ポインタ、長さ | `explicit_bzero`（glibc）で 0 を書き、最適化で消されないようにする |
-| 秘密 | `rd_is_hex_string` | 文字列、最小長・最大長 | 偶数長の 16 進文字列かを判定する（事前共有 CAK/CKN の検査に使っていた。いまは呼び出し元がない） |
 | テンプレート | `rd_render_template_file` | テンプレートのパス、`struct rd_template_var` 配列 | `@NAME@`（英大文字・数字・`_`）を値に置換した文字列を返す。未定義の名前はエラーで、途中結果は消去する。形式に合わない `@` はそのまま出す |
-| テンプレート | `rd_create_memfd_file` | 名前、内容 | `memfd_create(MFD_CLOEXEC)` に内容を書いて先頭に戻し、fd を返す。パスには `/proc/self/fd/N` が入る |
-| その他 | `rd_make_private_directories` | パス | `mkdir -p` 相当。作るディレクトリのモードは 0700 |
+| テンプレート | `rd_render_template_memfd` | テンプレートのパス、`struct rd_template_var` 配列 | `rd_render_template_file` の結果を `memfd_create(MFD_CLOEXEC)` に書いて先頭に戻し、展開した文字列を消去して fd を返す。パスには `/proc/self/fd/N` が入る |
 
 ### 3.2 ログの排他と終了処理
 
@@ -252,7 +246,7 @@ flowchart TB
 | 関数 | 処理 | 呼び出す OSS・OS の機能 |
 | --- | --- | --- |
 | `main` | 設定読み込み → `rd_log_start_dual` → `access_if` の存在確認（`if_nametoindex`。なければ `access_if ... not found` で終了）→ wpa_supplicant の初期化 → メッセージコールバックと標準入力の登録 → 200 ms 周期の `on_periodic_tick` を登録 → メニュー表示 → イベントループ → 後始末 | `wpa_supplicant_init`、`wpa_msg_register_cb`、`eloop_register_read_sock`、`eloop_register_timeout`、`wpa_supplicant_run`、`wpa_supplicant_deinit` |
-| `add_wpa_interface` | テンプレートを展開し、memfd 経由で wpa_supplicant にインターフェースを追加する。展開した文字列は消去し、fd は追加後に閉じる | `rd_render_template_file`、`rd_create_memfd_file`、`wpa_supplicant_add_iface` |
+| `add_wpa_interface` | テンプレートを展開し、memfd 経由で wpa_supplicant にインターフェースを追加する。fd は追加後に閉じる | `rd_render_template_memfd`、`wpa_supplicant_add_iface` |
 | `connect_access_port` | 認証用インターフェース（driver `wired`、`auth.conf`）を追加し、EAPOL-Start の再送を設定する | `bring_interface_up`（`SIOCSIFFLAGS`）、`eapol_sm_configure` |
 | `start_kay` | KaY 用インターフェース（driver `macsec_linux`、`kay.conf`）を追加する。参加者はまだ作らない | `wpa_supplicant_add_iface`（内部で `ieee802_1x_alloc_kay_sm`） |
 | `create_mka_actor` | EAP Session-Id の形式を確かめ、MSK から CAK/CKN を導出させて、KaY の参加者を作る（4.3） | `eapol_sm_get_session_id`、`ieee802_1x_notify_create_actor` |
@@ -582,7 +576,8 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 | CA の秘密鍵 | `secrets/issuer/`（配布しない） | どの実行ファイルも読まない | — | 発行用ホストに残す |
 
 - 発行: `scripts/pki.sh init` は、EC P-256 の鍵、有効期間 `PKI_DAYS`（既定 90 日）、RADIUS 共有秘密（128 bit の hex）を作る。MKA の鍵は作らない。`umask 077` と `chmod -R go-rwx` で保護し、値は表示しない。
-- 配布: 秘密は配布物（tar）に入れない。秘密バンドルは役割ごとに別にコピーする（README 2 章）。設定例（`etc/*.conf.example`）には秘密のパスだけを書く。`mkdist.sh` は配布物の中身を固定のファイル一覧から作り、`secrets/` を参照しない。
+- 配布: 秘密は配布物（tar）に入れない。秘密バンドルは役割ごとに別にコピーする（README 2 章）。設定例（`etc/*.conf.example`）には秘密のパスだけを書く。`make` も `make dist` も `secrets/` を参照しない。
+- 権限: 秘密は 0700/0600、秘密を含まない生成物（ログ、`run_dir`、試験結果、ビルドの出力）は 0755/0644 にする（README 1.4）。
 - 読み込み: `rd_read_secret_file` は、group/world の権限があるファイルを拒否する。
 - ログ: wpa_supplicant と hostapd のログ水準は `MSG_INFO` に固定し、`-K` 相当の鍵の出力はしない。FreeRADIUS は `rad_debug_lvl = 0` にする。
 - 検査: `tests/check-secrets.sh` が、証跡ファイルと git の全履歴に、共有秘密と秘密鍵の base64 行がないことを調べる。ラボ試験の keys 組は、別に導出した MSK・CAK・KEK・ICK・SAK の値もないことを調べる。
@@ -611,10 +606,10 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 
 1. 確認を 7 つの組（`basic`、`attack`、`fault`、`keys`、`keying`、`session`、`cipher`）に分け、並行に実行する。`--group` で 1 組だけも実行できる。組ごとに名前空間 `rd-<組>-a`、`-b`、`-sw`、`-r` と veth、秘密、ログを分けるので、互いに影響しない。
 2. 秘密は組ごとに `scripts/pki.sh` で作り、終了時に削除する。
-3. 配布物のディレクトリ `RD_DIST`（既定 `build/dist`）から、`rd-radius`、`rd-switch`、`rd-supplicant` を `ip netns exec` で直接起動する。設定は配布物の `etc/*.conf.example` を使い、NIC 名、アドレス、秘密、ログ先を `KEY=VALUE` で上書きする。
+3. `make` の出力 `build/`（`RD_DIST` で、配布用の tar を展開したディレクトリに変えられる）から、`rd-radius`、`rd-switch`、`rd-supplicant` を `ip netns exec` で直接起動する。設定は `etc/*.conf.example` を使い、NIC 名、アドレス、秘密、ログ先を `KEY=VALUE` で上書きする。
 4. 端末は、FIFO を標準入力にした `rd-supplicant` に、メニュー番号を書き込んで操作する。
 5. 観測には、集合 `forward_ports`、nftables のカウンタ（`netdev rd_lab` と `bridge rd_lab`）、`ip -s macsec show`、Switch と端末のログ、物理 NIC と MACsec 仮想 NIC での tcpdump を使う。
-6. 判定は `results.md` に、ID、確認、判定（合格／不合格／観測不足／記録）、観測事実の形で残す。最後に `check-secrets.sh` で秘密の混入を調べる。
+6. 判定は `results.md` に、ID、確認、判定（合格／不合格／観測不足／記録）、観測事実の形で残す。最後に `check-secrets.sh` で秘密の混入を調べる。結果は 0644/0755 で、所有者は `sudo` の実行元のユーザーにする。
 
 主な判定の関数は次のとおり。
 
@@ -627,7 +622,7 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 | `watch_mismatch` | 暗号スイートの不一致のとき、約 15 秒の間、転送の許可も `sa-ready` もないことを調べる |
 | `eap_mka_keys.py` | RADIUS の応答から CAK/CKN・SAK を製品とは別の計算で求め、MKPDU の CKN・ICV と照合する。プロセスのメモリーも走査する。鍵の値は表示しない |
 
-実機では、配布物の `tools/send-frames.py`（端末）で試験フレームを注入し、`tools/switch-observe.sh`（Linux Switch）で `forward_ports` とカウンタの差分を読む。`tests/qemu4/` のスクリプトは端末間 MACsec の版（`baseline-v0.2.3` まで）の構成専用で、この版には使えない。
+実機では、配布用の tar に入る `tools/send-frames.py`（端末）で試験フレームを注入し、`tools/switch-observe.sh`（Linux Switch）で `forward_ports` とカウンタの差分を読む。旧体系の T01〜T11 を QEMU 4 台で行うスクリプト（`tests/qemu4/`）は、この版には使えないので外した。タグ `baseline-v0.2.3` にある。
 
 ## 10. 試験との対応
 
@@ -754,7 +749,7 @@ T01〜T03 は旧体系の ID（[旧試験仕様](test-spec.md)）。
 | Switch での平文 | 復号したデータは Switch の中を平文で通る。Switch の機体の保護に頼る |
 | 秘密の残留 | 7 章の制限のとおり |
 | 配布物の対象 | ビルド機と同じ CPU アーキテクチャと Ubuntu 24.04。OpenSSL、libnl、libnftables、libtalloc は実機の OS パッケージを使う。`DEPENDS.txt` の版はビルド機のもので、実機の版との差は確認しない |
-| `rd-radius` の同梱モジュール | `FR_MODULES` に挙げた 3 つだけ。raddb で別のモジュールを使う場合は `src/radius/Makefile` の `FR_MODULES` に加える |
+| `rd-radius` の同梱モジュール | `rlm_eap`、`rlm_eap_tls`、`rlm_linelog` だけ。raddb で別のモジュールを使う場合は `src/radius/Makefile` の `FR_LIBRARIES` に加える |
 | ビルド機の追加依存 | RUNPATH の書き換えに `patchelf` を使う（実機では不要） |
 | 物理 NIC の扱い | 試験用 NIC の NetworkManager 管理外し、IPv6 の自動送信、オフロードは OS 側の設定。`rd-supplicant` と `rd-switch` は NIC の存在だけを確かめる |
 | リンク断 | hostapd の wired ドライバはリンクの変化を見ないので、rd-switch が sysfs を 0.2 秒ごとに読んで認可を取り消す。名前空間（veth）で確かめた。物理 NIC では未確認 |

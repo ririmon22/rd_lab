@@ -285,6 +285,7 @@ flowchart TB
   - 端末 A には `a/`、端末 B には `b/`、RADIUS には `radius/`、Linux Switch には `switch/`（RADIUS 共有秘密）を置く。
   - 端末は自分の区間の鍵だけを導出でき、もう一方の区間の鍵は知りえない。
   - 商用 Switch には共有秘密だけを手で設定する。
+- 秘密を含まない生成物（ログ、試験結果、設定例）のモードは 0755/0644 とし、一般ユーザーが読めるようにする。
 - 秘密ファイルのモードは 0700/0600 とする。group/world から読めるファイルは、各実行ファイルが読み込みを拒否する。
 - 秘密の実値は、配布物、Git、ログ、パケット捕捉、展開済み設定ファイルに出さない。
 
@@ -440,7 +441,7 @@ Linux Switch（構成 B）との比較:
 | --- | --- | --- |
 | 旧テスト仕様書の T01 | 「両側未認可、Aのみ認可、Bのみ認可の各状態」 | `tests/netns-lab.sh` は「A のみ」を A の接続で、「B のみ」を A の切断後の B の接続で作る。当時の実機手順も同じ順序にした |
 | 旧テスト仕様書の T03 | 「MKAの中継可否は製品・設定の観測結果として記録」 | 端末間 MACsec の版だけの話。この版では MKA を中継しない（Switch が終端する） |
-| `baseline-v0.1.0` の `README.md` | `make OSS_SOURCES=<dir> supplicant` で `build/bin/` に出力。設定は `config/` | この版では `make -C src/<役割>` で `build/dist/` に配布物を作る。設定例は `src/<役割>/etc/`、テンプレートは `src/<役割>/templates/`、raddb は `src/radius/raddb/` に移した |
-| `baseline-v0.1.0` の `rd-radius` | rpath にビルド機の `build/freeradius/lib` を持つ | この版では `$ORIGIN/../lib` に変えた。同梱ライブラリの RUNPATH も `$ORIGIN` にした（[詳細設計書 2.3](detailed-design.md#23-配布物と実機でのパス解決)） |
+| `baseline-v0.1.0` の `README.md` | `make OSS_SOURCES=<dir> supplicant` で `build/bin/` に出力。設定は `config/` | この版では `make` で `build/rd-<役割>/` に出力し、`make dist` で `build/dist/` に配布用の tar を作る。設定例は `src/<役割>/etc/`、テンプレートは `src/<役割>/templates/`、raddb は `src/radius/raddb/` に移した |
+| `baseline-v0.1.0` の `rd-radius` | rpath にビルド機の `build/freeradius/lib` を持つ | この版では `$ORIGIN/../lib` に変えた。同梱ライブラリの RUNPATH も `$ORIGIN` にした（[詳細設計書 2.3](detailed-design.md#23-出力ディレクトリ配布物とパス解決)） |
 
 [試験仕様書](testing/test-specification.md) · [詳細設計書](detailed-design.md) · [README](../README.md) · [ノーマルラボ採用仕様](https://github.com/ririmon22/radius-normal-flow-lab/blob/59408b2ea8a19e4e0a75aca39fdde7484c30b186/docs/oss-baseline-spec.md) · [保証範囲と根拠](https://github.com/ririmon22/radius-normal-flow-lab/blob/59408b2ea8a19e4e0a75aca39fdde7484c30b186/docs/security-assurance-design.md)

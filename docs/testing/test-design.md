@@ -89,7 +89,7 @@ flowchart LR
 
 | ID | 環境 | 状態 | 用途と制約 |
 | --- | --- | --- | --- |
-| ENV-Q（過去の結果の環境） | QEMU/KVM の仮想機 4 台（`tests/qemu4/`。端末 A・B、Linux Switch、RADIUS。各 1 vCPU・700 MB、Ubuntu 24.04.5、カーネル 6.8.0-147、virtio NIC、MACsec の offload なし。ケーブル1〜3 は QEMU の socket ネットワーク（点対点の L2）。時刻は chrony） | 利用可能 | 機能・セキュリティ・回復性の予備評価と、時間特性の相対比較。物理 NIC、ケーブル、ドライバ、商用 Switch は評価できない。性能値はこの環境の値で、実機の絶対性能ではない |
+| ENV-Q（過去の結果の環境） | QEMU/KVM の仮想機 4 台（スクリプトはタグ `baseline-v0.2.3` の `tests/qemu4/`。端末 A・B、Linux Switch、RADIUS。各 1 vCPU・700 MB、Ubuntu 24.04.5、カーネル 6.8.0-147、virtio NIC、MACsec の offload なし。ケーブル1〜3 は QEMU の socket ネットワーク（点対点の L2）。時刻は chrony） | 利用可能 | 機能・セキュリティ・回復性の予備評価と、時間特性の相対比較。物理 NIC、ケーブル、ドライバ、商用 Switch は評価できない。性能値はこの環境の値で、実機の絶対性能ではない |
 | **ENV-N（主な環境）** | Ubuntu 24.04 の 1 台の中の 4 つの名前空間（`rd-a`・`rd-b`・`rd-sw`・`rd-r`）と veth。カーネル 6.8 | 利用可能 | 32 件の主な対象。作れない障害と、値を使えない項目がある（[12 章](#12-名前空間と実機の違い)） |
 | ENV-L | 物理 Linux PC 4 台（構成 B。物理 NIC と LAN ケーブル） | 未整備 | 物理 NIC・ドライバ・リンク断を含む評価、実機の時間特性 |
 | ENV-C | Linux PC 3 台＋商用 Switch（構成 A） | 機種未定 | 合否を決める評価対象（[基本設計書](../basic-design.md)の位置づけ）。商用 Switch の機能・設定・観測手段に依存する |

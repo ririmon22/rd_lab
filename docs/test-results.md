@@ -14,7 +14,7 @@
 | 配線 | QEMU の socket ネットワーク（点対点の L2）でケーブル1〜3 を模した。ケーブル1 = 端末 A ↔ Switch ポート A、ケーブル2 = 端末 B ↔ Switch ポート B、ケーブル3 = Switch ↔ RADIUS。管理 NIC は機体ごとに独立した NAT（機体間で届かない） |
 | 時刻 | 各機で chrony。ずれは 1 ms 未満 |
 | 秘密 | ビルド機で `scripts/pki.sh` と変種の作成（[テスト仕様書](test-spec.md#試験用の資格情報の変種)）を行い、各機に自分の分だけを 0700/0600 で置いた。証跡を実際の秘密値（CAK、CKN、RADIUS 共有秘密、秘密鍵の本体）と照合し、一致 0 件 |
-| 手順 | `tests/qemu4/`（[README](../tests/qemu4/README.md)）。判定は[テスト仕様書の判定の規則](test-spec.md#判定の規則)と[観点別の確認方法](test-spec.md#観点別の確認方法と合格基準)に従う |
+| 手順 | タグ `baseline-v0.2.3` の `tests/qemu4/`（使い方はその中の README.md）。判定は[テスト仕様書の判定の規則](test-spec.md#判定の規則)と[観点別の確認方法](test-spec.md#観点別の確認方法と合格基準)に従う |
 
 ## 2. 結果の要約
 

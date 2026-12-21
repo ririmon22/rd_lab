@@ -17,9 +17,9 @@ PAE_MAC=01:80:c2:00:00:03   # EAPOL・MKA の宛先（PAE グループアドレ�
 # ファイルの場所
 RD=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)   # リポジトリ
 T=$RD/tests/netns                         # 名前空間試験の補助スクリプト
-MF=$RD/tests/qemu4/macsec-frames.py       # MACsec フレームの解析・再送（既存）
+MF=$T/macsec-frames.py                    # MACsec フレームの解析・再送（既存）
 SF=$RD/tests/send-frames.py               # 試験フレームの注入（既存）
-OBS=/opt/rd-switch/tools/switch-observe.sh   # Switch の認可状態とカウンタ（配布物）
+OBS=$RD/tests/switch-observe.sh           # Switch の認可状態とカウンタ
 CONF=/etc/rd_lab                          # 設定ファイルと秘密
 EV=/var/log/rd_lab/evidence               # 証跡の置き場所
 

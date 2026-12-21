@@ -4,7 +4,9 @@
 /run/
 # ログ、パケット捕捉、試験結果。
 /logs/
-# OSS のソース、オブジェクト、rd-* 実行ファイル（make の生成物）。
+# OSS のソース、オブジェクト、rd-* 実行ファイル、単体試験、配布物（make の生成物）。
 /build/
-# 単体試験の生成物（make -C tests/unit）。
+# OSS のリリース tar（make が取得する。手で置いてもよい）。
+/oss-src/
+# 前の版の単体試験の生成物（いまの出力先は build/unit/）。
 /tests/unit/build/

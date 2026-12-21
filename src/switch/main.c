@@ -978,7 +978,7 @@ static int init_interface_driver(struct hostapd_iface *iface)
 /**
  * @brief テンプレートから hostapd の設定を作り、hostapd のインターフェースを作る。
  * @details 設定は秘密（RADIUS 共有秘密）を含みうるので、memfd に置いてパスで渡し、
- *          ディスクには書かない。展開した文字列は渡した後に消去する。
+ *          ディスクには書かない。
  * @param[in] template_name テンプレートのファイル名（template_dir の下）。
  * @param[in] vars          置換変数。
  * @param[in] var_count     vars の要素数。
@@ -994,18 +994,9 @@ static struct hostapd_iface *create_hostapd_interface(const char *template_name,
     os_snprintf(template_path, sizeof(template_path), "%s/%s", lab_switch.template_dir,
                 template_name);
 
-    char *config_text = rd_render_template_file(template_path, vars, var_count);
-
-    if (config_text == NULL)
-    {
-        return NULL;
-    }
-
     int config_fd =
-        rd_create_memfd_file(template_name, config_text, config_path, sizeof(config_path));
+        rd_render_template_memfd(template_path, vars, var_count, config_path, sizeof(config_path));
 
-    rd_secure_wipe(config_text, os_strlen(config_text));
-    free(config_text);
     if (config_fd < 0)
     {
         return NULL;

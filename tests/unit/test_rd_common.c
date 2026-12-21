@@ -343,23 +343,8 @@ static void test_secure_wipe(void)
     CHECK_INT(0xA5, memory[0]);
 }
 
-/**
- * @brief 16 進文字列の判定（長さの範囲、偶数長、文字種）を確かめる。
- */
-static void test_is_hex_string(void)
-{
-    CHECK(rd_is_hex_string("00ff", 2, 64));
-    CHECK(rd_is_hex_string("ABcd", 4, 4));
-    CHECK(!rd_is_hex_string("abc", 2, 64));   /* 奇数長 */
-    CHECK(!rd_is_hex_string("ab", 4, 64));    /* 短すぎる */
-    CHECK(!rd_is_hex_string("abcdef", 2, 4)); /* 長すぎる */
-    CHECK(!rd_is_hex_string("zz", 2, 64));    /* 16 進でない */
-    CHECK(!rd_is_hex_string("", 2, 64));
-    CHECK(rd_is_hex_string("", 0, 64));
-}
-
 /*============================================================================
- * テンプレートとメモリ上のファイル
+ * テンプレート
  *===========================================================================*/
 
 /**
@@ -394,18 +379,21 @@ static void test_render_template_file(void)
 }
 
 /**
- * @brief memfd に書いた内容を /proc/self/fd/N のパスで読めることを確かめる。
+ * @brief 展開した設定を /proc/self/fd/N のパスで読めること、展開の失敗を返すことを確かめる。
  */
-static void test_create_memfd_file(void)
+static void test_render_template_memfd(void)
 {
+    char template_path[PATH_MAX];
     char proc_path[64];
+    char expected_path[64];
     char content[64] = "";
-    int fd = rd_create_memfd_file("test", "key=value\n", proc_path, sizeof(proc_path));
+    const struct rd_template_var vars[] = {{"KEY", "value"}};
+
+    write_test_file("memfd_ok", "key=@KEY@\n", 0600, template_path);
+
+    int fd = rd_render_template_memfd(template_path, vars, 1, proc_path, sizeof(proc_path));
 
     CHECK(fd >= 0);
-
-    char expected_path[64];
-
     snprintf(expected_path, sizeof(expected_path), "/proc/self/fd/%d", fd);
     CHECK_STR(expected_path, proc_path);
 
@@ -420,32 +408,38 @@ static void test_create_memfd_file(void)
     CHECK_STR("key=value\n", content);
     CHECK_INT(FD_CLOEXEC, fcntl(fd, F_GETFD) & FD_CLOEXEC);
     close(fd);
+
+    write_test_file("memfd_unset", "key=@UNKNOWN@\n", 0600, template_path);
+    CHECK_INT(-1, rd_render_template_memfd(template_path, vars, 1, proc_path, sizeof(proc_path)));
 }
 
 /**
- * @brief 途中の階層を含めて 0700 で作ること、既存でも成功することを確かめる。
+ * @brief 途中の階層も umask によらず 0755 で作り、既存のモードは変えないことを確かめる。
  */
-static void test_make_private_directories(void)
+static void test_make_directories(void)
 {
     char path[PATH_MAX];
     struct stat status;
-    mode_t old_mask = umask(022);
+    mode_t old_mask = umask(077);
 
     snprintf(path, sizeof(path), "%s/d1/d2/d3", work_dir);
-    CHECK_INT(0, rd_make_private_directories(path));
+    CHECK_INT(0, rd_make_directories(path));
     CHECK_INT(0, stat(path, &status));
-    CHECK_INT(0700, status.st_mode & 0777);
+    CHECK_INT(0755, status.st_mode & 0777);
     snprintf(path, sizeof(path), "%s/d1", work_dir);
     CHECK_INT(0, stat(path, &status));
+    CHECK_INT(0755, status.st_mode & 0777);
+    CHECK_INT(0, chmod(path, 0700));
+    CHECK_INT(0, rd_make_directories(path));
+    CHECK_INT(0, stat(path, &status));
     CHECK_INT(0700, status.st_mode & 0777);
-    CHECK_INT(0, rd_make_private_directories(path));
 
     char too_long[PATH_MAX + 16];
 
     memset(too_long, 'x', sizeof(too_long) - 1);
     too_long[0] = '/';
     too_long[sizeof(too_long) - 1] = '\0';
-    CHECK_INT(-1, rd_make_private_directories(too_long));
+    CHECK_INT(-1, rd_make_directories(too_long));
     umask(old_mask);
 }
 
@@ -481,21 +475,17 @@ static void test_network(void)
  */
 static void test_log_format(void)
 {
-    char wall_time[40];
-    char stamp[32];
-
-    rd_format_wall_time(wall_time, sizeof(wall_time));
-    CHECK_INT(26, strlen(wall_time));
-    CHECK(wall_time[10] == 'T' && wall_time[19] == '.');
-    rd_format_file_timestamp(stamp, sizeof(stamp));
-    CHECK_INT(15, strlen(stamp));
-    CHECK(stamp[8] == 'T');
-
     char log_dir[PATH_MAX];
+    char expected_prefix[PATH_MAX + 16];
+    mode_t old_mask = umask(077);
 
     snprintf(log_dir, sizeof(log_dir), "%s/logs", work_dir);
     CHECK_INT(0, rd_log_start_dual(log_dir, "unit"));
-    CHECK(strncmp(rd_log_file_path(), log_dir, strlen(log_dir)) == 0);
+    umask(old_mask);
+    /* ファイル名は <log_dir>/unit-YYYYmmddTHHMMSS.log。 */
+    snprintf(expected_prefix, sizeof(expected_prefix), "%s/unit-", log_dir);
+    CHECK(strncmp(rd_log_file_path(), expected_prefix, strlen(expected_prefix)) == 0);
+    CHECK_INT(strlen(expected_prefix) + 19, strlen(rd_log_file_path()));
 
     rd_log("tag", "value=%d", 5);
     rd_event("tag", "段階", "対象", "結果", "%s", "");
@@ -510,6 +500,7 @@ static void test_log_format(void)
         return;
     }
     CHECK(fgets(line, sizeof(line), file) != NULL);
+    CHECK(line[10] == 'T' && line[19] == '.'); /* YYYY-mm-ddTHH:MM:SS.uuuuuu */
     CHECK_STR(" [tag] value=5\n", line + 26);
     CHECK(fgets(line, sizeof(line), file) != NULL);
     CHECK_STR(" [tag] 事象 段階=段階 対象=対象 結果=結果 理由=-\n", line + 26);
@@ -518,7 +509,12 @@ static void test_log_format(void)
     struct stat status;
 
     CHECK_INT(0, stat(rd_log_file_path(), &status));
-    CHECK_INT(0600, status.st_mode & 0777);
+    CHECK_INT(0644, status.st_mode & 0777);
+
+    /* 開けない場合は失敗を返す。 */
+    char path[PATH_MAX];
+
+    CHECK_INT(-1, rd_open_log_file("/proc/no_such_dir", "unit", path, sizeof(path)));
 }
 
 /*============================================================================
@@ -538,10 +534,9 @@ int main(void)
     test_config_rejects_malformed();
     test_read_secret_file();
     test_secure_wipe();
-    test_is_hex_string();
     test_render_template_file();
-    test_create_memfd_file();
-    test_make_private_directories();
+    test_render_template_memfd();
+    test_make_directories();
     test_network();
     test_log_format();
 

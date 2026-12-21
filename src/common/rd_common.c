@@ -21,6 +21,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +51,10 @@
 
 /** tee スレッドが 1 回に読み書きする量。 */
 #define TEE_CHUNK_SIZE 4096
+
+/** 秘密を含まない出力（ログ、実行時ディレクトリ）のモード。 */
+#define OUTPUT_FILE_MODE 0644
+#define OUTPUT_DIRECTORY_MODE 0755
 
 /** テンプレートの変数名に使える文字。 */
 #define TEMPLATE_NAME_CHARS "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
@@ -197,38 +202,96 @@ static int config_parse_line(char *line, const char *location, const char *base_
 }
 
 /*============================================================================
- * Private functions: ログ
+ * Private functions: ログと出力ディレクトリ
  *===========================================================================*/
 
 /**
- * @brief `<log_dir>/<log_name>-<時刻>.log` をモード 0600 の追記で開く。
- * @param[in] log_dir  ログのディレクトリ（なければ作る）。
- * @param[in] log_name ファイル名の接頭辞。
- * @retval 0  成功（log_file と log_file_path を設定する）。
- * @retval -1 失敗。原因は標準エラーに出す。
+ * @brief 現在の実時刻を `YYYY-mm-ddTHH:MM:SS.uuuuuu`（ローカル時刻）で書く。
+ * @param[out] buffer      書き込み先。
+ * @param[in]  buffer_size buffer の容量（バイト）。27 以上で切り詰めなし。
  */
-static int open_log_file(const char *log_dir, const char *log_name)
+static void format_wall_time(char *buffer, size_t buffer_size)
 {
-    char stamp[32];
+    struct timeval now;
+    struct tm local;
+    char seconds_part[32];
 
-    if (rd_make_private_directories(log_dir) < 0)
+    gettimeofday(&now, NULL);
+    localtime_r(&now.tv_sec, &local);
+    strftime(seconds_part, sizeof(seconds_part), "%Y-%m-%dT%H:%M:%S", &local);
+    snprintf(buffer, buffer_size, "%s.%06ld", seconds_part, (long)now.tv_usec);
+}
+
+/**
+ * @brief 作ったファイル・ディレクトリを、実行元のユーザーが扱えるようにする。
+ * @details モードは umask によらず mode にする。sudo での実行なら、sudo が設定する
+ *          SUDO_UID と SUDO_GID を所有者にする。
+ * @param[in] fd   対象のファイル記述子。
+ * @param[in] mode 設定するモード。
+ * @retval 0  成功。
+ * @retval -1 モードまたは所有者を変えられない（errno を設定する）。
+ */
+static int set_output_access(int fd, mode_t mode)
+{
+    const char *sudo_uid = getenv("SUDO_UID");
+    const char *sudo_gid = getenv("SUDO_GID");
+
+    if (fchmod(fd, mode) < 0)
     {
-        fprintf(stderr, "cannot create %s: %s\n", log_dir, strerror(errno));
         return -1;
     }
-    rd_format_file_timestamp(stamp, sizeof(stamp));
-    snprintf(log_file_path, sizeof(log_file_path), "%s/%s-%s.log", log_dir, log_name, stamp);
+    if (geteuid() != 0 || sudo_uid == NULL || sudo_gid == NULL)
+    {
+        return 0;
+    }
+    return fchown(fd, (uid_t)strtoul(sudo_uid, NULL, 10), (gid_t)strtoul(sudo_gid, NULL, 10));
+}
 
-    int fd = open(log_file_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+/**
+ * @brief ディレクトリを 1 階層だけ作る。既にあれば何もしない。
+ * @param[in] path 作るディレクトリのパス。
+ * @retval 0  成功（既に存在する場合を含む）。
+ * @retval -1 失敗（errno を設定する）。
+ */
+static int make_directory(const char *path)
+{
+    if (mkdir(path, OUTPUT_DIRECTORY_MODE) < 0)
+    {
+        return errno == EEXIST ? 0 : -1;
+    }
+
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 
     if (fd < 0)
     {
-        fprintf(stderr, "cannot open %s: %s\n", log_file_path, strerror(errno));
+        return -1;
+    }
+
+    int result = set_output_access(fd, OUTPUT_DIRECTORY_MODE);
+
+    close(fd);
+    return result;
+}
+
+/**
+ * @brief ログファイルを開き、rd_log の出力先（log_file、log_file_path）にする。
+ * @param[in] log_dir  ログのディレクトリ（なければ作る）。
+ * @param[in] log_name ファイル名の接頭辞。
+ * @retval 0  成功。
+ * @retval -1 失敗。原因は標準エラーに出す。
+ */
+static int start_log_file(const char *log_dir, const char *log_name)
+{
+    int fd = rd_open_log_file(log_dir, log_name, log_file_path, sizeof(log_file_path));
+
+    if (fd < 0)
+    {
         return -1;
     }
     log_file = fdopen(fd, "a");
     if (log_file == NULL)
     {
+        close(fd);
         return -1;
     }
     setvbuf(log_file, NULL, _IOLBF, 0);
@@ -546,15 +609,10 @@ const char *rd_config_get_path(const char *key, const char *default_absolute_pat
  * Public functions: 配備先ディレクトリ
  *===========================================================================*/
 
-const char *rd_install_prefix(void)
+const char *rd_install_path(const char *relative_path)
 {
-    static char prefix[PATH_MAX];
     char executable_path[PATH_MAX];
 
-    if (prefix[0] != '\0')
-    {
-        return prefix;
-    }
     if (realpath("/proc/self/exe", executable_path) == NULL)
     {
         perror("realpath /proc/self/exe");
@@ -562,27 +620,15 @@ const char *rd_install_prefix(void)
     }
 
     /* <prefix>/bin/<実行ファイル> から <prefix> を取り出す（dirname は引数を書き換える）。 */
-    char *bin_dir = dirname(executable_path);
-    const char *prefix_dir = dirname(bin_dir);
+    const char *prefix = dirname(dirname(executable_path));
+    char *path = NULL;
 
-    snprintf(prefix, sizeof(prefix), "%s", prefix_dir);
-    return prefix;
-}
-
-const char *rd_install_path(const char *relative_path)
-{
-    char joined_path[PATH_MAX * 2];
-
-    snprintf(joined_path, sizeof(joined_path), "%s/%s", rd_install_prefix(), relative_path);
-
-    char *copy = strdup(joined_path);
-
-    if (copy == NULL)
+    if (asprintf(&path, "%s/%s", prefix, relative_path) < 0)
     {
-        perror("strdup");
+        perror("asprintf");
         exit(2);
     }
-    return copy; /* プロセス終了まで保持する */
+    return path; /* プロセス終了まで保持する */
 }
 
 /*============================================================================
@@ -660,63 +706,68 @@ int rd_route_source_address(const char *destination_ip, int destination_port, ch
 }
 
 /*============================================================================
- * Public functions: ログ
+ * Public functions: ログと出力ディレクトリ
  *===========================================================================*/
 
-void rd_format_wall_time(char *buffer, size_t buffer_size)
-{
-    struct timeval now;
-    struct tm local;
-    char seconds_part[32];
-
-    gettimeofday(&now, NULL);
-    localtime_r(&now.tv_sec, &local);
-    strftime(seconds_part, sizeof(seconds_part), "%Y-%m-%dT%H:%M:%S", &local);
-    snprintf(buffer, buffer_size, "%s.%06ld", seconds_part, (long)now.tv_usec);
-}
-
-void rd_format_file_timestamp(char *buffer, size_t buffer_size)
-{
-    time_t now = time(NULL);
-    struct tm local;
-
-    localtime_r(&now, &local);
-    strftime(buffer, buffer_size, "%Y%m%dT%H%M%S", &local);
-}
-
-int rd_make_private_directories(const char *path)
+int rd_make_directories(const char *path)
 {
     char partial[PATH_MAX];
 
     if (snprintf(partial, sizeof(partial), "%s", path) >= (int)sizeof(partial))
     {
+        errno = ENAMETOOLONG;
         return -1;
     }
 
     /* 先頭から '/' ごとに区切り、途中の階層を順に作る。 */
-    for (char *cursor = partial + 1; *cursor != '\0'; cursor++)
+    for (char *slash = strchr(partial + 1, '/'); slash != NULL; slash = strchr(slash + 1, '/'))
     {
-        if (*cursor != '/')
-        {
-            continue;
-        }
-        *cursor = '\0';
-        if (mkdir(partial, 0700) < 0 && errno != EEXIST)
+        *slash = '\0';
+        if (make_directory(partial) < 0)
         {
             return -1;
         }
-        *cursor = '/';
+        *slash = '/';
     }
-    if (mkdir(partial, 0700) < 0 && errno != EEXIST)
+    return make_directory(partial);
+}
+
+int rd_open_log_file(const char *log_dir, const char *log_name, char *path, size_t path_size)
+{
+    time_t now = time(NULL);
+    struct tm local;
+    char stamp[32];
+
+    if (rd_make_directories(log_dir) < 0)
     {
+        fprintf(stderr, "cannot create %s: %s\n", log_dir, strerror(errno));
         return -1;
     }
-    return 0;
+    localtime_r(&now, &local);
+    strftime(stamp, sizeof(stamp), "%Y%m%dT%H%M%S", &local);
+    if (snprintf(path, path_size, "%s/%s-%s.log", log_dir, log_name, stamp) >= (int)path_size)
+    {
+        fprintf(stderr, "log file path is too long: %s\n", log_dir);
+        return -1;
+    }
+
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, OUTPUT_FILE_MODE);
+
+    if (fd < 0 || set_output_access(fd, OUTPUT_FILE_MODE) < 0)
+    {
+        fprintf(stderr, "cannot open %s: %s\n", path, strerror(errno));
+        if (fd >= 0)
+        {
+            close(fd);
+        }
+        return -1;
+    }
+    return fd;
 }
 
 int rd_log_start_tee(const char *log_dir, const char *log_name)
 {
-    if (open_log_file(log_dir, log_name) < 0)
+    if (start_log_file(log_dir, log_name) < 0)
     {
         return -1;
     }
@@ -747,7 +798,7 @@ int rd_log_start_tee(const char *log_dir, const char *log_name)
 
 int rd_log_start_dual(const char *log_dir, const char *log_name)
 {
-    if (open_log_file(log_dir, log_name) < 0)
+    if (start_log_file(log_dir, log_name) < 0)
     {
         return -1;
     }
@@ -806,7 +857,7 @@ void rd_log(const char *tag, const char *format, ...)
     char now[40];
     va_list args;
 
-    rd_format_wall_time(now, sizeof(now));
+    format_wall_time(now, sizeof(now));
 
     int prefix_length = snprintf(line, sizeof(line), "%s [%s] ", now, tag);
 
@@ -885,26 +936,8 @@ int rd_read_secret_file(const char *path, char *buffer, size_t buffer_size)
     return length > 0 ? 0 : -1;
 }
 
-bool rd_is_hex_string(const char *text, size_t min_length, size_t max_length)
-{
-    size_t length = strlen(text);
-
-    if (length < min_length || length > max_length || length % 2 != 0)
-    {
-        return false;
-    }
-    for (size_t i = 0; i < length; i++)
-    {
-        if (!isxdigit((unsigned char)text[i]))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 /*============================================================================
- * Public functions: テンプレートとメモリ上のファイル
+ * Public functions: テンプレート
  *===========================================================================*/
 
 char *rd_render_template_file(const char *template_path, const struct rd_template_var *vars,
@@ -943,16 +976,29 @@ char *rd_render_template_file(const char *template_path, const struct rd_templat
     return rendered;
 }
 
-int rd_create_memfd_file(const char *name, const char *content, char *proc_path,
-                         size_t proc_path_size)
+int rd_render_template_memfd(const char *template_path, const struct rd_template_var *vars,
+                             size_t var_count, char *proc_path, size_t proc_path_size)
 {
-    int fd = memfd_create(name, MFD_CLOEXEC);
+    char *rendered = rd_render_template_file(template_path, vars, var_count);
 
+    if (rendered == NULL)
+    {
+        return -1;
+    }
+
+    size_t length = strlen(rendered);
+    int fd = memfd_create("rd-config", MFD_CLOEXEC);
+
+    if (fd >= 0)
+    {
+        write_fully(fd, rendered, length);
+    }
+    rd_secure_wipe(rendered, length);
+    free(rendered);
     if (fd < 0)
     {
         return -1;
     }
-    write_fully(fd, content, strlen(content));
     if (lseek(fd, 0, SEEK_SET) < 0)
     {
         close(fd);
