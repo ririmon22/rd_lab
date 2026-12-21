@@ -1,5 +1,7 @@
 # QEMU 4 台による旧体系の試験（T01〜T11）
 
+> **端末間 MACsec の版（`baseline-v0.2.3` まで）専用。** Switch が MACsec/MKA を終端する版では、Switch のテーブル、ポートの集合、鍵の配置が変わったため、`t*.sh` は使えない。試験フレームの加工に使う `macsec-frames.py` だけは、いまの試験でも使う。
+
 構成 B（Linux 4 台）を QEMU/KVM の仮想機 4 台で模して、旧体系の T01〜T11 を行うスクリプト（いまの 32 件との[対応](../../docs/test-spec.md)。いまの試験は[試験実施手順書](../../docs/testing/netns-test-procedure.md)で行う）。結果は[検査結果](../../docs/test-results.md)にまとめた。物理 NIC・LAN ケーブル・商用 Switch の試験の代わりにはならない。
 
 | 機体 | 試験用 NIC | 役割 |

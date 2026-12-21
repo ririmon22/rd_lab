@@ -2,9 +2,9 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | `baseline-v0.2.3`（`baseline-v0.2.1` の実装に、MACsec の追加検査 T08〜T11 を足した版。外から見た振る舞いと認証・認可・鍵処理の方針は `baseline-v0.2.0` と同じ） |
+| 版 | スイッチ終端 MACsec の版（ブランチ `feature/switch-terminated-macsec`、2026-12-21）。`baseline-v0.2.3` までの端末間 MACsec を、端末と Switch の間の MACsec に置き換えた（[作業指示](switch-terminated-macsec-instructions.md)、変更の要点は 1 章）。基準タグはまだ付けていない |
 | 実装 | 役割別の C 実行ファイル `rd-supplicant`、`rd-radius`、`rd-switch`。ソースは `src/<役割>/`。役割ごとに配布物（tar）を作り、各物理 Linux 機に展開して起動する（[詳細設計書](detailed-design.md)） |
-| 評価の状態 | 構成 A（商用 Switch）: 機種未選定で未実施。構成 B（Linux Switch 4 台構成）: 実機は未実施。予備確認として、旧体系の試験を VM の netns（T01〜T03）と QEMU 4 台（T01〜T11、[検査結果](test-results.md)）を実施（[詳細設計書 11 章](detailed-design.md#11-実施状況)） |
+| 評価の状態 | 構成 A（商用 Switch）: 機種未選定で未実施。構成 B（Linux Switch 4 台構成）: 実機は未実施。予備確認として、VM の netns で 15 項目（SM-01〜SM-15）を実施（[詳細設計書 11 章](detailed-design.md#11-実施状況)）。旧体系の T01〜T11 の結果（[検査結果](test-results.md)）は端末間 MACsec の版のもので、この版の評価には使わない |
 | 試験仕様 | [試験仕様書](testing/test-specification.md)（32 件）、[試験設計書](testing/test-design.md)、[試験実施手順書](testing/netns-test-procedure.md)。この体系ではまだ正式に実施していない。旧体系（T01〜T11）の結果は[検査結果](test-results.md) |
 
 この文書は、外から見た振る舞いを定める。対象は、物理構成と配線、機器間のやり取り、操作、状態、ログ、試験との対応。内部の関数や処理手順、配布物のパス解決は[詳細設計書](detailed-design.md)に書く。
@@ -14,19 +14,31 @@
 標準 OSS と商用 Switch で、次の 3 点を物理 LAN 上で確かめる。
 
 1. 未認可ポートの一般通信を止められるか。
-2. 認可後に、端末 A/B 間を MACsec で保護できるか。
+2. 認可後に、端末 A/B 間の通信を、端末と Switch の間の区間ごとに MACsec で保護できるか。
 3. 切断時に、Switch が何を止めるか。
 
-MACsec は Switch ではなく、端末 A/B（Linux PC）で終端する。これを基準構成（PC 終端 MACsec）とする。
+MACsec と MKA は、端末ごとに Switch のアクセスポートで終端する（スイッチ終端 MACsec）。端末 A と Switch、Switch と端末 B は、互いに独立した 2 つの区間で、CAK/CKN も SAK も別である。
+
+`baseline-v0.2.3` までの構成（PC 終端 MACsec）との違い:
+
+| 観点 | 変更前（PC 終端） | 変更後（スイッチ終端） |
+| --- | --- | --- |
+| MACsec の区間 | 端末 A ↔ 端末 B の 1 区間。Switch は暗号化フレームを中継する | 端末 A ↔ Switch、Switch ↔ 端末 B の 2 区間。Switch で復号し、もう一方の区間の鍵で暗号化し直す |
+| MKA の相手 | もう一方の端末 | Switch の、そのポートの KaY |
+| Key Server | 端末どうしの選出 | Switch（`mka_priority` が端末より小さい） |
+| CAK/CKN | A と B で共通 | 区間ごとに別。Switch は両方を持つ |
+| ブリッジのポート | アクセス NIC（物理 NIC） | MACsec 仮想 NIC（`macsec-a`、`macsec-b`）だけ |
+| 転送を許す条件 | 両ポートの認可 | 両ポートで、EAP 認証・認可・MKA・送受信 SA・リンクがすべて成立 |
+| Switch の中でのデータ | 暗号化されたまま（Switch も読めない） | **平文になる**（Switch を信頼する。9 章） |
 
 ## 2. 対象範囲
 
 | 区分 | 内容 |
 | --- | --- |
-| 対象 | IEEE 802.1X によるポート単位の認証・認可（EAP-TLS 1.3、RADIUS）。端末ごとの最終 EAP 成功の後に始める、事前共有 CAK/CKN による標準 MKA。A/B 間の MACsec（暗号化、厳格な受信検証、リプレイ保護）。切断と再認証による復帰 |
+| 対象 | IEEE 802.1X によるポート単位の認証・認可（EAP-TLS 1.3、RADIUS）。端末ごとの最終 EAP 成功の後に始める、事前共有 CAK/CKN による、端末と Switch の間の標準 MKA。アクセスポートごとの MACsec の終端（暗号化、厳格な受信検証、リプレイ保護）と、復号したデータの端末間の転送。切断・リンク断と再認証による復帰 |
 | 配備 | Ubuntu 24.04 のビルド機で役割別の配布物を作り、各物理 Linux 機にコピーして起動する。実機ではソースの取得もビルドもしない |
 | 試験 | 未認可ポートの遮断（TC-SEC-001）、認証後の MACsec 保護通信（TC-FUN-001）、切断時の Switch 遮断（TC-SEC-003）ほか、計 32 件（[試験仕様書](testing/test-specification.md)）。主な環境は Ubuntu 24.04 の名前空間。物理 NIC・ケーブル・商用 Switch の評価には、名前空間の結果を使わない（[違い](testing/test-design.md#12-名前空間と実機の違い)） |
-| 対象外 | TEAP、独自の鍵配送、アテステーション、VLAN/ACL の動的割り当て、Switch での MACsec 終端、証明書失効の即時反映、RADIUS アカウンティング |
+| 対象外 | TEAP、独自の鍵配送、アテステーション、VLAN/ACL の動的割り当て、端末間（エンドツーエンド）の MACsec、EAP の結果（MSK）からの CAK の導出、証明書失効の即時反映、RADIUS アカウンティング |
 
 ## 3. システム構成と物理配線
 
@@ -41,8 +53,8 @@ flowchart LR
         B1["rd-supplicant<br/>access_if = NIC-B1"]
     end
     subgraph CS["商用Switch（機種未定）"]
-        PA["ポートA<br/>802.1X auto"]
-        PB["ポートB<br/>802.1X auto"]
+        PA["ポートA<br/>802.1X auto<br/>MKA・MACsec 終端"]
+        PB["ポートB<br/>802.1X auto<br/>MKA・MACsec 終端"]
         PR["ポートR<br/>802.1X なし・管理 VLAN"]
         MG["管理 IF（NAS）<br/>192.0.2.2/24"]
     end
@@ -60,7 +72,7 @@ flowchart LR
 | 端末 A | NIC-A1（`access_if`） | 商用 Switch ポート A（ケーブル1） | NIC には付けない（平文迂回の試験時だけ 198.18.40.11/24）。MACsec IF（rd-supplicant が作る `macsec0` など）に 198.18.30.11/24（`macsec_addr`） | 認証 EAPOL、MKA、MACsec、（試験用の平文） |
 | 端末 B | NIC-B1（`access_if`） | 商用 Switch ポート B（ケーブル2） | 同上（.12） | 同上 |
 | RADIUS | NIC-R1（`listen_if`） | 商用 Switch ポート R（ケーブル3） | 192.0.2.1/24（`listen_addr`。OS で設定） | RADIUS（UDP 1812） |
-| 商用 Switch | ポート A / ポート B | 端末 A / 端末 B | なし | 認証 EAPOL を終端し、MKA・MACsec を中継する |
+| 商用 Switch | ポート A / ポート B | 端末 A / 端末 B | なし | 認証 EAPOL、MKA、MACsec をポートごとに終端する |
 | 商用 Switch | ポート R と管理 IF | RADIUS | 192.0.2.2/24（NAS の送信元。RADIUS の `nas_addr`） | RADIUS |
 
 - ポート A とポート B は同じアクセス VLAN（A/B 用）に置き、その VLAN には Switch の IP を持たせない。ポート R は A/B と別の管理 VLAN に置き、NAS の IP はその VLAN に持たせる。VLAN 番号と設定方法は製品の用語に読み替える（10 章）。
@@ -77,12 +89,16 @@ flowchart LR
         B1["rd-supplicant<br/>access_if = NIC-B1"]
     end
     subgraph LS["Linux Switch（Linux PC、NIC 3 枚）"]
-        SA["NIC-S1（port_a）"]
-        SB["NIC-S2（port_b）"]
+        SA["NIC-S1（port_a）<br/>nft netdev rd_lab"]
+        SB["NIC-S2（port_b）<br/>nft netdev rd_lab"]
+        MA["macsec-a（仮想 NIC）"]
+        MB["macsec-b（仮想 NIC）"]
         BR["br0（rd-switch が作成）<br/>nft bridge rd_lab"]
         SR["NIC-S3（radius_if）<br/>192.0.2.2/24 = nas_addr"]
-        SA --- BR
-        SB --- BR
+        SA ---|"復号・暗号化"| MA
+        SB ---|"復号・暗号化"| MB
+        MA ---|"平文"| BR
+        MB ---|"平文"| BR
     end
     subgraph RS["RADIUS（Linux PC）"]
         R1["rd-radius<br/>listen_if = NIC-R1<br/>192.0.2.1/24"]
@@ -96,7 +112,8 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | 端末 A | NIC-A1（`access_if`） | Linux Switch NIC-S1（ケーブル1） | 構成 A と同じ | 認証 EAPOL、MKA、MACsec、（試験用の平文） |
 | 端末 B | NIC-B1（`access_if`） | Linux Switch NIC-S2（ケーブル2） | 構成 A と同じ | 同上 |
-| Linux Switch | NIC-S1（`port_a`）、NIC-S2（`port_b`） | 端末 A、端末 B | なし（ブリッジ `br0` のポート） | 認証 EAPOL（組み込み hostapd が受ける）、MKA・MACsec（両ポート認可時だけ転送） |
+| Linux Switch | NIC-S1（`port_a`）、NIC-S2（`port_b`） | 端末 A、端末 B | なし（**ブリッジには入れない**） | 認証 EAPOL と MKA（組み込み hostapd が受ける）、MACsec（カーネルが検証・復号する）。ほかは入口で捨てる |
+| Linux Switch | `macsec-a`、`macsec-b`（rd-switch が NIC-S1・S2 の上に作る仮想 NIC） | `br0` | なし（ブリッジ `br0` のポート） | 復号した端末のデータ。条件がそろったポートどうしだけで転送する |
 | Linux Switch | NIC-S3（`radius_if`） | RADIUS NIC-R1（ケーブル3） | 192.0.2.2/24（`nas_addr`。OS で設定） | RADIUS |
 | RADIUS | NIC-R1（`listen_if`） | Linux Switch NIC-S3 | 192.0.2.1/24（`listen_addr`） | RADIUS |
 
@@ -105,6 +122,7 @@ flowchart LR
 - `port_a`、`port_b`、`radius_if` が存在し、互いに異なること。
 - `nas_addr` が `radius_if` に付いていること。
 - カーネルの経路表で、RADIUS 宛ての送信元が `nas_addr` になること。
+- `mka_bundle` の `a/`・`b/` の CAK/CKN が正しい形式で、A と B で異なること。
 
 組み込み hostapd は、RADIUS へのパケットを `radius_if` に束縛して `nas_addr` から送る。
 
@@ -118,22 +136,37 @@ flowchart LR
 
 | 役割 | 配布物（実行ファイル） | 置く機器 | 責務 | 操作 |
 | --- | --- | --- | --- | --- |
-| 端末 A/B | `rd-supplicant`（A/B 共通。機体ごとの設定・証明書・秘密鍵で区別） | 端末 A、端末 B | EAP-TLS で自端末を認証する。自端末の最終 EAP 成功後に MKA を始め、Linux MACsec で A/B 間を保護する。切断時は EAPOL-Logoff を送り、自身の KaY と SA を撤去する | 対話メニュー |
+| 端末 A/B | `rd-supplicant`（A/B 共通。機体ごとの設定・証明書・秘密鍵で区別） | 端末 A、端末 B | EAP-TLS で自端末を認証する。自端末の最終 EAP 成功後に Switch と MKA を始め、Linux MACsec で Switch までの区間を保護する。切断時は EAPOL-Logoff を送り、自身の KaY と SA を撤去する | 対話メニュー |
 | RADIUS | `rd-radius`（FreeRADIUS のライブラリとモジュールを同梱） | RADIUS | EAP-TLS（TLS 1.3）の相手として端末証明書を検証し、認可を判定する | 非対話 |
-| Linux Switch | `rd-switch` | Linux Switch（構成 B） | ポート単位の 802.1X 認可、EAP の RADIUS 中継、認可ポート間の MKA・MACsec の中継、未認可ポートの遮断。入出力カウンタによる観測点も持つ | 非対話 |
+| Linux Switch | `rd-switch` | Linux Switch（構成 B） | ポート単位の 802.1X 認可、EAP の RADIUS 中継、ポートごとの MKA（Key Server）と MACsec の終端、条件のそろったポート間のデータの転送、それ以外の遮断。カウンタによる観測点も持つ | 非対話 |
 | 商用 Switch | 製品機能 | 構成 A | Linux Switch と同じ責務を、製品の標準機能で果たす | 製品の標準機能（固有コマンドは仮定しない） |
-| 証明書・秘密の発行 | `scripts/pki.sh` | 発行用ホスト（ビルド機と兼ねてよい） | ラボ CA、端末・サーバー証明書、RADIUS 共有秘密、CAK/CKN を役割別に発行する | 発行時に 1 回 |
+| 証明書・秘密の発行 | `scripts/pki.sh` | 発行用ホスト（ビルド機と兼ねてよい） | ラボ CA、端末・サーバー証明書、RADIUS 共有秘密、区間ごとの CAK/CKN を役割別に発行する | 発行時に 1 回 |
+
+### 3.5 責務の分担
+
+「認証できた」「認可した」「MKA が成立した」「MACsec で通信できる」は、別々の主体が別々に決める。どれか 1 つの成功を、ほかの成功の代わりにしない。
+
+| 機能 | 何を決めるか | 実行する主体（端末側） | 実行する主体（Switch・RADIUS 側） | しないこと |
+| --- | --- | --- | --- | --- |
+| 認証 | 相手が、信頼する CA の証明書と秘密鍵を持つか（EAP-TLS の相互認証） | wpa_supplicant の Supplicant（`rd-supplicant` の中） | FreeRADIUS（`rd-radius` の中）が検証する。hostapd の Authenticator は EAP を中継し、結果を受け取るだけ | データを保護しない。CAK/SAK を作らない（この構成は事前共有 CAK） |
+| 認可 | そのポートの端末に、接続を許すか | —（自端末の最終 EAP 成功を確かめるだけ） | RADIUS が CN と Identity で Accept/Reject を決め、hostapd がポートを Authorized にする | **転送は許さない**。認可は KaY を始める条件の 1 つ |
+| MKA（KaY） | 同じ CAK/CKN を持つ相手が今いるか。どの SAK を使うか | wpa_supplicant の KaY | hostapd の KaY（ポートごとに 1 つ）。Key Server として SAK を作り、配り、更新する | 端末の証明書は見ない。データの暗号化はしない |
+| MACsec | フレームの暗号化・復号、完全性の検証、リプレイの判定 | Linux カーネル（`macsec0`） | Linux カーネル（`macsec-a`、`macsec-b`） | 相手がだれかを判断しない。鍵は KaY から渡される |
+| Linux カーネル | 上の MACsec に加え、ブリッジでの転送と nftables の規則の実行 | NIC、`macsec0` | 物理 NIC の入口で平文を捨てる（netdev）。許可されたポート間だけ転送する（bridge）。リースの期限切れで許可を消す | 許可の判断はしない（規則と集合は `rd-switch` が書く） |
+| hostapd（組み込み） | — | — | 認証用インターフェース（Authenticator・RADIUS クライアント）と、KaY 用インターフェース（MKA・カーネルへの SA の設定）。同じプロセスで、別々に動く | 端末間の転送を決めない。認証の結果から KaY を始めない（`rd-switch` が始める） |
+| rd-switch（自作） | 転送を許すか | — | hostapd の認証・認可・MKA・SA と、NIC のリンクを読み、全部そろったポートだけに転送を許す。KaY の開始・停止、仮想 NIC とブリッジの用意、リースの更新 | 暗号、EAP、MKA のプロトコル処理は自作しない |
 
 ## 4. 通信の経路と終端
 
 | 通信 | 通るケーブル・機器 | 終端 | 内容 |
 | --- | --- | --- | --- |
-| 認証 EAPOL（EtherType 0x888E、type 0/1/2） | ケーブル1（または2）、Switch のポート A（または B） | 端末のサプリカント ↔ Switch の Authenticator（ポートごと） | EAPOL-Start、EAP-Request/Response、EAPOL-Logoff。未認可でも通す。もう一方の端末へは転送しない |
+| 認証 EAPOL（EtherType 0x888E、type 0/1/2） | ケーブル1（または2）、Switch のポート A（または B） | 端末のサプリカント ↔ Switch の Authenticator（ポートごと） | EAPOL-Start、EAP-Request/Response、EAPOL-Logoff。未認可でも受け付ける。もう一方の端末へは転送しない |
 | EAP-TLS 1.3 | 端末 → ケーブル1/2 → Switch → ケーブル3 → RADIUS | 端末 ↔ RADIUS | 相互認証。Switch は中継するだけ（pass-through。EAPOL と RADIUS の EAP-Message の詰め替え） |
 | RADIUS（UDP 1812） | ケーブル3（構成 A はポート R と管理 VLAN、構成 B は NIC-S3 ↔ NIC-R1） | Switch の NAS（`nas_addr`）↔ RADIUS（`listen_addr`） | Access-Request / Challenge / Accept / Reject。Message-Authenticator 必須。共有秘密で保護する |
-| MKA（EAPOL type 5、宛先 01:80:C2:00:00:03） | ケーブル1 → Switch → ケーブル2（逆方向も） | 端末 A の KaY ↔ 端末 B の KaY | 事前共有 CAK/CKN で対向を確かめ、SAK を共有する。Switch は認可ポート間で中継し、自身では終端しない |
-| MACsec（EtherType 0x88E5） | ケーブル1 → Switch → ケーブル2（逆方向も） | 端末 A/B の Linux カーネル | GCM-AES-128 による暗号化と、厳格な受信検証。Switch は認可ポート間で中継するだけ |
-| 平文の一般データ | ケーブル1/2 → Switch | 中継しない | 未認可時も認可後も A/B 間では転送しない（MACsec の迂回を防ぐ） |
+| MKA（EAPOL type 5、宛先 01:80:C2:00:00:03） | ケーブル1（または2）だけ | 端末の KaY ↔ Switch の、そのポートの KaY | 区間ごとの事前共有 CAK/CKN で対向を確かめ、Switch が SAK を配る。もう一方の端末へは転送しない |
+| MACsec（EtherType 0x88E5） | ケーブル1（または2）だけ | 端末の Linux カーネル ↔ Switch の Linux カーネル | GCM-AES-128 による暗号化と、厳格な受信検証。Switch は復号し、もう一方の区間の SAK で暗号化し直して送る |
+| 復号した端末のデータ | Switch の中（`macsec-a` ↔ `br0` ↔ `macsec-b`） | Switch の中だけ | 両ポートの条件がそろっている間だけ転送する。ケーブルには出ない |
+| 平文の一般データ | ケーブル1/2 → Switch の NIC の入口 | 入口で捨てる | 認可の前でも後でも受け付けない（MACsec の迂回を防ぐ） |
 
 ```mermaid
 sequenceDiagram
@@ -148,13 +181,15 @@ sequenceDiagram
     R-->>A: EAP-TLS 1.3（Switch が EAPOL と RADIUS で中継）
     R->>S: Access-Accept
     S->>A: EAP-Success
-    Note over S: ポートAだけを認可
+    Note over S: ポートAだけを認可し、ポートAの KaY を起動（転送はまだ止めたまま）
     Note over A: 自端末の最終 EAP 成功を確認して KaY を起動
-    Note over B: B も独立に同じ手順（A を待たない）
-    A->>B: MKA（ケーブル1 → Switch → ケーブル2）
-    B->>A: MKA
-    Note over A,B: SAK 共有・送受信 SA 成立
-    A->>B: MACsec データ（Switch は中継のみ）
+    A->>S: MKA（CAK/CKN-A）
+    S->>A: MKA（Switch が Key Server。SAK-A を配る）
+    Note over A,S: 区間 A の送受信 SA 成立。ポートAの転送を許可
+    Note over B,S: B も独立に同じ手順（CAK/CKN-B、SAK-B。A を待たない）
+    A->>S: MACsec（SAK-A）
+    Note over S: 復号 → macsec-a → br0 → macsec-b → 暗号化
+    S->>B: MACsec（SAK-B）
 ```
 
 ## 5. 外部インターフェース
@@ -182,8 +217,8 @@ sequenceDiagram
 | --- | --- |
 | `disconnected` | 認証を動かしていない |
 | `authenticating` | EAP 認証中。最終 EAP 成功をまだ確認していない |
-| `authenticated-waiting-mka` | 自端末の最終 EAP 成功を確認した。送受信 SA はまだそろっていない（対向待ちを含む） |
-| `sa-ready` | 送信 SA と受信 SA がどちらも有効 |
+| `authenticated-waiting-mka` | 自端末の最終 EAP 成功を確認した。Switch との送受信 SA はまだそろっていない（対向待ちを含む） |
+| `sa-ready` | Switch との送信 SA と受信 SA がどちらも有効。**もう一方の端末と通信できることは意味しない**（相手がいなくても、1 台だけで `sa-ready` になる） |
 
 ### 5.2 Switch と RADIUS の非対話運転
 
@@ -200,12 +235,13 @@ sequenceDiagram
 | 機器 | 観測できるもの | 場所 |
 | --- | --- | --- |
 | 端末 | 操作、状態遷移、EAP の成功・失敗、KaY の起動・停止、MACsec IF の作成 | 端末出力と `log_dir/supplicant-<ID>-<時刻>.log` |
-| 端末・Linux Switch・RADIUS | 判定用の事象ログ: `事象 段階=… 対象=… 結果=… 理由=…`。端末は EAP-TLS の成功・失敗・タイムアウトと取得できた理由（サーバー証明書の検証、TLS アラート）、MKA の開始、対向と送受信 SA の変化、切断と契機。Switch はポートの認可・解除と契機、802.1X 認証の結果、RADIUS の再送・応答なし。RADIUS は CN による認可と認証の判定の理由。時刻と端末 MAC で同じ接続を突き合わせる（[詳細設計書 3.3](detailed-design.md#33-事象ログ試験の判定用)）。秘密の値は出さない | 各役割のログ、`run_dir/decisions.log` |
+| 端末・Linux Switch・RADIUS | 判定用の事象ログ: `事象 段階=… 対象=… 結果=… 理由=…`。端末は EAP-TLS の成功・失敗・タイムアウトと取得できた理由（サーバー証明書の検証、TLS アラート）、MKA の開始、対向と送受信 SA の変化、切断と契機。Switch はポートの認可・解除と契機、MKA と送受信 SA の変化、転送の許可・遮断とその時の条件、802.1X 認証の結果、RADIUS の再送・応答なし。RADIUS は CN による認可と認証の判定の理由。時刻と端末 MAC で同じ接続を突き合わせる（[詳細設計書 3.3](detailed-design.md#33-事象ログ試験の判定用)）。秘密の値は出さない | 各役割のログ、`run_dir/decisions.log` |
 | 端末 | 組み込み wpa_supplicant のログ（INFO 水準。鍵は出さない） | `log_dir/supplicant-<ID>-wpa-<時刻>.log` |
 | 端末 | カーネルの MACsec 設定と SA、アクセス NIC 上のフレーム | `ip macsec show`、`tcpdump -i <access_if>` |
-| Linux Switch | 起動時の NIC と RADIUS 経路の確認結果、ポートの認可・解除（`port <NIC> authorized ... -> open` など）、hostapd の INFO ログ、停止 | 端末出力と `log_dir/switch-<時刻>.log` |
-| Linux Switch | 認可済みポートの集合、ポート・種別ごとの入出力カウンタ | nftables の `bridge rd_lab` テーブル（`auth_ports`、`in_/out_<a|b>_<eapol|mka|macsec|plain>`）。配布物の `tools/switch-observe.sh` で読む |
-| Linux Switch | アクセス NIC 上のフレーム | `tcpdump -i <port_a / port_b>`（入力と、転送された出力の両方が見える） |
+| Linux Switch | 起動時の NIC と RADIUS 経路の確認結果、ポートの認可・解除（`port <NIC> authorized (station ..)` など）、KaY の開始・停止、MKA の状態、転送の許可・遮断（`port <NIC> forwarding allowed via macsec-a (eap=yes authorized=yes mka=yes sa=yes link=yes)` など）、hostapd の INFO ログ、停止 | 端末出力と `log_dir/switch-<時刻>.log` |
+| Linux Switch | 転送を許したポートの集合、ポート・種別ごとのカウンタ | nftables の `bridge rd_lab`（`forward_ports`、復号後のデータの `in_/out_<a|b>_data`）と `netdev rd_lab`（NIC の入口の `in_<a|b>_<eapol|mka|macsec|plain>`。`plain` は捨てた数）。配布物の `tools/switch-observe.sh` で読む |
+| Linux Switch | 区間ごとの MACsec の設定・SA・受信統計 | `ip -s macsec show`（`macsec-a`、`macsec-b`） |
+| Linux Switch | アクセス NIC 上のフレーム（暗号化されたもの）と、復号後のフレーム | `tcpdump -i <port_a / port_b>`、`tcpdump -i macsec-a` / `macsec-b` |
 | RADIUS | 起動（待ち受けアドレス、libdir、dictdir）、`Login OK` / `Login incorrect`、停止 | 端末出力と `log_dir/radius-<時刻>.log` |
 | RADIUS | 最終判定（利用者、NAS、ポート、端末 MAC、判定の理由）、証明書検証後の CN による認可（`authz` 行。証明書の CN・発行者・有効期限・シリアル） | `run_dir/decisions.log` |
 | 商用 Switch | 認証セッション表、ポートの認可状態、ログ、ポートカウンタ、ミラー | 製品の標準機能（10 章の確認項目） |
@@ -216,8 +252,9 @@ sequenceDiagram
 - OSS 用のテンプレートと静的な raddb は配布物の中にあり、既定では実行ファイルの位置から見つける。
 - 秘密は `scripts/pki.sh` が `secrets/` に役割別バンドルとして作る。端末の秘密鍵、RADIUS の秘密鍵、RADIUS 共有秘密、CAK/CKN がこれに当たる。
 - 秘密バンドルは、配布物とは別に、必要な機器にだけコピーする。
-  - 端末 A には `a/`、端末 B には `b/`、RADIUS には `radius/`、Linux Switch には `switch/` を置く。
-  - 商用 Switch には共有秘密の値を手で設定する。
+  - 端末 A には `a/`、端末 B には `b/`、RADIUS には `radius/`、Linux Switch には `switch/`（RADIUS 共有秘密と、両区間の CAK/CKN）を置く。
+  - 端末は自分の区間の CAK/CKN だけを持ち、もう一方の区間の鍵は持たない。
+  - 商用 Switch には共有秘密と、ポートごとの CAK/CKN の値を手で設定する。
 - 秘密ファイルのモードは 0700/0600 とする。group/world から読めるファイルは、各実行ファイルが読み込みを拒否する。
 - 秘密の実値は、配布物、Git、ログ、パケット捕捉、展開済み設定ファイルに出さない。
 
@@ -227,22 +264,28 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> 未認可: 起動（両ポート閉）
-    未認可 --> 片側認可: A（または B）の最終 EAP 成功
-    片側認可 --> 両側認可: 他方の最終 EAP 成功（待ち合わせなし）
-    両側認可 --> MACsec通信: MKA で送受信 SA 成立
-    MACsec通信 --> 片側認可: 片側が切断（Logoff・認可解除）
-    片側認可 --> 両側認可: 切断した側が再認証
-    片側認可 --> 未認可: 認可側も切断
+    [*] --> 両側遮断: 起動（両ポートの転送を止める）
+    両側遮断 --> 片側だけ許可: A（または B）で 認証・認可・MKA・SA・リンクが成立
+    片側だけ許可 --> 両側許可: 他方でも成立（待ち合わせなし）
+    両側許可 --> 片側だけ許可: 片側の Logoff・リンク断・MKA の対向喪失・SA の無効化
+    片側だけ許可 --> 両側遮断: もう一方も不成立
 ```
 
-| 状態 | Switch のポート | A/B 間で通るもの | 通らないもの |
-| --- | --- | --- | --- |
-| 未認可 | 両方閉 | なし（各端末と Switch の間の認証 EAPOL だけ） | MKA、MACsec、平文 |
-| 片側認可 | 認可側だけ開 | なし（両ポートの認可が転送の条件） | MKA、MACsec、平文 |
-| 両側認可 | 両方開 | MKA、MACsec | 平文 |
-| MACsec 通信 | 両方開 | MACsec で保護したデータ | 平文の迂回 |
-| 切断後 | 切断側だけ閉 | なし | 切断側を経由する MACsec、平文（MKA は 10 章の確認項目） |
+ポートごとの状態は、次の順に進む。どの段階でも、端末間の転送は「両側許可」のときだけである。
+
+| ポートの状態 | 認証・認可 | KaY（Switch 側） | 送受信 SA | そのポートの転送 |
+| --- | --- | --- | --- | --- |
+| 未認可 | なし | 止まっている | なし | 遮断 |
+| 認可済み・MKA 待ち | 済み | 動いている | なし | 遮断 |
+| 許可 | 済み | Live Peer あり | 送受信とも有効 | 許可 |
+| 許可の後に MKA だけ失敗 | 済みのまま | 対向喪失 | なし | 遮断（MKA が戻れば、再認証なしで許可に戻る） |
+| 切断・リンク断の後 | 取り消し | 止める | なし | 遮断（再認証が要る） |
+
+| システムの状態 | A/B 間で通るもの | 通らないもの |
+| --- | --- | --- |
+| 両側遮断 | なし | すべて |
+| 片側だけ許可 | なし（許可側の MACsec は Switch で復号されるが、そこで止まる） | すべて |
+| 両側許可 | MACsec で受け取り、検証に通ったデータ | ケーブルに直接流した平文、タグ付きフレーム、認証 EAPOL、MKA、偽の MACsec |
 
 ### 6.2 端末
 
@@ -265,11 +308,13 @@ stateDiagram-v2
 
 | 事象 | 端末（切断側） | Switch | 端末（他方） |
 | --- | --- | --- | --- |
-| 片側の認証成功 | `authenticated-waiting-mka`。KaY は MKA を送り始める | その側のポートだけ認可。MKA は、他方が未認可の間は転送しない | 変化なし |
-| 両側の認証成功 | `sa-ready`（MKA 成立後） | 両ポート認可。MKA・MACsec を中継 | `sa-ready` |
-| 3) 切断 | EAPOL-Logoff を送る。MACsec IF と SA を撤去し、送信を止める。`disconnected` | Logoff を受けて対象ポートの認可を外す。対象ポートを経由する MACsec・平文の転送を止める | 認可は維持。対向からの MKA・MACsec が届かなくなる。状態表示の変化（MKA の対向喪失後の SA の扱い）は OSS に任せ、観測として記録する（VM 予備確認では切断の約 4 秒後も `sa-ready` の表示だった） |
-| 1) 接続（復帰） | 再認証。MKA 成立後に `sa-ready` | 対象ポートを再び認可 | `sa-ready` |
-| ケーブルを抜く（Logoff なし） | 送信できない | リンクダウン。認可の扱いは製品・設定による（Linux Switch では hostapd のリンク状態の扱いによる）。観測として記録する | 対向を失う |
+| 片側の認証成功 | `authenticated-waiting-mka` → `sa-ready`（Switch と MKA が成立する。他方を待たない） | その側のポートだけ認可し、KaY を始める。SA の成立後に、その側だけ転送を許す。他方が不成立なので A/B 間は通らない | 変化なし |
+| 両側の認証成功 | `sa-ready` | 両ポートの転送を許す。復号して、もう一方の区間の鍵で暗号化し直す | `sa-ready` |
+| 3) 切断 | EAPOL-Logoff を送る。MACsec IF と SA を撤去し、送信を止める。`disconnected` | Logoff を受けて対象ポートの認可を外し、その場で転送を止め、KaY を止める（SA も消える） | **変化なし**（`sa-ready` のまま。Switch との区間は独立している）。相手からのデータだけが届かなくなる |
+| 1) 接続（復帰） | 再認証。MKA 成立後に `sa-ready` | 対象ポートを再び認可し、SA の成立後に転送を許す | `sa-ready` のまま |
+| ケーブルを抜く・ばたつく（Logoff なし） | 送信できない | リンクの変化を見つけ（0.2 秒ごと。短い断もカーネルの変化回数で分かる）、転送を止めて認可を取り消す | 変化なし |
+| ケーブルを戻す | 操作なしで再認証される（名前空間で約 8 秒） | 再認証の後に転送を許す | 変化なし |
+| 端末のプロセスが落ちる（リンクは UP） | MKPDU が止まる | MKA の対向喪失（6 秒）で SA を消し、転送を止める。**認可は残る** | 変化なし |
 
 切断の試験（TC-FUN-003・TC-SEC-003）では、端末自身の送信停止・SA 撤去と、Switch の認可解除・転送停止を区別する。Switch の判定は、Switch の入力と出力の観測による（8 章）。
 
@@ -280,25 +325,28 @@ stateDiagram-v2
 | 端末の認証が `auth_timeout` 内に成功しない（RADIUS 拒否・不達を含む） | 端末は認証を止めて `disconnected` に戻る。MKA は始めない。Switch のポートは閉じたまま |
 | サーバー証明書の検証失敗（CA 不一致・サーバー名不一致） | EAP-TLS が失敗し、上と同じになる |
 | 端末証明書の CN が A/B でない、または EAP Identity と一致しない | RADIUS が Access-Reject を返し、`decisions.log` に `authz`（拒否と理由）と reject を残す |
-| RADIUS が応答しない（停止・回線断） | Switch は RADIUS 要求を再送し、応答がなければ「応答なし」を記録する。新しい認証は成立せずポートは閉じたまま、端末は `auth_timeout` で `disconnected` に戻る。認可済みのポートと確立済みの MACsec は、再認証がないので続く。QEMU 4 台の予備確認では、RADIUS を戻した直後の端末 A の初回接続が失敗し、2 回目で成功した（[検査結果 4 章](test-results.md#4-t06-radius-停止後の新規接続と既存通信)） |
-| 片側だけ認証 | その側のポートだけが認可される。もう一方の端末を待たない |
-| 対向の KaY がいない | `authenticated-waiting-mka` のまま、MKA の対向待ちを続ける（OSS に任せる） |
+| RADIUS が応答しない（停止・回線断） | Switch は RADIUS 要求を再送し、応答がなければ「応答なし」を記録する。新しい認証は成立せずポートは閉じたまま、端末は `auth_timeout` で `disconnected` に戻る。認可済みのポートと確立済みの MACsec は、再認証がないので続く設計（この版では未確認）。端末間 MACsec の版の QEMU 4 台の予備確認では、RADIUS を戻した直後の端末 A の初回接続が失敗し、2 回目で成功した（[検査結果 4 章](test-results.md#4-t06-radius-停止後の新規接続と既存通信)） |
+| 片側だけ認証 | その側のポートだけが認可され、端末は 1 台だけで `sa-ready` になる。A/B 間は通らない |
+| CAK か CKN が端末と Switch で違う | 認証と認可は成功するが、MKA が成立しない。端末は `authenticated-waiting-mka` のまま、転送は遮断のまま |
+| Switch の `mka_bundle` の鍵が読めない、形式が違う、A と B で同じ | `rd-switch` は理由を出して起動しない（値は出さない） |
+| MKA の対向喪失（端末の停止、MKPDU の欠落） | その区間の SA が消え、転送を止める。もう一方の区間は変わらない |
 | 端末の標準入力が閉じた | メニューを無効にし、ログに残して動き続ける（停止は SIGTERM） |
 | 設定の NIC 名が存在しない | `rd-supplicant` は `access_if ... not found`、`rd-switch` は `access NIC ... not found` を出して起動しない |
 | Linux Switch で `nas_addr` が `radius_if` にない、または RADIUS への経路が別の送信元を使う | `rd-switch` は理由をログに出し、ポートを開かずに終了する |
 | RADIUS で `listen_addr` が `listen_if` にない | `rd-radius` は理由をログに出して終了する |
 | RADIUS の同梱ライブラリ・モジュールが見つからない | `rd-radius` は FreeRADIUS のエラーを出して終了する（配布物の `lib/` を確認する） |
-| `rd-switch` が異常終了した | 開いていたポートは、リース（既定 10 秒）が切れたときに閉じる |
-| `rd-switch` / `rd-radius` の正常停止 | Switch は全ポートを閉じる（転送は drop のまま）。RADIUS は要求処理を止める |
+| `rd-switch` が異常終了した | 許していた転送は、リース（既定 10 秒）が切れたときに止まる。それまではカーネルに残った SA で通信が続く。NIC の入口の平文の破棄は残る |
+| `rd-switch` を起動し直した | 残っていた仮想 NIC を SA ごと作り直し、全ポートの転送を止めた状態から始める。端末は操作なしで再認証される（名前空間で約 4 秒） |
+| `rd-switch` / `rd-radius` の正常停止 | Switch は全ポートの転送を止め、仮想 NIC を削除する（nftables の規則は残り、平文は捨てたまま）。RADIUS は要求処理を止める |
 | 起動時の設定・秘密の誤り | ログに理由を出して終了する（Switch はポートを閉じてから終了する） |
 
 ## 8. 試験との対応
 
 | ID | 基本設計上の確認点 | 対応する状態遷移 | 主な観測場所 |
 | --- | --- | --- | --- |
-| TC-SEC-001、TC-FUN-002 | 未認可ポートで一般データが通らない。片側の認証はその側の認可だけを変える。未認可でも認証 EAPOL は使える | 未認可 → 片側認可（A のみ、B のみ） | Switch の認可状態、Switch のポート A/B の入力と出力 |
-| TC-FUN-001、TC-SEC-002・009 | 両側の最終 EAP 成功の後、MKA で両端の送受信 SA が成立する。データはケーブル1・2 を通り、MACsec で双方向に届く。回線上は暗号化されている。アクセス回線上の平文の迂回は届かない | 片側認可 → 両側認可 → MACsec 通信 | 端末の状態とカーネル MACsec、ケーブル上のフレーム（Switch の出力側） |
-| TC-FUN-003、TC-SEC-003 | 片側の切断で、次の 3 点を分けて観測する: 端末自身の送信停止・SA 撤去、Switch の認可解除、Switch の転送停止。他方の認可は維持される。再認証で復帰する | MACsec 通信 → 片側認可 → 両側認可 | 端末の状態、Switch の認可状態、Switch のポートの入力と出力 |
+| TC-SEC-001、TC-FUN-002 | 未認可ポートで一般データが通らない。片側の認証はその側の認可・MKA・転送だけを変える。未認可でも認証 EAPOL は使える | 両側遮断 → 片側だけ許可（A のみ、B のみ） | Switch の `forward_ports`、NIC の入口と仮想 NIC のカウンタ |
+| TC-FUN-001、TC-SEC-002・009 | 区間ごとに、最終 EAP 成功の後、端末と Switch の送受信 SA が成立する。A/B 間のデータが双方向に届く。両方のケーブル上は暗号化されている。平文の迂回は Switch の入口で捨てられる | 片側だけ許可 → 両側許可 | 端末と Switch の状態とカーネル MACsec、ケーブル上のフレーム、`macsec-a`・`macsec-b` の復号後のフレーム |
+| TC-FUN-003、TC-SEC-003 | 片側の切断で、次の 3 点を分けて観測する: 端末自身の送信停止・SA 撤去、Switch の認可解除、Switch の転送停止。他方の認可・MKA・SA は維持される。再認証で復帰する | 両側許可 → 片側だけ許可 → 両側許可 | 端末の状態、Switch の認可と `forward_ports`、NIC の入口と仮想 NIC のカウンタ |
 
 基本の状態遷移に当たる項目だけを挙げた。全 32 件の判定基準は[試験仕様書](testing/test-specification.md)、操作は[試験実施手順書](testing/netns-test-procedure.md)に従う。Switch の入力を確認できない方向は観測不足とする。端末の SA 消失や疎通停止だけで、Switch の遮断を合格にしない。
 
@@ -306,12 +354,13 @@ stateDiagram-v2
 
 | 区分 | 内容 |
 | --- | --- |
-| 守れる範囲 | 未認可ポートからの一般データの遮断（Switch の機能による）。端末ごとに独立した証明書による相互認証（EAP-TLS 1.3、サーバー名照合）。A/B 間のデータの暗号化と厳格な受信検証（MACsec、リプレイ保護 window 0）。アクセス回線上の平文迂回の禁止。切断時の対象ポートの認可解除 |
-| IEEE 802.1X | Switch のポートアクセス制御と端末間の MKA。個別の認可と MKA・MACsec の透過を同時に使えるかは、製品選定時に確かめる |
-| IEEE 802.1AE | A/B 間のデータフレームを保護する。暗号化、受信検証、リプレイ制御は設定に依存する。GCM-AES-128 による暗号化、改変されたデータフレームの破棄、受理済みフレームの再提示の破棄を、QEMU 4 台の旧体系の T08〜T10 で確かめた（[検査結果 6 章](test-results.md#6-t08t10-macsec-の追加検査)）。Switch の中継点で改変されたフレームの破棄（T09）と、接続中の SAK の世代交代（T11。PN 枯渇を契機にした 1 回、通信の欠落なし）も確かめた（[検査結果 7 章](test-results.md#7-t09switch-の中継点t11-とt08t10-の回帰確認baseline-v023-の検査)）。CAK/CKN の切り替えは未確認 |
+| 守れる範囲 | 未認可ポートからの一般データの遮断（Switch の機能による）。端末ごとに独立した証明書による相互認証（EAP-TLS 1.3、サーバー名照合）。端末と Switch の間の各区間での、データの暗号化と厳格な受信検証（MACsec、リプレイ保護 window 0）。片方の区間の鍵が漏れても、もう一方の区間の鍵は別であること。アクセス回線上の平文迂回の禁止。切断・リンク断での対象ポートの認可解除 |
+| IEEE 802.1X | Switch のポートアクセス制御と、端末と Switch の間の MKA。個別の認可と MKA・MACsec の終端を同時に使えるかは、製品選定時に確かめる |
+| IEEE 802.1AE | 端末と Switch の間のデータフレームを、区間ごとに保護する。暗号化、受信検証、リプレイ制御は設定に依存する。GCM-AES-128 による暗号化、改変・再提示・未知の SCI のフレームの Switch での破棄、区間ごとに独立した SAK の更新を、名前空間で確かめた（SM-06、SM-12、SM-13。[詳細設計書 11 章](detailed-design.md#11-実施状況)）。実機では未確認。CAK/CKN の切り替えは未確認 |
 | EAP-TLS / RADIUS | EAP-TLS は、証明書と秘密鍵の所持に基づく相互認証。UDP RADIUS 上の全属性の機密性は保証範囲外。RADIUS 回線（ケーブル3）は試験用の閉じた回線とする |
 | 配備 | 配布物はビルド機と同じ CPU アーキテクチャと OS 版（Ubuntu 24.04）が対象。OS の共有ライブラリ（OpenSSL など）は実機側のパッケージを使うので、その版はビルド機と実機で異なりうる（`DEPENDS.txt` にビルド機の版を記録する） |
-| 残る限界 | 個別の証明書認証と、事前共有 CAK による MKA の対向確認は独立している（同じ CAK を持つ組であれば MKA は成立する）。端末の実行状態、802.1AR DevID としての適合、証明書失効時の既存接続の即時遮断は保証範囲外。管理用ネットワークなど、Switch を通らない別経路は試験の対象外。Switch の遮断は商用機でも物理の Linux Switch でも未確認（QEMU 4 台の予備確認だけ）。端末のソフトウェア状態の変化（未承認プロセス、改変した実行ファイル・設定、別の OS インスタンス、接続後の変更）は検出されず、正規の資格情報があれば接続が受け入れられる（[検査結果 5 章](test-results.md#5-t07-端末のソフトウェア状態の変化基準構成の観測)） |
+| 信頼の前提 | **Switch はデータを平文で扱う**。端末間 MACsec の版と違い、Switch が乗っ取られると、データの盗聴と改変を端末は検出できない。Switch は両区間の CAK/CKN も持つので、Switch の機体と `mka_bundle` の保護が必要 |
+| 残る限界 | 個別の証明書認証と、事前共有 CAK による MKA の対向確認は独立している（EAP の結果から CAK を導いていないので、認可されたポートで、その区間の CAK を持つ機器なら MKA は成立する）。端末の実行状態、802.1AR DevID としての適合、証明書失効時の既存接続の即時遮断は保証範囲外。管理用ネットワークなど、Switch を通らない別経路は試験の対象外。Switch の遮断は商用機でも物理の Linux Switch でも未確認（名前空間の予備確認だけ）。端末のソフトウェア状態の変化（未承認プロセス、改変した実行ファイル・設定、別の OS インスタンス、接続後の変更）は検出されず、正規の資格情報があれば接続が受け入れられる（端末間 MACsec の版での観測: [検査結果 5 章](test-results.md#5-t07-端末のソフトウェア状態の変化基準構成の観測)） |
 
 ## 10. 商用 Switch の選定時に確認する項目
 
@@ -323,9 +372,10 @@ stateDiagram-v2
 | 個別認可 | ポート単位の独立した認可（single-host 相当。一方の認証が他方に影響しない） | A だけ認証したとき、ポート B が未認可のままであること |
 | 個別認可 | 未認可時の閉鎖と、例外許可（guest / critical / fail-open など）の無効化 | 初期値と設定値を記録する |
 | 個別認可 | EAPOL-Logoff による対象ポートの認可解除。再認証周期、Session-Timeout、リンクダウン時の扱い | 設定値と、Logoff から認可解除までの時間を記録する |
-| MKA と MACsec の透過 | 認可ポート間での MKA（EAPOL type 5、宛先 01:80:C2:00:00:03）の中継。Switch 自身の MKA/MACsec 終端は無効にする | 宛先 01:80:C2:00:00:03 を Switch が自分で消費しないこと（製品によっては、802.1X 有効ポートで PAE グループ宛てを中継しない） |
-| MKA と MACsec の透過 | 認可ポート間での MACsec（EtherType 0x88E5）の中継。A/B 間で平文を中継しないこと（A/B 間の平文を止める設定が必要か） | ACL などで平文を止める場合、その設定は 802.1X の認可と独立した追加設定として記録する |
-| MKA と MACsec の透過 | 切断後の MKA の中継可否 | 観測結果として記録する（商用 Switch は、いまの 32 件の対象外） |
+| MKA と MACsec の終端 | アクセスポート（ホスト向けのポート）での MACsec の終端に対応し、ライセンスを満たすこと。暗号スイート GCM-AES-128、暗号化あり、受信検証 strict、リプレイ保護 window 0 | 設定値と、ポートごとの MACsec の統計を記録する |
+| MKA と MACsec の終端 | ポートごとに違う事前共有 CAK/CKN を設定でき、802.1X の認証と同時に使えること（製品によっては、802.1X を使うと CAK を EAP から導く方式だけになる） | 併用できなければ、CAK の導出方式の違いとして構成不成立と記録する |
+| MKA と MACsec の終端 | Switch が Key Server になること（端末の優先度は 255）。端末 A と B の SAK が別であること | 端末の `ip macsec show` の鍵識別子が A と B で違うこと |
+| MKA と MACsec の終端 | MKA が成立するまで通信を許さない設定（must-secure 相当）。平文を受け付けないこと、MKA をもう一方の端末へ転送しないこと | 認可済みで MKA が不成立のとき（CAK 不一致）に、データも平文も通らないこと |
 | RADIUS への到達性 | NAS の送信元アドレス（RADIUS の `nas_addr` と一致すること）、RADIUS への経路（ポート R の管理 VLAN または管理ポート）、共有秘密、UDP 1812 | RADIUS の起動ログと `decisions.log` で、NAS のアドレスを確かめる |
 | RADIUS への到達性 | RADIUS 不達時の動作（タイムアウト、再送、critical 認可の無効） | 設定値を記録する |
 | 観測手段 | ポートごとの認可状態（認証セッション表、ログ）と時刻 | Switch の時刻を試験機と同期する |
@@ -335,10 +385,10 @@ Linux Switch（構成 B）との比較:
 
 | 観点 | Linux Switch（構成 B、予備確認） | 商用 Switch（構成 A、評価対象） |
 | --- | --- | --- |
-| 実装 | `rd-switch`: Linux ブリッジ、組み込み hostapd、nftables | 製品の標準機能 |
-| 転送の条件 | 両ポートとも認可済みのときだけ、MKA と MACsec を転送する。平文は常に遮断する | 上の確認項目を製品の設定で満たせるかを確かめる |
-| fail-closed | 起動時は閉。異常終了時はリース切れで閉。正常終了時は全ポートを閉 | 例外許可の無効化を確かめる |
-| 観測点 | nft の入出力カウンタ（転送後に数える）、アクセス NIC での tcpdump | 上の確認項目で決めた手段 |
+| 実装 | `rd-switch`: 組み込み hostapd（Authenticator と KaY）、カーネル MACsec、Linux ブリッジ、nftables | 製品の標準機能 |
+| 転送の条件 | 両ポートとも認証・認可・MKA・送受信 SA・リンクが成立しているときだけ、復号したデータを転送する。ケーブル上の平文は入口で捨てる | 上の確認項目を製品の設定で満たせるかを確かめる |
+| fail-closed | 起動時は遮断。異常終了時はリース切れで遮断。正常終了時は全ポートを遮断 | 例外許可の無効化を確かめる |
+| 観測点 | nft のカウンタ（NIC の入口、仮想 NIC の入力と転送後の出力）、アクセス NIC と仮想 NIC での tcpdump、`ip -s macsec show` | 上の確認項目で決めた手段 |
 | 結果の扱い | 予備確認。商用機の合格には転記しない | 機種、FW、ライセンス、設定ごとに記録する |
 
 ## 11. 版管理
@@ -348,6 +398,7 @@ Linux Switch（構成 B）との比較:
 - `baseline-v0.2.1` は、`baseline-v0.2.0` に試験判定用の事象ログ、テスト仕様書の観点別の基準、QEMU 4 台の試験スクリプトと[検査結果](test-results.md)を足した版。認証・認可・鍵処理の方針は変えていない。`baseline-v0.2.0` は付け替えない。
 - `baseline-v0.2.2` は、`baseline-v0.2.1` の実装（C ソース・設定・テンプレート）を変えずに、MACsec の追加検査 T08〜T10（暗号スイートと回線上の暗号化、受信側の完全性検証、リプレイ保護）の手順・スクリプト・検査結果を足した版。アテステーション導入の比較基準とする。`baseline-v0.2.1` は付け替えない。
 - `baseline-v0.2.3` は、`baseline-v0.2.2` の実装を変えずに、T09 の改変点を Switch の中継点に移した検査と、接続中の SAK 世代交代の検査 T11 の手順・スクリプト・検査結果を足した版。`baseline-v0.2.2` の T09（A 側で改変）は検査結果に履歴として残す。`baseline-v0.2.2` は付け替えない。
+- スイッチ終端 MACsec の版（`feature/switch-terminated-macsec`）には、まだ基準タグを付けていない。上のタグはどれも端末間 MACsec の版で、CAK/CKN の配り方が違うので、新旧の端末と Switch を混ぜて使えない。
 - 実測時は、配布物の `VERSION`（`git describe` の値）と `MANIFEST.sha256` を記録する。
 
 ## 12. 現行実装・既存文書との差異
@@ -357,7 +408,7 @@ Linux Switch（構成 B）との比較:
 | 対象ファイル | 記述 | 確認できた事実 |
 | --- | --- | --- |
 | 旧テスト仕様書の T01 | 「両側未認可、Aのみ認可、Bのみ認可の各状態」 | `tests/netns-lab.sh` は「A のみ」を A の接続で、「B のみ」を A の切断後の B の接続で作る。当時の実機手順も同じ順序にした |
-| 旧テスト仕様書の T03 | 「MKAの中継可否は製品・設定の観測結果として記録」 | Linux Switch は両ポートの認可を転送の条件にする（`src/switch/templates/port.nft` の `forward` チェーン）。そのため切断後は MKA も中継しない |
+| 旧テスト仕様書の T03 | 「MKAの中継可否は製品・設定の観測結果として記録」 | 端末間 MACsec の版だけの話。この版では MKA を中継しない（Switch が終端する） |
 | `baseline-v0.1.0` の `README.md` | `make OSS_SOURCES=<dir> supplicant` で `build/bin/` に出力。設定は `config/` | この版では `make -C src/<役割>` で `build/dist/` に配布物を作る。設定例は `src/<役割>/etc/`、テンプレートは `src/<役割>/templates/`、raddb は `src/radius/raddb/` に移した |
 | `baseline-v0.1.0` の `rd-radius` | rpath にビルド機の `build/freeradius/lib` を持つ | この版では `$ORIGIN/../lib` に変えた。同梱ライブラリの RUNPATH も `$ORIGIN` にした（[詳細設計書 2.3](detailed-design.md#23-配布物と実機でのパス解決)） |
 

@@ -1,4 +1,5 @@
 # rd_lab QEMU 4 台試験の共通関数（ホスト側で source する）。
+# 端末間 MACsec の版（baseline-v0.2.3 まで）専用。スイッチ終端の版には使えない。
 # 試験機の状態（ディスク、ssh 鍵と接続スクリプト、配布物、秘密）を置くディレクトリ。
 G=${RD_VM_DIR:-$HOME/.local/share/rd-lab-vm/guests}
 Q=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)   # このスクリプト群のディレクトリ

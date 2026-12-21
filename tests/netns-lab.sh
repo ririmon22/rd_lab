@@ -11,10 +11,10 @@
 #
 # 確認は互いに依存しない 3 つの組に分かれ、--group なしではすべてを同時に実行する。
 # 各組は専用の名前空間（rd-<組>-a、-b、-sw、-r）と秘密を作り、終了時に削除する。
-#   basic   ST-01〜ST-10  認証、MKA、SA、仮想 NIC、疎通、暗号化、遮断、平文の迂回、切断
-#   attack  ST-12、ST-13  SAK 更新の独立、不正・改変・再送、CAK 不一致
-#   fault   ST-11、ST-14、ST-15  リンク断、端末の異常終了、Switch の異常終了と再起動
-# ST-01〜ST-15 は docs/switch-terminated-macsec-instructions.md 5 章の番号に対応する。
+#   basic   SM-01〜SM-10  認証、MKA、SA、仮想 NIC、疎通、暗号化、遮断、平文の迂回、切断
+#   attack  SM-12、SM-13  SAK 更新の独立、不正・改変・再送、CAK 不一致
+#   fault   SM-11、SM-14、SM-15  リンク断、端末の異常終了、Switch の異常終了と再起動
+# SM-01〜SM-15 は docs/switch-terminated-macsec-instructions.md 5 章の番号に対応する。
 #
 # rd-supplicant の端末メニューは、人が番号を入力するのと同じく FIFO を標準入力にして操作
 # する。判定と観測事実を OUT_DIR/results.md に書き出す。
@@ -59,12 +59,12 @@ if [[ -z $group ]]; then
         for g in "${GROUPS_ALL[@]}"; do cat "$out/$g/results.md" 2>/dev/null; done | sort -s -t'|' -k2,2
         echo
         for n in $(seq -w 1 15); do
-            rows=$(cat "$out"/*/results.md 2>/dev/null | grep "^| ST-$n |" || true)
+            rows=$(cat "$out"/*/results.md 2>/dev/null | grep "^| SM-$n |" || true)
             if [[ -z $rows ]]; then v=未実施
             elif grep -q '| 不合格 |' <<< "$rows"; then v=不合格
             elif grep -q '| 観測不足 |' <<< "$rows"; then v=観測不足
             else v=合格; fi
-            echo "- ST-$n: $v"
+            echo "- SM-$n: $v"
         done
     } > "$out/results.md"
     for g in "${GROUPS_ALL[@]}"; do grep -q '^終了: ' "$out/$g/done" 2>/dev/null || { echo "- 組 $g は最後まで実行できていない（$g.console を参照）" >> "$out/results.md"; status=1; }; done
@@ -287,30 +287,30 @@ run_basic() {
     local members s f k ab ba
     members=$(sw bridge link show | awk '{print $2}' | sort | tr '\n' ' ')
     sw ip -d link show type macsec > "$out/st04-links.txt"
-    pass_if ST-04 "MACsec 仮想 NIC を生成し、ブリッジには仮想 NIC だけを登録" "ブリッジのポート: $members" \
+    pass_if SM-04 "MACsec 仮想 NIC を生成し、ブリッジには仮想 NIC だけを登録" "ブリッジのポート: $members" \
         test "$members" = "macsec-a@lan-a: macsec-b@lan-b: "
     sw ip macsec show > "$out/st04-macsec.txt"
-    pass_if ST-04 "仮想 NIC の設定（暗号化、strict、リプレイ保護、オフロードなし）" "$(grep -o 'cipher suite: [^,]*\|encrypt o[nf]*\|validate [a-z]*\|replay on window 0\|offload: [a-z]*' "$out/st04-macsec.txt" | sort | uniq -c | tr -s ' \n' ' ')" \
+    pass_if SM-04 "仮想 NIC の設定（暗号化、strict、リプレイ保護、オフロードなし）" "$(grep -o 'cipher suite: [^,]*\|encrypt o[nf]*\|validate [a-z]*\|replay on window 0\|offload: [a-z]*' "$out/st04-macsec.txt" | sort | uniq -c | tr -s ' \n' ' ')" \
         test "$(grep -c 'validate strict' "$out/st04-macsec.txt")/$(grep -c 'encrypt on' "$out/st04-macsec.txt")/$(grep -c 'replay on window 0' "$out/st04-macsec.txt")/$(grep -c 'offload: off' "$out/st04-macsec.txt")" = 2/2/2/2
 
-    pass_if ST-08 "両側未認可: 転送を許したポート" "$(forward_set)" both_closed
-    blocked_both ST-08 st08 "両側未認可: 端末間の遮断"
+    pass_if SM-08 "両側未認可: 転送を許したポート" "$(forward_set)" both_closed
+    blocked_both SM-08 st08 "両側未認可: 端末間の遮断"
 
     start_term a; start_term b
-    pass_if ST-01 "A の EAP-TLS 認証" "最終 EAP 成功を A のログで確認" term_connect a
+    pass_if SM-01 "A の EAP-TLS 認証" "最終 EAP 成功を A のログで確認" term_connect a
     wait_for 30 port_open a || true
-    pass_if ST-09 "A だけ認可: 転送を許したポート" "$(forward_set); A=$(term_state a) B=$(term_state b)" only_open a b
-    blocked_both ST-09 st09a "A だけ認可: 物理 NIC に入れたフレームの遮断"
+    pass_if SM-09 "A だけ認可: 転送を許したポート" "$(forward_set); A=$(term_state a) B=$(term_state b)" only_open a b
+    blocked_both SM-09 st09a "A だけ認可: 物理 NIC に入れたフレームの遮断"
     reset_ctrs
     ab=$(reach a "$MSEC_B")
-    pass_if ST-09 "A だけ認可: A の MACsec 通信も B へ転送しない" "A→B $ab, macsec-a 入力 $(ctr in_a_data), macsec-b への転送 $(ctr out_b_data)" \
+    pass_if SM-09 "A だけ認可: A の MACsec 通信も B へ転送しない" "A→B $ab, macsec-a 入力 $(ctr in_a_data), macsec-b への転送 $(ctr out_b_data)" \
         test "$ab" = 届かない -a "$(ctr in_a_data)" -gt 0 -a "$(ctr out_b_data)" -eq 0
     term_disconnect a || true
     wait_for 5 port_closed a || true
-    pass_if ST-01 "B の EAP-TLS 認証" "最終 EAP 成功を B のログで確認" term_connect b
+    pass_if SM-01 "B の EAP-TLS 認証" "最終 EAP 成功を B のログで確認" term_connect b
     wait_for 30 port_open b || true
-    pass_if ST-09 "B だけ認可: 転送を許したポート" "$(forward_set)" only_open b a
-    blocked_both ST-09 st09b "B だけ認可: 物理 NIC に入れたフレームの遮断"
+    pass_if SM-09 "B だけ認可: 転送を許したポート" "$(forward_set)" only_open b a
+    blocked_both SM-09 st09b "B だけ認可: 物理 NIC に入れたフレームの遮断"
 
     capture st02-rx-b b access0 in
     capture st02-rx-a a access0 in
@@ -325,14 +325,14 @@ run_basic() {
         term_status "$s" > "$out/st03-status-$s.txt" || true
         in_ns "$NS-$s" ip macsec show > "$out/st03-terminal-macsec-$s.txt"
         f=$out/st03-status-$s.txt k=$(key_id "$s")
-        pass_if ST-02 "${s^^}－Switch 間の MKA。Switch が Key Server" "$(grep -o "port lan-$s MKA: established=yes.*" "$swlog" | tail -1); 端末: $(grep -o 'live_peers=.*' "$f")" \
+        pass_if SM-02 "${s^^}－Switch 間の MKA。Switch が Key Server" "$(grep -o "port lan-$s MKA: established=yes.*" "$swlog" | tail -1); 端末: $(grep -o 'live_peers=.*' "$f")" \
             bash -c "grep 'port lan-$s MKA: established=yes live_peers=1 key_server=yes' '$swlog' >/dev/null && grep -q 'live_peers=1 key_server=no' '$f'"
-        pass_if ST-03 "${s^^}－Switch 間の送受信 SA" "$(head -1 "$f"); Switch の SA は送受信とも on; 端末と Switch の鍵識別子の一致" \
+        pass_if SM-03 "${s^^}－Switch 間の送受信 SA" "$(head -1 "$f"); Switch の SA は送受信とも on; 端末と Switch の鍵識別子の一致" \
             bash -c "grep -qx 'status: state=sa-ready' '$f' && grep -q 'key $k' '$out/st03-terminal-macsec-$s.txt'"
-        pass_if ST-03 "${s^^} 側の Switch カーネルの SA" "送信 AN $(tx_an "$s")、鍵識別子 $k" sa_active "$s"
+        pass_if SM-03 "${s^^} 側の Switch カーネルの SA" "送信 AN $(tx_an "$s")、鍵識別子 $k" sa_active "$s"
     done
-    pass_if ST-02 "SAK がリンクごとに独立（鍵識別子が異なる）" "A $ka / B $kb" test -n "$ka" -a -n "$kb" -a "$ka" != "$kb"
-    pass_if ST-02 "MKA を端末間で転送しない" "相手端末の MAC からの EAPOL: A で $(pcap_count st02-rx-a "ether proto 0x888e and ether src $MAC_B"), B で $(pcap_count st02-rx-b "ether proto 0x888e and ether src $MAC_A"); Switch からの MKA: A で $(pcap_count st02-rx-a 'ether proto 0x888e and ether[15] = 5'), B で $(pcap_count st02-rx-b 'ether proto 0x888e and ether[15] = 5')" \
+    pass_if SM-02 "SAK がリンクごとに独立（鍵識別子が異なる）" "A $ka / B $kb" test -n "$ka" -a -n "$kb" -a "$ka" != "$kb"
+    pass_if SM-02 "MKA を端末間で転送しない" "相手端末の MAC からの EAPOL: A で $(pcap_count st02-rx-a "ether proto 0x888e and ether src $MAC_B"), B で $(pcap_count st02-rx-b "ether proto 0x888e and ether src $MAC_A"); Switch からの MKA: A で $(pcap_count st02-rx-a 'ether proto 0x888e and ether[15] = 5'), B で $(pcap_count st02-rx-b 'ether proto 0x888e and ether[15] = 5')" \
         test "$(pcap_count st02-rx-a "ether proto 0x888e and ether src $MAC_B")$(pcap_count st02-rx-b "ether proto 0x888e and ether src $MAC_A")" = 00 \
         -a "$(pcap_count st02-rx-a 'ether proto 0x888e and ether[15] = 5')" -gt 0 -a "$(pcap_count st02-rx-b 'ether proto 0x888e and ether[15] = 5')" -gt 0
 
@@ -342,27 +342,27 @@ run_basic() {
     ping_ok a -p "$MARK" "$MSEC_B" && ab=1
     ping_ok b -p "$MARK" "$MSEC_A" && ba=1
     stop_captures
-    pass_if ST-05 "MACsec 経由の端末間 ping" "A→B $ab, B→A $ba（1=成功）; 転送 A→B $(ctr out_b_data) B→A $(ctr out_a_data)" test "$ab$ba" = 11
+    pass_if SM-05 "MACsec 経由の端末間 ping" "A→B $ab, B→A $ba（1=成功）; 転送 A→B $(ctr out_b_data) B→A $(ctr out_a_data)" test "$ab$ba" = 11
     for s in a b; do
         local n x e
         n=$(pcap_count "st06-lan-$s" 'ether proto 0x88e5'); x=$(pcap_count "st06-lan-$s" 'not ether proto 0x88e5 and not ether proto 0x888e')
         e=$(python3 -I "$FRAMES" tci "$out/st06-lan-$s.pcap" | grep -c 'E=0' || true)
-        pass_if ST-06 "lan-$s の暗号化" "MACsec $n、MACsec/EAPOL 以外 $x、E=0 の種類 $e、試験データの一致 $(mark_count "st06-lan-$s")" \
+        pass_if SM-06 "lan-$s の暗号化" "MACsec $n、MACsec/EAPOL 以外 $x、E=0 の種類 $e、試験データの一致 $(mark_count "st06-lan-$s")" \
             test "$n" -gt 0 -a "$x" -eq 0 -a "$e" -eq 0 -a "$(mark_count "st06-lan-$s")" -eq 0
         n=$(pcap_count "st07-macsec-$s" 'icmp'); x=$(pcap_count "st07-macsec-$s" 'ether proto 0x88e5')
-        pass_if ST-07 "macsec-$s の復号済みフレーム" "ICMP $n、MACsec $x、試験データの一致 $(mark_count "st07-macsec-$s")" \
+        pass_if SM-07 "macsec-$s の復号済みフレーム" "ICMP $n、MACsec $x、試験データの一致 $(mark_count "st07-macsec-$s")" \
             test "$n" -ge 12 -a "$x" -eq 0 -a "$(mark_count "st07-macsec-$s")" -ge 12
     done
 
     capture st10-macsec-a sw macsec-a in; capture st10-macsec-b sw macsec-b in
-    blocked_both ST-10 st10 "両側許可中: 物理 NIC に入れた平文・偽フレームの遮断" 許可中
+    blocked_both SM-10 st10 "両側許可中: 物理 NIC に入れた平文・偽フレームの遮断" 許可中
     capture st10-rx-b b access0 in; capture st10-macsec-a2 sw macsec-a in
     reset_ctrs
     for k in vlan0-ip vlan10-ip qinq-ip vlan0-macsec vlan0-mka ip-bcast ip-mcast ip6-mcast arp-bcast plain; do inject a "$k" --dst "$MAC_B" --count 3; done
     stop_captures
-    pass_if ST-10 "両側許可中: タグ付き・ブロードキャスト等の平文" "10 種を各 3 件注入。lan-a で破棄 $(ctr in_a_plain)、macsec-a に出現 $(mark_count st10-macsec-a2 RDLAB-INJ)、B で受信 $(mark_count st10-rx-b RDLAB-INJ)" \
+    pass_if SM-10 "両側許可中: タグ付き・ブロードキャスト等の平文" "10 種を各 3 件注入。lan-a で破棄 $(ctr in_a_plain)、macsec-a に出現 $(mark_count st10-macsec-a2 RDLAB-INJ)、B で受信 $(mark_count st10-rx-b RDLAB-INJ)" \
         test "$(ctr in_a_plain)" -ge 24 -a "$(mark_count st10-macsec-a2 RDLAB-INJ)" -eq 0 -a "$(mark_count st10-rx-b RDLAB-INJ)" -eq 0
-    pass_if ST-10 "注入後も正規の通信は成立（対照）" "MACsec ping 双方向" macsec_ping_both
+    pass_if SM-10 "注入後も正規の通信は成立（対照）" "MACsec ping 双方向" macsec_ping_both
 
     # 既存メニューの維持: 切断（3）、接続（1）、再接続（4）、終了（0）
     local n
@@ -380,7 +380,7 @@ run_basic() {
     pass_if メニュー "0 で終了" "両端末のプロセスが終了" bash -c "! kill -0 ${tpid[a]} 2>/dev/null && ! kill -0 ${tpid[b]} 2>/dev/null"
 
     stop_pid "$swpid"; swpid=''
-    pass_if ST-14 "正常終了: 仮想 NIC を撤去し、物理 NIC の平文破棄は残る" "$(tail -1 "$swlog"); 残った仮想 NIC $(sw ip -o link show type macsec | wc -l)、破棄の規則 $(sw nft list chain netdev rd_lab ingress_a | grep -c 'policy drop')" \
+    pass_if SM-14 "正常終了: 仮想 NIC を撤去し、物理 NIC の平文破棄は残る" "$(tail -1 "$swlog"); 残った仮想 NIC $(sw ip -o link show type macsec | wc -l)、破棄の規則 $(sw nft list chain netdev rd_lab ingress_a | grep -c 'policy drop')" \
         test "$(sw ip -o link show type macsec | wc -l)/$(sw nft list chain netdev rd_lab ingress_a | grep -c 'policy drop')" = 0/1
 }
 
@@ -398,7 +398,7 @@ rekey() { # rekey a|b 手段 コマンド...: 1 つのリンクだけ SAK を更
     lost=$(grep -o '[0-9]* packets transmitted, [0-9]* received' "$out/st12-ping-$s.txt")
     [[ $(key_id "$other") == "$ko" ]] || ok=0
     sa_active "$s" || ok=0; both_open || ok=0
-    pass_if ST-12 "${s^^} 側だけの SAK 更新（$how）" "${s^^} の鍵識別子 $ks → $(key_id "$s")（AN $an → $(tx_an "$s")）、${other^^} は $ko → $(key_id "$other"); 更新中の ping: $lost; $(forward_set)" test "$ok" = 1
+    pass_if SM-12 "${s^^} 側だけの SAK 更新（$how）" "${s^^} の鍵識別子 $ks → $(key_id "$s")（AN $an → $(tx_an "$s")）、${other^^} は $ko → $(key_id "$other"); 更新中の ping: $lost; $(forward_set)" test "$ok" = 1
 }
 rx_stats() { sw ip -s macsec show macsec-a > "$out/$1"; python3 -I "$FRAMES" stats "$out/$1"; }
 stat_sum() { tr ' ' '\n' <<< "$1" | awk -F= -v k="$2" '$1 ~ "[.]" k "$" {s += $2} END {print s + 0}'; }
@@ -412,9 +412,9 @@ drop_check() { # drop_check 名前 確認 統計名(|区切り) コマンド...
     after=$(rx_stats "$name-after.txt")
     for k in ${keys//|/ }; do d=$(( $(stat_sum "$after" "$k") - $(stat_sum "$before" "$k") )); total=$((total + d)); fact+="$k +$d "; done
     seen=$(pcap_count "$name" "ether src $MAC_A and icmp")
-    if (( seen > 0 )); then record ST-13 "$what" 不合格 "$fact; macsec-a に出現 $seen"
-    elif (( total < 5 )); then record ST-13 "$what" 観測不足 "$fact; macsec-a に出現 0（破棄の統計を確認できない）"
-    else record ST-13 "$what" 合格 "$fact; macsec-a に出現 0"; fi
+    if (( seen > 0 )); then record SM-13 "$what" 不合格 "$fact; macsec-a に出現 $seen"
+    elif (( total < 5 )); then record SM-13 "$what" 観測不足 "$fact; macsec-a に出現 0（破棄の統計を確認できない）"
+    else record SM-13 "$what" 合格 "$fact; macsec-a に出現 0"; fi
 }
 send_hex() { in_ns "$NS-$1" python3 -I "$FRAMES" send access0 0.02 < "$2"; }
 
@@ -436,13 +436,13 @@ run_attack() {
     wait_for 30 port_open a || true
     sleep 10
     local ab; ab=$(reach a "$MSEC_B")
-    pass_if ST-09 "B は認可済み・MKA 未成立（CAK 不一致）: B を遮断" "$(forward_set); B=$(term_state b); $(grep -o 'port lan-b authorized' "$swlog" | tail -1); A→B $ab" \
+    pass_if SM-09 "B は認可済み・MKA 未成立（CAK 不一致）: B を遮断" "$(forward_set); B=$(term_state b); $(grep -o 'port lan-b authorized' "$swlog" | tail -1); A→B $ab" \
         bash -c "[[ '$(forward_set)' != *macsec-b* && '$ab' == 届かない ]] && grep 'port lan-b authorized' '$swlog' >/dev/null"
     term_quit b || true
     start_term b
     term_connect b || true
     wait_for 30 both_open || true
-    pass_if ST-13 "正規の通信（対照）" "$(forward_set)" macsec_ping_both
+    pass_if SM-13 "正規の通信（対照）" "$(forward_set)" macsec_ping_both
 
     # 不正・改変・再送。A の正規フレームを lan-a で捕捉して使う
     capture st13-valid sw lan-a in
@@ -482,15 +482,15 @@ PY
     send_hex b "$out/pn.hex" >> "$out/inject.log"
     send_hex b "$out/replay.hex" >> "$out/inject.log"
     stop_captures
-    pass_if ST-13 "A のリンクのフレームを B のリンクへ注入" "20 件注入、macsec-b に出現 $(pcap_count st13-cross "ether src $MAC_A")" test "$(pcap_count st13-cross "ether src $MAC_A")" -eq 0
+    pass_if SM-13 "A のリンクのフレームを B のリンクへ注入" "20 件注入、macsec-b に出現 $(pcap_count st13-cross "ether src $MAC_A")" test "$(pcap_count st13-cross "ether src $MAC_A")" -eq 0
     # MKA の再送・偽造でリンクが落ちない
     capture st13-mka sw lan-a in; sleep 5; stop_captures
     local ka; ka=$(key_id a)
     inject a pcap-mka --pcap "$out/st13-mka.pcap" --from "$MAC_A" --count 10
     probe a 01:80:c2:00:00:03 mka 10
     sleep 3
-    pass_if ST-13 "MKA の再送・偽造の後も SA と転送を維持" "鍵識別子 $ka → $(key_id a); $(forward_set)" bash -c "[[ '$ka' == '$(key_id a)' ]]"
-    pass_if ST-13 "攻撃後の正規の通信（対照）" "$(forward_set)" macsec_ping_both
+    pass_if SM-13 "MKA の再送・偽造の後も SA と転送を維持" "鍵識別子 $ka → $(key_id a); $(forward_set)" bash -c "[[ '$ka' == '$(key_id a)' ]]"
+    pass_if SM-13 "攻撃後の正規の通信（対照）" "$(forward_set)" macsec_ping_both
 
     rekey a "Switch の送信 PN を閾値の先へ" sw ip macsec set macsec-a tx sa "$(tx_an a)" pn 3221225728 on
     rekey b "端末 B の送信 PN を閾値の先へ" in_ns "$NS-b" ip macsec set macsec0 tx sa "$(tx_an b)" pn 3221225728 on
@@ -500,48 +500,48 @@ PY
 run_fault() {
     start_switch "$swlog"
     connect_both
-    pass_if ST-11 "障害前の通信（対照）" "$(forward_set)" macsec_ping_both
+    pass_if SM-11 "障害前の通信（対照）" "$(forward_set)" macsec_ping_both
     local n t0 rec
     # 1. 片側のリンク断と復旧
     n=$(wc -l < "$swlog")
     in_ns "$NS-a" ip link set access0 down
     t0=$SECONDS
     wait_for 5 port_closed a || true
-    pass_if ST-11 "A のリンク断: A だけ転送停止・認可取り消し" "約 $((SECONDS - t0)) 秒以内; $(forward_set); $(switch_logged "$n" 'link lost' | head -1 | sed 's/.*port/port/')" \
+    pass_if SM-11 "A のリンク断: A だけ転送停止・認可取り消し" "約 $((SECONDS - t0)) 秒以内; $(forward_set); $(switch_logged "$n" 'link lost' | head -1 | sed 's/.*port/port/')" \
         bash -c "[[ '$(forward_set)' != *macsec-a* && '$(forward_set)' == *macsec-b* ]]"
     sleep 3
     in_ns "$NS-a" ip link set access0 up
     t0=$SECONDS rec=自動
     wait_for 60 both_open || { rec="自動では戻らず、メニュー4で再接続"; menu a 4 >/dev/null; wait_for 60 both_open || true; }
     wait_traffic
-    pass_if ST-11 "A のリンク復旧: 再認証して復帰" "$rec、約 $((SECONDS - t0)) 秒; 再認証 $(switch_logged "$n" 'port lan-a authorized' | wc -l) 回; $(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
+    pass_if SM-11 "A のリンク復旧: 再認証して復帰" "$rec、約 $((SECONDS - t0)) 秒; 再認証 $(switch_logged "$n" 'port lan-a authorized' | wc -l) 回; $(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
     # 2. 監視周期より短い断
     sleep 2
     n=$(wc -l < "$swlog")
     in_ns "$NS-a" ip link set access0 down; in_ns "$NS-a" ip link set access0 up
     sleep 1; t0=$SECONDS rec=自動
     wait_for 60 both_open || { rec="自動では戻らず、メニュー4で再接続"; menu a 4 >/dev/null; wait_for 60 both_open || true; }
-    pass_if ST-11 "瞬断も検出して再認証を求める" "$(switch_logged "$n" 'link lost' | wc -l) 回検出、再認証 $(switch_logged "$n" 'port lan-a authorized' | wc -l) 回、$rec; $(forward_set)" \
+    pass_if SM-11 "瞬断も検出して再認証を求める" "$(switch_logged "$n" 'link lost' | wc -l) 回検出、再認証 $(switch_logged "$n" 'port lan-a authorized' | wc -l) 回、$rec; $(forward_set)" \
         bash -c "tail -n +$((n + 1)) '$swlog' | grep 'lan-a link lost' >/dev/null && tail -n +$((n + 1)) '$swlog' | grep 'port lan-a authorized' >/dev/null"
     wait_traffic
-    pass_if ST-11 "瞬断後の通信" "$(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
+    pass_if SM-11 "瞬断後の通信" "$(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
 
     # 3. 端末の異常終了: リンクも認可も残るが、MKA が失効したら止める
     n=$(wc -l < "$swlog")
     kill -KILL "${tpid[a]}"; wait "${tpid[a]}" 2>/dev/null || true
     t0=$SECONDS
     wait_for 15 port_closed a || true
-    pass_if ST-11 "端末 A の異常終了: MKA の失効で転送停止" "約 $((SECONDS - t0)) 秒; $(switch_logged "$n" 'lan-a forwarding blocked' | head -1 | sed 's/.*port/port/'); $(forward_set)" \
+    pass_if SM-11 "端末 A の異常終了: MKA の失効で転送停止" "約 $((SECONDS - t0)) 秒; $(switch_logged "$n" 'lan-a forwarding blocked' | head -1 | sed 's/.*port/port/'); $(forward_set)" \
         bash -c "[[ '$(forward_set)' != *macsec-a* ]] && tail -n +$((n + 1)) '$swlog' | grep 'lan-a forwarding blocked (eap=yes authorized=yes mka=no' >/dev/null"
     # 強制終了した端末には、古い SA を持つ macsec0 が残る（既知の制約。残したままでは、端末の
     # KaY が同じ受信 SC を作れず復帰しない）。手順どおり削除してから接続する。
-    record ST-11 "端末 A の強制終了で残った macsec0（既知の制約）" 記録 "残った数 $(in_ns "$NS-a" ip -o link show type macsec | wc -l)。削除してから再接続する"
+    record SM-11 "端末 A の強制終了で残った macsec0（既知の制約）" 記録 "残った数 $(in_ns "$NS-a" ip -o link show type macsec | wc -l)。削除してから再接続する"
     in_ns "$NS-a" ip link delete macsec0 2>/dev/null || true
     start_term a
     term_connect a || true
     wait_for 40 both_open || true
     wait_traffic
-    pass_if ST-11 "端末 A の再起動と再接続（macsec0 の削除後）" "$(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
+    pass_if SM-11 "端末 A の再起動と再接続（macsec0 の削除後）" "$(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
 
     # 4. Switch の異常終了
     kill -KILL "$swpid"; wait "$swpid" 2>/dev/null || true; swpid=''
@@ -550,19 +550,19 @@ run_fault() {
     local took=$((SECONDS - t0)) ab
     reset_ctrs
     ab=$(reach a "$MSEC_B")
-    pass_if ST-14 "SIGKILL: リース切れで転送停止（リース ${LEASE} 秒）" "約 $took 秒で $(forward_set); MACsec ping A→B $ab、macsec-b への転送 $(ctr out_b_data)" \
+    pass_if SM-14 "SIGKILL: リース切れで転送停止（リース ${LEASE} 秒）" "約 $took 秒で $(forward_set); MACsec ping A→B $ab、macsec-b への転送 $(ctr out_b_data)" \
         test "$ab" = 届かない -a "$(ctr out_b_data)" = 0 -a "$(forward_set)" = 'elements = { }'
-    blocked_both ST-14 st14 "SIGKILL 後: 物理 NIC に入れた平文・偽フレームの遮断"
+    blocked_both SM-14 st14 "SIGKILL 後: 物理 NIC に入れた平文・偽フレームの遮断"
 
     # 5. Switch の再起動
     swlog=$out/switch-restart.console
     sw ip -o link show type macsec > "$out/st15-leftover.txt"
     start_switch "$swlog"
-    pass_if ST-15 "再起動直後は全ポート遮断" "$(forward_set); 前回の仮想 NIC の残り $(wc -l < "$out/st15-leftover.txt") を作り直し" both_closed
+    pass_if SM-15 "再起動直後は全ポート遮断" "$(forward_set); 前回の仮想 NIC の残り $(wc -l < "$out/st15-leftover.txt") を作り直し" both_closed
     t0=$SECONDS rec="端末の操作なし"
     wait_for 60 both_open || { rec="自動では戻らず、メニュー4で再接続"; menu a 4 >/dev/null; menu b 4 >/dev/null; wait_for 60 both_open || true; }
     wait_traffic
-    pass_if ST-15 "再認証・MKA を経て復旧" "$rec、約 $((SECONDS - t0)) 秒; 再認証 A $(grep -c 'port lan-a authorized' "$swlog") 回 B $(grep -c 'port lan-b authorized' "$swlog") 回; $(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
+    pass_if SM-15 "再認証・MKA を経て復旧" "$rec、約 $((SECONDS - t0)) 秒; 再認証 A $(grep -c 'port lan-a authorized' "$swlog") 回 B $(grep -c 'port lan-b authorized' "$swlog") 回; $(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
 }
 
 "run_$group"

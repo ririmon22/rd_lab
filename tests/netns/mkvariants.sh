@@ -6,7 +6,7 @@
 #
 #   c1 別の CA が発行した A の証明書      c2 期限切れ（CN=A）        c4 端末の ca.pem だけ別の CA
 #   c6 登録外の CN（C）                   c7 有効期間が 1 日後から   c8 期限切れの RADIUS 証明書
-#   c9 有効期間の終わりが作成から 5 分後   k1 B の CAK だけ違う       k2 B の CKN だけ違う
+#   c9 有効期間の終わりが作成から 5 分後   k1 端末 B の CAK だけ Switch と違う   k2 端末 B の CKN だけ Switch と違う
 #
 # Ubuntu 24.04 の OpenSSL 3.0 には x509 -not_before がないので、日付の指定に openssl ca を使う。
 set -euo pipefail

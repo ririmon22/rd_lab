@@ -11,7 +11,8 @@
 項目（括弧内は、値を読む元）:
   端末    link（access0 の carrier と operstate）、process（プロセスの有無）、state（端末ログの最後の
           state: の行）、macsec0（IF の有無と operstate）、tx_an（使用中の送信 AN）、sa（SA の一覧と鍵識別子）
-  switch  link_a・link_b・link_radius、process、auth_ports（nftables の set。実際に転送を許すポート）
+  switch  link_a・link_b・link_radius、process、forward_ports（nftables の set。転送を許した MACsec
+          仮想 NIC）、tx_an_a・tx_an_b と sa_a・sa_b（macsec-a・macsec-b の送信 AN と SA）
   radius  link、process、decisions（decisions.log の行数）
 state は rd-supplicant 自身の認識、macsec0・sa はカーネルの実体。食い違うことがあるので別に出す。
 process の T は停止中（SIGSTOP）、- はプロセスなし。分解能は間隔と ip コマンドの実行時間に限られる。
@@ -91,6 +92,12 @@ def line_count(path):
         return "-"
 
 
+def format_sas(sas):
+    """SA の一覧を、比較しやすい 1 行の文字列にする。"""
+    return " ".join(f"{direction}{an}:{state}:{ki}"
+                    for (direction, an), (_, state, ki) in sorted(sas.items())) or "なし"
+
+
 def sample():
     """({(機器, 項目): 値}, {カウンタ名: 値}) を返す。"""
     items, counters, alive = {}, {}, processes()
@@ -102,8 +109,7 @@ def sample():
         items[(terminal, "state")] = supplicant_state(terminal) if alive[terminal] != "-" else "-"
         items[(terminal, "macsec0")] = table.get("macsec0", "なし")
         items[(terminal, "tx_an")] = tx_an or "-"
-        items[(terminal, "sa")] = " ".join(f"{d}{an}:{state}:{ki}" for (d, an), (_, state, ki)
-                                           in sorted(sas.items())) or "なし"
+        items[(terminal, "sa")] = format_sas(sas)
         for (direction, an), (pn, _, _) in sas.items():
             counters[f"{terminal}_{direction}{an}_PN"] = pn
     table = links("rd-sw")
@@ -111,10 +117,18 @@ def sample():
     items[("switch", "link_b")] = table.get("lan-b", "-")
     items[("switch", "link_radius")] = table.get("ctl-sw", "-")
     items[("switch", "process")] = alive["switch"]
-    ruleset = run("rd-sw", "nft", "list", "table", "bridge", "rd_lab")
-    ports = re.search(r"set auth_ports \{.*?\n\t\}", ruleset, re.S)
+    for link in "ab":
+        tx_an, sas = read_sas(f"macsec-{link}", ["ip", "netns", "exec", "rd-sw"])
+        items[("switch", f"tx_an_{link}")] = tx_an or "-"
+        items[("switch", f"sa_{link}")] = format_sas(sas)
+        for (direction, an), (pn, _, _) in sas.items():
+            counters[f"switch_{link}_{direction}{an}_PN"] = pn
+    # 物理 NIC の入口のカウンタは netdev、転送のカウンタと集合は bridge のテーブルにある。
+    ruleset = "".join(run("rd-sw", "nft", "list", "table", family, "rd_lab")
+                      for family in ("netdev", "bridge"))
+    ports = re.search(r"set forward_ports \{.*?\n\t\}", ruleset, re.S)
     elements = re.search(r"elements = \{(.*?)\}", ports.group(), re.S) if ports else None
-    items[("switch", "auth_ports")] = \
+    items[("switch", "forward_ports")] = \
         " ".join(sorted(re.findall(r'"([^"]+)"', elements.group(1)))) if elements else "なし"
     for name, packets in re.findall(r"counter (\w+) \{\s*packets (\d+)", ruleset):
         counters[name] = int(packets)

@@ -4,8 +4,12 @@
   wire_times.py connect TRIALS.csv --lan-a P --lan-b P --radius P --switch-log F --out CSV
       cycle.py の CSV の各試行について、E01〜E11（性能試験計画書 3.1）と、切断の D_LOGOFF・D_LEAK を出す
   wire_times.py rekey REKEY.csv --lan-a P --lan-b P --out CSV
-      rekey.py の CSV の各試行について、新しい SAK の配布（K_DIST）と、各方向の新しい AN の最初の
-      フレーム（K_SWITCH）、切り替えの前後 1 秒の MACsec フレームの最大間隔を出す
+      rekey.py の CSV の各試行について、更新したリンク（CSV の side）での新しい SAK の配布（K_DIST）と、
+      端末→Switch（up）・Switch→端末（down）の新しい AN の最初のフレーム（K_SWITCH）、切り替えの
+      前後 1 秒の MACsec フレームの最大間隔（K_GAP）を出す
+
+MACsec は Switch で終端するので、SAK の配布と AN はリンクごとに独立している。Switch→端末のフレームの
+送信元 MAC は元の送信者（相手の端末）で、端末→Switch のフレームとは送信元 MAC で区別できる。
 
 捕捉はどれも rd-sw の中で取る（lan-a・lan-b は両方向、RADIUS は ctl-sw）。鍵の値は出さない。
 """
@@ -50,11 +54,12 @@ def connect_rows(args):
     with open(args.switch_log, encoding="utf-8") as f:
         log = [(epoch(m.group(1)), m.group(2)) for m in
                re.finditer(r"^(\S+T[\d:.]+) (.*)$", f.read(), re.M)]
-    opened = [t for t, text in log if "段階=ポート認可 対象=lan-a" in text and "認可（開）" in text]
-    closed = [t for t, text in log if "段階=ポート認可 対象=lan-a" in text and "解除（閉）" in text]
+    opened = [t for t, text in log if "段階=ポート認可 対象=lan-a" in text and " 結果=認可" in text]
+    closed = [t for t, text in log if "段階=ポート認可 対象=lan-a" in text and " 結果=解除" in text]
+    allowed = [t for t, text in log
+               if re.search(r"段階=データ転送 対象=lan-a.* 結果=許可(?!でき)", text)]
     eapol_a = [(t, frame) for t, src, frame in lan_a if src == A and frame[12:14] == b"\x88\x8e"]
-    distributed = sorted(item[0] for path in (args.lan_a, args.lan_b)
-                         for item in mkpdus(path) if item[4] is not None)
+    distributed = sorted(item[0] for item in mkpdus(args.lan_a) if item[4] is not None)
     with open(args.trials, encoding="utf-8") as f:
         trials = list(csv.DictReader(f))
     for index, trial in enumerate(trials):
@@ -76,9 +81,10 @@ def connect_rows(args):
                            and frame[15] == 0 and frame[18] == 3], start, stop),
             "E07": first([t for t, frame in eapol_a if frame[15] == 5], start, stop),
             "E08": first(distributed, start, stop),
+            "E09s": first(allowed, start, stop),
         }
         # 前の接続のフレームを拾わないよう、MACsec は SAK の配布の後だけを見る。
-        for name, capture, sender in (("E10", lan_a, A), ("E11", lan_b, B)):
+        for name, capture, sender in (("E10", lan_a, A), ("E11", lan_b, A)):
             time_of[name] = time_of["E08"] and first(
                 [t for t, src, frame in capture
                  if src == sender and frame[12:14] == b"\x88\xe5"], time_of["E08"], stop)
@@ -88,12 +94,13 @@ def connect_rows(args):
                "S_RAD_ms": sum(wait for _, _, wait in answers) * 1000 if answers else None,
                "S_RAD_LAST_ms": accept[1] * 1000 if accept[1] else None}
         for name, begin, end in (("S_AUTH_W_ms", "E01", "E05w"), ("S_AUTHZ_ms", "E03", "E04"),
-                                 ("S_SAKD_ms", "E07", "E08"), ("S_SA_ms", "E08", "E10")):
+                                 ("S_SAKD_ms", "E07", "E08"), ("S_FWD_ms", "E08", "E09s"),
+                                 ("S_SA_ms", "E08", "E10"), ("S_RELAY_ms", "E10", "E11")):
             row[name] = span(time_of[begin], time_of[end])
         if logoff:
             row["D_LOGOFF_ms"] = span(logoff, first(closed, logoff, stop))
             # Logoff の後に、ポート B から出た A のフレームが残っていたか（0 以下なら残留なし）。
-            # 再接続では、ポートが開き直すまでを見る。
+            # 再接続では、再び認可されるまでを見る。
             reopened = first(opened, logoff, stop) or stop
             leak = [t for t, src, _ in lan_b if src == A and start <= t <= reopened]
             row["D_LEAK_ms"] = span(logoff, max(leak)) if leak else None
@@ -102,21 +109,22 @@ def connect_rows(args):
 
 
 def rekey_rows(args):
-    macsec = {}
+    macsec, distributed = {}, {}
     for name, path in (("a", args.lan_a), ("b", args.lan_b)):
         mac = A if name == "a" else B
-        macsec[name] = [(t, frame[14] & 3) for t, src, frame in load(path)
-                        if src == mac and frame[12:14] == b"\x88\xe5"]
-    distributed = [(t, kn) for path in (args.lan_a, args.lan_b)
-                   for t, _, _, _, kn in mkpdus(path) if kn is not None]
-    distributed.sort()
+        sent = [(t, src == mac, frame[14] & 3) for t, src, frame in load(path)
+                if frame[12:14] == b"\x88\xe5"]
+        macsec[name] = {"up": [(t, an) for t, from_terminal, an in sent if from_terminal],
+                        "down": [(t, an) for t, from_terminal, an in sent if not from_terminal]}
+        distributed[name] = sorted(t for t, _, _, _, kn in mkpdus(path) if kn is not None)
     with open(args.trials, encoding="utf-8") as f:
         trials = list(csv.DictReader(f))
     for trial in trials:
         start = epoch(trial["t_op"])
-        dist = first([t for t, _ in distributed], start, start + 60)
-        row = {"trial": trial["trial"], "result": trial["result"], "K_DIST_ms": span(start, dist)}
-        for name, sent in macsec.items():
+        dist = first(distributed[trial["side"]], start, start + 60)
+        row = {"trial": trial["trial"], "side": trial["side"], "result": trial["result"],
+               "K_DIST_ms": span(start, dist)}
+        for name, sent in macsec[trial["side"]].items():
             before = [an for t, an in sent if t < start]
             switch = next((t for t, an in sent if before and t >= start and an != before[-1]), None)
             row[f"K_SWITCH_{name}_ms"] = span(dist, switch)

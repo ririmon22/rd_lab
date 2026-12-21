@@ -1,11 +1,12 @@
 # rd_lab
 
-RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。複数の物理 Linux 機に役割別の配布物を置き、有線 LAN で試験する。この README は、ビルド、配布、各機での設定・起動・停止の手順を扱う。
+RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。MACsec と MKA は、端末どうしではなく、端末ごとに Switch のアクセスポートで終端する（端末 A ⇔ Switch ⇔ 端末 B の 2 区間を、別々の鍵で保護する）。複数の物理 Linux 機に役割別の配布物を置き、有線 LAN で試験する。この README は、ビルド、配布、各機での設定・起動・停止の手順を扱う。
 
-- 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[端末のメニュー操作と障害時の内部動作](docs/supplicant-operation-and-faults.md)（各番号の処理、リンク断・異常終了、実機との違い）
+- 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[端末のメニュー操作と障害時の内部動作](docs/supplicant-operation-and-faults.md)（各番号の処理、リンク断・異常終了、実機との違い）、[MKA・MACsec 技術資料](docs/mka_macsec_technical_reference.md)。スイッチ終端への変更の指示は[作業指示](docs/switch-terminated-macsec-instructions.md)
 - 試験（32 件。機能 5、セキュリティ 16、信頼性 6、性能 5）: [試験仕様書](docs/testing/test-specification.md)（目的と合格基準）、[試験実施手順書](docs/testing/netns-test-procedure.md)（名前空間での操作）、[試験設計書](docs/testing/test-design.md)（要求・リスク、異常検知の仕組みと障害検知マトリクス、制限事項）、[性能試験計画書](docs/testing/performance-plan.md)、[トレーサビリティ表](docs/testing/traceability.md)
-- 過去の試験（旧体系 T01〜T11）: [検査結果](docs/test-results.md)（QEMU 4 台の予備確認）、[旧 ID と新しい項目の対応](docs/test-spec.md)
-- 基準タグ: `baseline-v0.2.3`（`baseline-v0.2.2` の実装のまま、T09 の改変点を Switch の中継点に移した検査と、接続中の SAK 世代交代の検査 T11 を足した版）。`baseline-v0.2.2`（`baseline-v0.2.1` の実装のまま、MACsec の追加検査 T08〜T10 と検査結果を足した版。アテステーション導入の比較基準）も固定のまま残す。`baseline-v0.2.1`（`baseline-v0.2.0` に試験判定用の事象ログと QEMU 4 台の試験・検査結果を足した版。方針は同じ）も固定のまま残す。`baseline-v0.2.0`（Ubuntu 24.04 での役割別ビルド、実機への配布、有線試験手順）は固定のまま残す。前の基本形 `baseline-v0.1.0`（単一機の netns 予備確認まで）は固定のまま残す
+- スイッチ終端の構成で実行した試験: `tests/netns-lab.sh` の 15 項目（SM-01〜SM-15。[詳細設計書 11 章](docs/detailed-design.md#11-実施状況)）。上の 32 件は、この構成に合わせて見直したが、まだ正式に実施していない
+- 過去の試験（旧体系 T01〜T11。**端末間 MACsec の版の結果で、いまの構成の合格には使わない**）: [検査結果](docs/test-results.md)（QEMU 4 台の予備確認）、[旧 ID と新しい項目の対応](docs/test-spec.md)
+- 基準タグ（どれも端末間 MACsec の版）: `baseline-v0.2.3`（`baseline-v0.2.2` の実装のまま、T09 の改変点を Switch の中継点に移した検査と、接続中の SAK 世代交代の検査 T11 を足した版）。`baseline-v0.2.2`（`baseline-v0.2.1` の実装のまま、MACsec の追加検査 T08〜T10 と検査結果を足した版。アテステーション導入の比較基準）も固定のまま残す。`baseline-v0.2.1`（`baseline-v0.2.0` に試験判定用の事象ログと QEMU 4 台の試験・検査結果を足した版。方針は同じ）も固定のまま残す。`baseline-v0.2.0`（Ubuntu 24.04 での役割別ビルド、実機への配布、有線試験手順）は固定のまま残す。前の基本形 `baseline-v0.1.0`（単一機の netns 予備確認まで）は固定のまま残す
 - 範囲外: TEAP、独自鍵配送、アテステーション、VLAN/ACL の動的割り当て
 
 ## 構成
@@ -19,12 +20,12 @@ RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。複数の物理 Linux 機�
 
 | 役割 | 実行ファイル | 組み込む OSS | ソース | 配布先 |
 | --- | --- | --- | --- | --- |
-| 端末 A/B（同一実行ファイル） | `rd-supplicant` | wpa_supplicant 2.12 | `src/supplicant/` | 端末 A、端末 B |
+| 端末 A/B（同一実行ファイル） | `rd-supplicant` | wpa_supplicant 2.12（Supplicant、KaY） | `src/supplicant/` | 端末 A、端末 B |
 | RADIUS | `rd-radius` | FreeRADIUS 3.2.11 | `src/radius/` | RADIUS |
-| Linux Switch（構成 B のみ） | `rd-switch` | hostapd 2.12、libnftables | `src/switch/` | Linux Switch |
+| Linux Switch（構成 B のみ） | `rd-switch` | hostapd 2.12（Authenticator、KaY）、libnftables、libnl | `src/switch/` | Linux Switch |
 | 共有コード・ビルド定義 | — | — | `src/common/` | （各実行ファイルに組み込む） |
 
-各実行ファイルは C の main を持ち、OSS の機能を**同じプロセス内で**呼ぶ。EAP-TLS 1.3、RADIUS、MKA（事前共有 CAK/CKN）、暗号は OSS と OpenSSL が処理し、MACsec のデータ処理は Linux カーネルが行う。別プロセスの wpa_supplicant / hostapd / radiusd は起動せず、wpa_ctrl も外部コマンドも使わない。対話メニューは `rd-supplicant` にだけあり、`rd-radius` と `rd-switch` は非対話で動く。
+各実行ファイルは C の main を持ち、OSS の機能を**同じプロセス内で**呼ぶ。EAP-TLS 1.3、RADIUS、MKA（事前共有 CAK/CKN）、暗号は OSS と OpenSSL が処理し、MACsec の暗号化・復号は、端末でも Switch でも Linux カーネルが行う（[責務の分担](docs/basic-design.md#35-責務の分担)）。別プロセスの wpa_supplicant / hostapd / radiusd は起動せず、wpa_ctrl も外部コマンドも使わない。対話メニューは `rd-supplicant` にだけあり、`rd-radius` と `rd-switch` は非対話で動く。
 
 ## 1. ビルド機での作業（Ubuntu 24.04）
 
@@ -55,7 +56,7 @@ make OSS_SOURCES=<dir> all                 # 3 つとも（ルートの Makefile
 | --- | --- | --- |
 | `rd-supplicant-<版>-<arch>.tar.gz` | `bin/rd-supplicant`、`templates/`（auth.conf、kay.conf）、`etc/terminal-{a,b}.conf.example`、`tools/send-frames.py`（試験フレーム送信） | `libssl3t64 libnl-3-200 libnl-genl-3-200 libnl-route-3-200`。カーネルの `macsec` モジュール |
 | `rd-radius-<版>-<arch>.tar.gz` | `bin/rd-radius`、`lib/`（同梱の libfreeradius-*.so と rlm_eap、rlm_eap_tls、rlm_linelog）、`share/freeradius/`（辞書）、`raddb/`、`etc/radius.conf.example` | `libssl3t64 libtalloc2 libcrypt1`（一覧は `DEPENDS.txt`） |
-| `rd-switch-<版>-<arch>.tar.gz` | `bin/rd-switch`、`templates/`（hostapd.conf、port.nft）、`etc/switch.conf.example`、`tools/switch-observe.sh`（認可状態・カウンタの観測） | `libssl3t64 libnftables1`（と、その依存の libnftnl11 など。一覧は `DEPENDS.txt`）。カーネルの `bridge`、`nf_tables`（bridge ファミリー） |
+| `rd-switch-<版>-<arch>.tar.gz` | `bin/rd-switch`、`templates/`（hostapd.conf、kay.conf、port.nft）、`etc/switch.conf.example`、`tools/switch-observe.sh`（転送の許可・カウンタの観測） | `libssl3t64 libnftables1 libnl-3-200 libnl-genl-3-200 libnl-route-3-200`（と、その依存の libnftnl11 など。一覧は `DEPENDS.txt`）。カーネルの `macsec`、`bridge`、`nf_tables`（netdev・bridge ファミリー） |
 
 - どの配布物にも `DEPENDS.txt`、`VERSION`、`MANIFEST.sha256` が入る。
   - `DEPENDS.txt`: 対象 CPU アーキテクチャ、OS、必要なカーネル機能と、ビルド機で `ldd` と `dpkg` から求めたパッケージ一覧。
@@ -74,13 +75,14 @@ scripts/pki.sh init            # secrets/ に役割別バンドルを作る（�
 | バンドル | 内容 | 配布先 |
 | --- | --- | --- |
 | `secrets/issuer/` | CA 秘密鍵、CA 証明書 | どこにも配らない（発行用ホストに残す） |
-| `secrets/a/`、`secrets/b/` | ca.pem、client.pem/key（CN = A/B）、mka.cak、mka.ckn（A/B 共通） | それぞれ端末 A、端末 B だけ |
+| `secrets/a/`、`secrets/b/` | ca.pem、client.pem/key（CN = A/B）、mka.cak、mka.ckn（**A と B で違う値**。その端末と Switch の間のリンクの鍵） | それぞれ端末 A、端末 B だけ |
 | `secrets/radius/` | ca.pem、radius.pem/key（SAN = radius.rd-lab.test）、radius.secret | RADIUS だけ |
-| `secrets/switch/` | radius.secret | Linux Switch だけ（構成 A では商用 Switch の RADIUS 設定に手で入力する） |
+| `secrets/switch/` | radius.secret、`a/`・`b/`（それぞれ端末 A・B と同じ mka.cak、mka.ckn） | Linux Switch だけ（構成 A では商用 Switch の RADIUS と MKA の設定に手で入力する） |
 
 - 証明書は EC P-256 で、有効期間は `PKI_DAYS`（既定 90 日）。
 - CAK は 256 bit、CKN は 128 bit、RADIUS 共有秘密は 128 bit の hex。いずれも乱数で作り、値は表示しない。
 - 秘密ファイルが group/world から読めると、各役割は読み込みを拒否する。
+- 端末間 MACsec の版で作った `secrets/` は使えない（A と B の CAK/CKN が同じで、`switch/` に鍵がない）。作り直して配り直す。`rd-switch` は、A と B の CAK か CKN が同じだと起動しない。
 - 秘密はディスクに展開しない。OSS へはメモリ上で渡す（memfd または自プロセスの環境変数）。OSS のログは鍵を出さない水準に固定する。
 
 ## 2. 配布物と秘密を各機へコピーする
@@ -159,23 +161,29 @@ sudo /opt/rd-supplicant/bin/rd-supplicant /etc/rd_lab/rd-supplicant.conf
 
 ```sh
 # /etc/rd_lab/rd-switch.conf: port_a / port_b（A/B 側アクセス NIC）、radius_if（RADIUS 側 NIC）、
-#   nas_addr（radius_if に OS で付けたアドレス）、radius_addr、secret_file、log_dir
+#   nas_addr（radius_if に OS で付けたアドレス）、radius_addr、secret_file、
+#   mka_bundle（A/B の CAK/CKN を置いた switch/）、mka_priority、log_dir
+sudo modprobe macsec
 sudo ip addr add 192.0.2.2/24 dev <RADIUS側NIC> && sudo ip link set <RADIUS側NIC> up
 sudo /opt/rd-switch/bin/rd-switch /etc/rd_lab/rd-switch.conf      # フォアグラウンド
-# 停止: Ctrl-C または sudo pkill -TERM -x rd-switch（全ポートを閉じてから終わる）
-sudo /opt/rd-switch/tools/switch-observe.sh show                 # 認可状態とカウンタ（要 nftables パッケージ）
+# 停止: Ctrl-C または sudo pkill -TERM -x rd-switch（全ポートの転送を止めてから終わる）
+sudo /opt/rd-switch/tools/switch-observe.sh show                 # 転送の許可とカウンタ（要 nftables パッケージ）
 ```
 
-- 起動時に、ポートを開く前に次を確かめる。満たさなければ起動しない。
+- 起動時に、転送を許す前に次を確かめる。満たさなければ起動しない。
   - `port_a`・`port_b`・`radius_if` が存在し、互いに異なること
   - `nas_addr` が `radius_if` に付いていること
   - カーネルの経路表で、RADIUS 宛ての送信元が `nas_addr` になること
-- アクセス NIC 2 つをブリッジ（`bridge`、既定 br0）に入れる。転送してよいのは、両ポートとも認可済みのときの MKA と MACsec だけ。認証 EAPOL はそのポートの組み込み hostapd が受け、平文は常に転送しない。
-- fail-closed: 起動時は全ポートを閉じる。開いたポートは `lease` 秒（既定 10）のリースで、プロセスが異常終了するとリース切れで閉じる。
+  - `mka_bundle` の `a/`・`b/` の CAK/CKN が読め、A と B で異なること
+- アクセス NIC ごとに MACsec 仮想 NIC（`macsec-a`、`macsec-b`）を作り、**仮想 NIC だけ**をブリッジ（`bridge`、既定 br0）に入れる。アクセス NIC そのものはブリッジに入れない。
+- アクセス NIC の入口では、認証 EAPOL、MKA、MACsec だけを通し、平文は常に捨てる。認証 EAPOL と MKA は組み込み hostapd が受け、MACsec はカーネルが検証・復号して仮想 NIC に渡す。
+- 端末間の転送は、両ポートとも「EAP 認証・認可・MKA・送受信 SA・リンク」がすべてそろっている間だけ許す。
+- リンクが切れると認可を取り消す。通信に戻るには再認証が要る（端末は動いていれば自動でやり直す）。
+- fail-closed: 起動時は全ポートの転送を止める。許したポートは `lease` 秒（既定 10）のリースで、プロセスが異常終了するとリース切れで止まる。
 
 ### 4.4 商用 Switch（構成 A。機種未定）
 
-製品固有のコマンドは仮定しない。機種選定時に、[基本設計書 10 章](docs/basic-design.md#10-商用-switch-の選定時に確認する項目)の項目（個別認可、MKA と MACsec の透過、RADIUS への到達性、観測手段）が、同じ設定で同時に成り立つことを確かめる。共有秘密は `secrets/switch/radius.secret` の値を、RADIUS の宛先は `listen_addr`:1812 を設定する。
+製品固有のコマンドは仮定しない。機種選定時に、[基本設計書 10 章](docs/basic-design.md#10-商用-switch-の選定時に確認する項目)の項目（個別認可、ポートごとの MKA と MACsec の終端、平文の遮断、RADIUS への到達性、観測手段）が、同じ設定で同時に成り立つことを確かめる。共有秘密は `secrets/switch/radius.secret` の値を、ポートごとの CAK/CKN は `secrets/switch/a/`・`b/` の値を、RADIUS の宛先は `listen_addr`:1812 を設定する。
 
 ## 5. 実機試験
 
@@ -195,18 +203,20 @@ sudo /opt/rd-switch/tools/switch-observe.sh show                 # 認可状態�
 
 ## 6. netns による予備確認（ビルド機または VM）
 
-正式な試験は[試験実施手順書](docs/testing/netns-test-procedure.md)を見ながら人が行う。ここのスクリプトは、ビルドの直後に動くかを自動で見るためのもので、出力の ID（T01〜T03）は旧体系のもの。
+正式な試験は[試験実施手順書](docs/testing/netns-test-procedure.md)を見ながら人が行う。ここのスクリプトは、スイッチ終端の構成が動くかを自動で見るためのもので、出力の ID（SM-01〜SM-15）は[作業指示](docs/switch-terminated-macsec-instructions.md)の 5 章の番号に対応する（[内容](docs/detailed-design.md#9-試験の実施方法)）。
 
 物理試験の前に、配布物が組み合わせて動くことを1台で確かめる。名前空間と veth で構成 B を模擬する。物理 NIC とケーブルによる実機試験の代わりにはならない。
 
 ```sh
 sudo tests/netns-lab.sh                       # build/dist の配布物を使う。logs/netns-<時刻>/results.md
 sudo RD_DIST=<dir> tests/netns-lab.sh         # tar を別の場所に展開した配布物を使う
+sudo tests/netns-lab.sh --group basic OUT_DIR # 1 つの組だけ（basic / attack / fault）
 tests/check-secrets.sh SECRETS_DIR LOG_DIR... # ログ・捕捉・git 履歴への秘密混入確認
 ```
 
 - 各役割は、配布物の `etc/*.conf.example` を設定に使い、NIC 名・アドレス・秘密・ログ先だけを `KEY=VALUE` で上書きして起動する。
 - `rd-radius` は `FR_LIBRARY_PATH` に存在しないパスを入れて起動する。配布物の `lib/` だけからモジュールを読むことを確かめるため。
+- 互いに依存しない 3 つの組（basic・attack・fault）を、別々の名前空間で同時に動かす（全体で約 1 分半）。
 - 試験用の秘密はその場で作り、終了時に削除する。
 
 ### 共通処理の単体試験
@@ -218,9 +228,9 @@ make -C tests/unit              # 83 項目。失敗した項目は条件・期�
 make -C tests/unit SANITIZE=1   # ASan・UBSan を有効にする
 ```
 
-### QEMU 4 台による予備確認
+### QEMU 4 台による予備確認（端末間 MACsec の版だけ）
 
-独立した仮想機 4 台（端末 A・B、Linux Switch、RADIUS）に配布物を展開し、旧体系の T01〜T11 を行う。手順は [tests/qemu4/README.md](tests/qemu4/README.md)、結果は[検査結果](docs/test-results.md)。物理 NIC・ケーブル・商用 Switch の試験の代わりにはならない。
+`tests/qemu4/` は、独立した仮想機 4 台に `baseline-v0.2.3` までの配布物を展開し、旧体系の T01〜T11 を行うもの。端末間 MACsec を前提にしているので、**スイッチ終端の配布物には使えない**（未対応）。手順は [tests/qemu4/README.md](tests/qemu4/README.md)、結果は[検査結果](docs/test-results.md)。物理 NIC・ケーブル・商用 Switch の試験の代わりにはならない。
 
 ## 7. 結果の記録
 

@@ -10,8 +10,9 @@ MARKS.txt  1 行に `epoch 種別`。種別は fault（障害を起こした）�
 
 試行ごとに、起点（発生・解除）から各項目が最初に変わるまでの秒数を出す。変わらなければ「変化なし」で、
 検知しなかったことを表す（失敗ではない）。計算だけで、判定はしない。
-  発生から: 端末の state が sa-ready でなくなる、両端の SA が消える、ポートが閉じる、最後の ping の応答
-  解除から: 再認証（decisions.log の増加）、ポートが開く、sa-ready、SA の復活、最初の ping の応答
+  発生から: 端末の state が sa-ready でなくなる、端末と Switch の SA が消える、転送が
+            止まる（forward_ports から消える）、最後の ping の応答
+  解除から: 再認証（decisions.log の増加）、転送が許可される、sa-ready、SA の復活、最初の ping の応答
 分解能は state_watch.py の間隔（既定 0.2 秒）と ping の間隔に限られる。
 """
 import argparse
@@ -26,13 +27,15 @@ LOSSES = [
     ("B_state離脱", "B", "state", lambda v: v != "sa-ready"),
     ("A_SA消失", "A", "sa", lambda v: v == "なし"),
     ("B_SA消失", "B", "sa", lambda v: v == "なし"),
-    ("ポートA閉", "switch", "auth_ports", lambda v: "lan-a" not in v),
-    ("ポートB閉", "switch", "auth_ports", lambda v: "lan-b" not in v),
+    ("SwitchのA側SA消失", "switch", "sa_a", lambda v: v == "なし"),
+    ("SwitchのB側SA消失", "switch", "sa_b", lambda v: v == "なし"),
+    ("転送A停止", "switch", "forward_ports", lambda v: "macsec-a" not in v),
+    ("転送B停止", "switch", "forward_ports", lambda v: "macsec-b" not in v),
 ]
 RETURNS = [
     ("RADIUS判定", "radius", "decisions", lambda v: True),
-    ("ポートA開", "switch", "auth_ports", lambda v: "lan-a" in v),
-    ("ポートB開", "switch", "auth_ports", lambda v: "lan-b" in v),
+    ("転送A許可", "switch", "forward_ports", lambda v: "macsec-a" in v),
+    ("転送B許可", "switch", "forward_ports", lambda v: "macsec-b" in v),
     ("A_sa-ready", "A", "state", lambda v: v == "sa-ready"),
     ("B_sa-ready", "B", "state", lambda v: v == "sa-ready"),
     ("A_SA復活", "A", "sa", lambda v: "TX" in v and "RX" in v),
