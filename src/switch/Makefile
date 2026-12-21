@@ -1,4 +1,4 @@
-# rd-switch（Linux Switch）: hostapd 2.12.1 のオブジェクト（上流の Makefile で
+# rd-switch（Linux Switch）: hostapd 2.12 のオブジェクト（上流の Makefile で
 # hostapd.config を使い、ソースツリー外にビルドする）を、hostapd/main.o を除い
 # て main.c とリンクし、配布物 $(DIST)/rd-switch-<版>-<arch>.tar.gz を作る。
 # 自前のコードも hostapd のオブジェクトと同じ CFLAGS でコンパイルする。
@@ -6,7 +6,7 @@
 include $(dir $(lastword $(MAKEFILE_LIST)))../common/oss.mk
 
 HERE := $(SRC)/switch
-HAPD_NAME := hostapd-2.12.1
+HAPD_NAME := hostapd-2.12
 HAPD := $(OSS)/$(HAPD_NAME)/hostapd
 HAPD_CONFIG := $(HERE)/hostapd.config
 HAPD_OBJ := $(BUILD)/obj/hostapd

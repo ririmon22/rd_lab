@@ -67,7 +67,7 @@ flowchart LR
         B["端末B<br/>同左"]
     end
     subgraph T1["信頼（アクセス制御について）: Switch"]
-        S["rd-switch<br/>(hostapd 2.12.1 組み込み)<br/>Linux bridge + nftables"]
+        S["rd-switch<br/>(hostapd 2.12 組み込み)<br/>Linux bridge + nftables"]
     end
     subgraph T2["信頼: RADIUS 回線（ケーブル3、閉回線）"]
         R["rd-radius<br/>(FreeRADIUS 3.2.11 組み込み)"]
@@ -79,7 +79,7 @@ flowchart LR
 
 | 区分 | 内容 |
 | --- | --- |
-| 評価対象（SUT） | `rd-supplicant`、`rd-switch`、`rd-radius` の配布物と、その設定テンプレート（`auth.conf`、`kay.conf`、`hostapd.conf`、`port.nft`、raddb）。組み込み OSS（wpa_supplicant 2.12、hostapd 2.12.1、FreeRADIUS 3.2.11）と Linux カーネルの MACsec は、SUT の一部として外から評価する（OSS の内部は評価しない） |
+| 評価対象（SUT） | `rd-supplicant`、`rd-switch`、`rd-radius` の配布物と、その設定テンプレート（`auth.conf`、`kay.conf`、`hostapd.conf`、`port.nft`、raddb）。組み込み OSS（wpa_supplicant 2.12、hostapd 2.12、FreeRADIUS 3.2.11）と Linux カーネルの MACsec は、SUT の一部として外から評価する（OSS の内部は評価しない） |
 | 外部依存 | Linux カーネル（MACsec、bridge、nftables）、OpenSSL（OS の共有ライブラリ）、iproute2、時刻同期（chrony） |
 | インターフェース | 端末のメニュー（標準入力）、設定ファイルと起動引数、秘密バンドル、ログ、`switch-observe.sh`、ネットワーク（EAPOL、MKA、MACsec、RADIUS） |
 | 信頼境界 | (1) アクセス回線は信頼しない（盗聴・改変・再送・接続機器の差し替えがありうる）。(2) Switch は、アクセス制御（どのポートの何を転送するか）については信頼するが、データの機密性と完全性については信頼しない（PC 終端 MACsec のため Switch はデータを読めず、改変しても受信端末で検出されるべき）。(3) RADIUS 回線と RADIUS 本体は信頼する（試験用の閉回線。[基本設計書 9 章](../basic-design.md#9-基準構成で守れる範囲と残る限界)）。(4) 端末内部（OS、root 権限）は信頼する（端末のソフトウェア状態は評価されないことを限界として観測する） |
@@ -370,7 +370,7 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 
 ## 10. 異常検知の仕組みと障害検知マトリクス
 
-`src/` と、組み込んだ OSS（`build/oss/`。hostapd 2.12.1、wpa_supplicant 2.12、FreeRADIUS 3.2.11）、Ubuntu 24.04 のカーネル 6.8 のソースを読んで確かめた。**規格にあるだけの機能は「ある」と書いていない。** 時間の実測は、名前空間での予行（2026-12-19、各 1 回）で、保証値ではない。
+`src/` と、組み込んだ OSS（`build/oss/`。hostapd 2.12、wpa_supplicant 2.12、FreeRADIUS 3.2.11）、Ubuntu 24.04 のカーネル 6.8 のソースを読んで確かめた。**規格にあるだけの機能は「ある」と書いていない。** 時間の実測は、名前空間での予行（2026-12-19、各 1 回）で、保証値ではない。
 
 要点:
 

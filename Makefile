@@ -5,7 +5,7 @@
 #   make -C src/radius     OSS_SOURCES=<dir>  -> build/dist/rd-radius-*.tar.gz
 #   make OSS_SOURCES=<dir> all                -> 上の3つ
 # OSS_SOURCES には固定版のリリース tar を置く（SHA-256 で照合する）:
-#   wpa_supplicant-2.12.tar.gz hostapd-2.12.1.tar.gz freeradius-server-3.2.11.tar.gz
+#   wpa_supplicant-2.12.tar.gz hostapd-2.12.tar.gz freeradius-server-3.2.11.tar.gz
 BUILD ?= $(CURDIR)/build
 override BUILD := $(abspath $(BUILD))
 export BUILD OSS_SOURCES

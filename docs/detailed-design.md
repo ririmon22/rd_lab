@@ -20,7 +20,7 @@ flowchart TB
     end
     subgraph oss["組み込む OSS（同じプロセス内）"]
         W["wpa_supplicant 2.12 のオブジェクト<br/>（main_none.o を除く）"]
-        H["hostapd 2.12.1 のオブジェクト<br/>（hostapd/main.o を除く）"]
+        H["hostapd 2.12 のオブジェクト<br/>（hostapd/main.o を除く）"]
         F["FreeRADIUS 3.2.11 の radiusd オブジェクト<br/>（radiusd.o を除く）＋ libfreeradius-*<br/>＋ rlm_* モジュール（dlopen）"]
         N["libnftables"]
         O["OpenSSL / libnl / talloc"]
@@ -67,7 +67,7 @@ flowchart TB
   | OSS | 採用版 | SHA-256 |
   | --- | --- | --- |
   | wpa_supplicant | 2.12 | `08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6` |
-  | hostapd | 2.12.1 | `994bfae6b4277401eb34a605c8183505408ee85eda4d9648366a4300aa04931c` |
+  | hostapd | 2.12 | `f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd` |
   | FreeRADIUS | 3.2.11 | `6cc6be535ca33ad13080b7d4114b75f810a946f11ae0788f54557a271066b114` |
 
 - `src/common/print.mk`: 上流 Makefile に `-f` で追加し、`rd-print-<変数>` で上流が計算した `OBJS`、`CFLAGS`、`LIBS` などを表示する。結果は `build/obj/<役割>-vars.mk` に保存して `include` する。上流のファイルは変更せず、パッチも当てない。

@@ -4,7 +4,7 @@
  * @details 評価対象の商用 Switch は機器の標準機能を使う。このプログラムは商用 Switch の
  *          代わりにはならない。
  *
- *          hostapd 2.12.1 を組み込む（hostapd/main.o を除いたオブジェクトをリンクする。
+ *          hostapd 2.12 を組み込む（hostapd/main.o を除いたオブジェクトをリンクする。
  *          src/switch/Makefile を参照）。アクセスポートごとに有線 802.1X Authenticator /
  *          RADIUS NAS を 1 つ置き、このプロセスの eloop で動かす。ポートの認可は hostapd
  *          の sta_authorized_cb から受け、転送ポリシーが drop のブリッジへ libnftables

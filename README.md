@@ -21,7 +21,7 @@ RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。複数の物理 Linux 機�
 | --- | --- | --- | --- | --- |
 | 端末 A/B（同一実行ファイル） | `rd-supplicant` | wpa_supplicant 2.12 | `src/supplicant/` | 端末 A、端末 B |
 | RADIUS | `rd-radius` | FreeRADIUS 3.2.11 | `src/radius/` | RADIUS |
-| Linux Switch（構成 B のみ） | `rd-switch` | hostapd 2.12.1、libnftables | `src/switch/` | Linux Switch |
+| Linux Switch（構成 B のみ） | `rd-switch` | hostapd 2.12、libnftables | `src/switch/` | Linux Switch |
 | 共有コード・ビルド定義 | — | — | `src/common/` | （各実行ファイルに組み込む） |
 
 各実行ファイルは C の main を持ち、OSS の機能を**同じプロセス内で**呼ぶ。EAP-TLS 1.3、RADIUS、MKA（事前共有 CAK/CKN）、暗号は OSS と OpenSSL が処理し、MACsec のデータ処理は Linux カーネルが行う。別プロセスの wpa_supplicant / hostapd / radiusd は起動せず、wpa_ctrl も外部コマンドも使わない。対話メニューは `rd-supplicant` にだけあり、`rd-radius` と `rd-switch` は非対話で動く。
@@ -34,7 +34,7 @@ RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。複数の物理 Linux 機�
 sudo apt install build-essential pkg-config patchelf libssl-dev libnl-3-dev \
     libnl-genl-3-dev libnl-route-3-dev libnftables-dev libtalloc-dev
 # <dir> に固定版の配布 tar を置く（展開前に SHA-256 を照合する。値は src/common/oss.mk）:
-#   wpa_supplicant-2.12.tar.gz  hostapd-2.12.1.tar.gz  freeradius-server-3.2.11.tar.gz
+#   wpa_supplicant-2.12.tar.gz  hostapd-2.12.tar.gz  freeradius-server-3.2.11.tar.gz
 make -C src/supplicant OSS_SOURCES=<dir>   # 端末 A/B 用
 make -C src/radius     OSS_SOURCES=<dir>   # RADIUS 用
 make -C src/switch     OSS_SOURCES=<dir>   # Linux Switch 用（構成 B のみ）
