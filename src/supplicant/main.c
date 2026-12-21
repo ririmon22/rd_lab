@@ -5,9 +5,12 @@
  *          リンクする。src/supplicant/Makefile を参照）。2 つの wpa_supplicant
  *          インターフェースが 1 つの wpa_global と 1 つの eloop を共有する。
  *          - "auth": wired ドライバ。アクセスポート上の IEEE 802.1X EAP-TLS（TLS 1.3）。
- *          - "kay":  macsec_linux ドライバ。事前共有 CAK/CKN による標準 MKA。対向は
- *                    アクセスポートの Switch（もう一方の端末ではない）。
- *                    自端末の最終 EAP 成功後にだけ追加する。
+ *          - "kay":  macsec_linux ドライバ。標準 MKA。対向はアクセスポートの Switch
+ *                    （もう一方の端末ではない）。自端末の最終 EAP 成功後にだけ追加する。
+ *
+ *          CAK/CKN は、"auth" の EAP セッションの MSK と EAP Session-Id から wpa_supplicant が
+ *          導出する（ieee802_1x_notify_create_actor）。本ファイルは鍵の値を読まない。EAP
+ *          セッションが変われば KaY を作り直し、MKA が失効したら認証からやり直す。
  *
  *          EAP-TLS、MKA と暗号処理はすべて wpa_supplicant/OpenSSL が行い、MACsec の
  *          データ保護は Linux カーネルが行う。本ファイルの責務は、手順の制御（接続、
@@ -18,7 +21,7 @@
  *            1 接続、2 状態、3 切断（EAPOL-Logoff）、4 再接続、0 終了
  *
  *          端末 A と B は同じ実行ファイルで、機体ごとの設定（identity、access_if、
- *          macsec_addr、bundle）と証明書・秘密鍵・CAK/CKN で役割が決まる。
+ *          macsec_addr、bundle）と証明書・秘密鍵で役割が決まる。
  *
  *          使い方: rd-supplicant CONFIG [KEY=VALUE...]
  *
@@ -43,7 +46,9 @@
 #include "pae/ieee802_1x_kay.h"
 
 #include "rd_common.h"
+#include "rd_eap_session.h"
 #include "rd_mka_status.h"
+#include "wpas_kay.h"
 
 /*============================================================================
  * Constants
@@ -59,17 +64,15 @@
 #define DEFAULT_EAPOL_START_PERIOD_S 5
 #define MIN_EAPOL_START_PERIOD_S 1
 
-/** MKA の対向待ちを「タイムアウト」として記録するまでの秒数（記録だけで、動作は変えない）。 */
-#define MKA_REPORT_AFTER_S 60
+/**
+ * MKA の送受信 SA が成立しないときに、認証からやり直すまでの秒数。EAP 由来の CAK では、
+ * wpa_supplicant の KaY は対向がいないと約 6 秒で参加者を消し、応答がないと 5 回（約 10 秒）で
+ * MKPDU の送信をやめる。それより長く待っても成立しない。
+ */
+#define MKA_SESSION_TIMEOUT_S 12
 
 /** macsec_addr にプレフィックス長がないときに使う値。 */
 #define DEFAULT_IPV4_PREFIX_LENGTH 24
-
-/** CAK・CKN の 16 進文字数の範囲（CAK は 128 ビットまたは 256 ビット）。 */
-#define CAK_HEX_MIN_LENGTH 32
-#define CAK_HEX_MAX_LENGTH 64
-#define CKN_HEX_MIN_LENGTH 2
-#define CKN_HEX_MAX_LENGTH 64
 
 /** wpa_supplicant が wpa_msg で通知する EAP の事象（ctrl_iface の事象と同じ文字列）。 */
 #define EVENT_EAP_STARTED "CTRL-EVENT-EAP-STARTED"
@@ -78,7 +81,7 @@
 #define EVENT_EAP_TLS_CERT_ERROR "CTRL-EVENT-EAP-TLS-CERT-ERROR "
 #define EVENT_EAP_STATUS "CTRL-EVENT-EAP-STATUS "
 
-/** OSS ログで受信 MKPDU の ICV 検証失敗を示す行（CAK の不一致の手がかり）。 */
+/** OSS ログで受信 MKPDU の ICV 検証失敗を示す行（EAP 由来の鍵の不一致の手がかり）。 */
 #define OSS_LOG_ICV_MISMATCH "Computed ICV is not equal to Received ICV"
 
 /*============================================================================
@@ -111,18 +114,25 @@ struct supplicant_state
     const char *identity;
     const char *ifname;      /**< アクセスポートの NIC */
     const char *macsec_addr; /**< a.b.c.d/プレフィックス長 */
-    const char *bundle;      /**< 証明書・秘密鍵・CAK/CKN のディレクトリ */
+    const char *bundle;      /**< 証明書・秘密鍵のディレクトリ */
     const char *template_dir;
     const char *server_name; /**< 期待する RADIUS サーバー名 */
     int auth_timeout_s;
     int eapol_start_period_s;
 
     /* 接続の進行 */
-    bool eap_success_seen;            /**< 現在の EAP 交換で EAP-Success を受けた */
-    struct os_reltime connect_time;   /**< 接続を始めた時刻（auth_timeout の起点） */
-    struct os_reltime kay_start_time; /**< KaY を起動した時刻（MKA の記録の起点） */
-    bool mka_timeout_logged;          /**< MKA のタイムアウトを記録済み */
-    char state[40];                   /**< 最後に記録した接続状態 */
+    bool eap_success_seen;          /**< 現在の EAP 交換で EAP-Success を受けた */
+    struct os_reltime connect_time; /**< 接続を始めた時刻（auth_timeout の起点） */
+    bool is_automatic_retry; /**< MKA の失効による自動の再認証中（期限で止めない） */
+    char state[40];          /**< 最後に記録した接続状態 */
+
+    /* EAP セッションと、それから鍵を導出した MKA */
+    bool has_new_eap_session; /**< 成功した EAP セッションで KaY を未起動 */
+    bool has_reauth_failed;   /**< KaY の動作中に、再認証が失敗した */
+    struct rd_eap_session_id session_id; /**< KaY を起動した EAP セッション */
+    bool is_mka_actor_requested;         /**< この KaY で、参加者の作成を試みた */
+    struct os_reltime mka_ready_time; /**< SA を最後に確認した（なければ KaY を起動した）時刻 */
+    bool has_established_mka;              /**< この KaY で送受信 SA が成立した */
     struct rd_mka_status last_reported_sa; /**< 最後に事象ログへ出した MKA・SA */
 
     /* 表示・記録 */
@@ -495,10 +505,7 @@ static const char *classify_mka_sa_change(const struct rd_mka_status *current,
 }
 
 /**
- * @brief MKA・SA を観測し、変化と対向待ちのタイムアウトを事象ログに出す。
- * @details フレームごとではなく、状態が変わったときだけ出す。KaY の起動から
- *          MKA_REPORT_AFTER_S 秒たっても送受信 SA がなければ 1 回だけタイムアウトを
- *          記録する。記録だけで、MKA の動作（対向待ち）は変えない。
+ * @brief MKA・SA を観測し、変化を事象ログに出す（フレームごとには出さない）。
  */
 static void observe_mka_progress(void)
 {
@@ -520,30 +527,6 @@ static void observe_mka_progress(void)
                  last->tx_sa_enabled, last->rx_sa_enabled);
         supplicant.last_reported_sa = current;
     }
-    if (current.tx_sa_enabled > 0 && current.rx_sa_enabled > 0)
-    {
-        supplicant.mka_timeout_logged = false;
-        return;
-    }
-
-    struct os_reltime now;
-
-    os_get_reltime(&now);
-    if (supplicant.mka_timeout_logged ||
-        !os_reltime_expired(&now, &supplicant.kay_start_time, MKA_REPORT_AFTER_S))
-    {
-        return;
-    }
-    supplicant.mka_timeout_logged = true;
-    rd_event(supplicant.tag, "MKA", supplicant.event_target, "タイムアウト",
-             "KaY 起動から %d 秒、送受信 SA 未成立（動作は続ける）。"
-             "観測: live=%u potential=%u key_server=%s tx_sa=%u rx_sa=%u、"
-             "OSS ログ（このプロセス全体）の ICV 不一致（受信 MKPDU の ICV 検証失敗）%d 件。"
-             "ICV 不一致は CAK の不一致を示す。0 件で対向がいなければ、"
-             "CKN の不一致か対向の MKPDU 未着（OSS ログには出ない）",
-             MKA_REPORT_AFTER_S, current.live_peers, current.potential_peers,
-             current.key_server ? "yes" : "no", current.tx_sa_enabled, current.rx_sa_enabled,
-             count_lines_containing(supplicant.oss_log_path, OSS_LOG_ICV_MISMATCH));
 }
 
 /**
@@ -592,7 +575,7 @@ static void update_connection_state(void)
 
 /**
  * @brief テンプレートから設定を作り、wpa_supplicant のインターフェースを追加する。
- * @details 設定は秘密を含みうるので、memfd に置いてパスで渡し、ディスクには書かない。
+ * @details 設定は秘密の置き場所を含むので、memfd に置いてパスで渡し、ディスクには書かない。
  *          展開した文字列は渡した後に消去する。
  * @param[in] driver        wpa_supplicant のドライバ名。
  * @param[in] template_name テンプレートのファイル名（template_dir の下）。
@@ -668,6 +651,8 @@ static void connect_access_port(void)
     os_snprintf(private_key_path, sizeof(private_key_path), "%s/client.key", supplicant.bundle);
     bring_interface_up(supplicant.ifname);
     supplicant.eap_success_seen = false;
+    supplicant.has_new_eap_session = false;
+    supplicant.has_reauth_failed = false;
     os_get_reltime(&supplicant.connect_time);
     supplicant.eap_starts = 0;
     supplicant.eap_failures = 0;
@@ -699,56 +684,67 @@ static void connect_access_port(void)
 }
 
 /**
- * @brief 事前共有の CAK/CKN で KaY（MKA）を起動する。
- * @details 自端末の最終 EAP 成功を確認した後にだけ呼ぶ。CAK/CKN の値はログに出さない。
- * @pre supplicant.kay == NULL。
- * @note CKN のバッファは消去していない（既存の挙動。docs/refactoring-report.md を参照）。
+ * @brief KaY（MKA）のインターフェースを追加する。
+ * @details 参加者は、wpa_supplicant がインターフェースを使える状態にした後の周期処理で作る
+ *          （create_mka_actor）。wpa_supplicant はその準備のときに KaY を作り直すため、
+ *          先に作ると参加者が消える。
+ * @pre supplicant.kay == NULL、かつ自端末の最終 EAP 成功を確認済み。
  */
 static void start_kay(void)
 {
-    char path[300];
-    char cak[128];
-    char ckn[128];
-    const struct rd_template_var vars[] = {
-        {"MKA_CAK", cak},
-        {"MKA_CKN", ckn},
-    };
-
-    os_snprintf(path, sizeof(path), "%s/mka.cak", supplicant.bundle);
-    if (rd_read_secret_file(path, cak, sizeof(cak)) < 0 ||
-        !rd_is_hex_string(cak, CAK_HEX_MIN_LENGTH, CAK_HEX_MAX_LENGTH))
-    {
-        rd_log(supplicant.tag, "KaY not started: invalid CAK file");
-        rd_event(supplicant.tag, "MKA", supplicant.event_target, "開始失敗",
-                 "CAK ファイルを読めない、または形式が不正（値は出力しない）");
-        rd_secure_wipe(cak, sizeof(cak));
-        return;
-    }
-    os_snprintf(path, sizeof(path), "%s/mka.ckn", supplicant.bundle);
-    if (rd_read_secret_file(path, ckn, sizeof(ckn)) < 0 ||
-        !rd_is_hex_string(ckn, CKN_HEX_MIN_LENGTH, CKN_HEX_MAX_LENGTH))
-    {
-        rd_log(supplicant.tag, "KaY not started: invalid CKN file");
-        rd_event(supplicant.tag, "MKA", supplicant.event_target, "開始失敗",
-                 "CKN ファイルを読めない、または形式が不正（値は出力しない）");
-        rd_secure_wipe(cak, sizeof(cak));
-        return;
-    }
-    supplicant.kay = add_wpa_interface("macsec_linux", "kay.conf", vars, ARRAY_SIZE(vars));
-    rd_secure_wipe(cak, sizeof(cak));
+    supplicant.has_new_eap_session = false;
+    supplicant.is_mka_actor_requested = false;
+    supplicant.has_established_mka = false;
+    os_get_reltime(&supplicant.mka_ready_time);
+    os_memset(&supplicant.last_reported_sa, 0, sizeof(supplicant.last_reported_sa));
+    supplicant.kay = add_wpa_interface("macsec_linux", "kay.conf", NULL, 0);
     if (supplicant.kay == NULL)
     {
         rd_log(supplicant.tag, "KaY failed to start");
         rd_event(supplicant.tag, "MKA", supplicant.event_target, "開始失敗",
                  "KaY インターフェースを起動できない（OSS ログを参照）");
+    }
+}
+
+/**
+ * @brief 自端末の EAP セッションから CAK/CKN を導出し、KaY の参加者を作る。
+ * @details 鍵の取り出し、IEEE 802.1X の鍵導出、参加者の作成は wpa_supplicant の
+ *          ieee802_1x_notify_create_actor が行う。この関数は 1 つのインターフェースから
+ *          EAPOL（MSK）と KaY の両方を読むので、呼び出しの間だけ "auth" に KaY を貸す。
+ *          KaY の操作は、KaY が覚えている "kay" のドライバに対して行われる。
+ * @pre supplicant.auth と supplicant.kay があり、参加者を作っていない。
+ * @note 失敗しても事前共有鍵などへ切り替えない。MKA_SESSION_TIMEOUT_S の後に再認証する。
+ */
+static void create_mka_actor(void)
+{
+    char label[RD_EAP_SESSION_LABEL_SIZE];
+    size_t id_length = 0;
+    const u8 *id;
+    const void *actor = NULL;
+
+    if (supplicant.kay->kay == NULL || supplicant.auth->eapol == NULL)
+    {
         return;
     }
-    rd_log(supplicant.tag, "KaY started (standard MKA, pre-shared CKN); peer wait is left to MKA");
-    os_get_reltime(&supplicant.kay_start_time);
-    supplicant.mka_timeout_logged = false;
-    os_memset(&supplicant.last_reported_sa, 0, sizeof(supplicant.last_reported_sa));
+    supplicant.is_mka_actor_requested = true;
+    id = eapol_sm_get_session_id(supplicant.auth->eapol, &id_length);
+    if (rd_eap_session_id_set(&supplicant.session_id, id, id_length))
+    {
+        supplicant.auth->kay = supplicant.kay->kay;
+        actor = ieee802_1x_notify_create_actor(supplicant.auth, supplicant.auth->last_eapol_src);
+        supplicant.auth->kay = NULL;
+    }
+    if (actor == NULL)
+    {
+        rd_log(supplicant.tag, "KaY not started: no usable EAP keying material");
+        rd_event(supplicant.tag, "MKA", supplicant.event_target, "開始失敗",
+                 "EAP セッションから CAK/CKN を導出できない（値は出力しない）");
+        return;
+    }
+    rd_eap_session_label(&supplicant.session_id, label, sizeof(label));
+    rd_log(supplicant.tag, "KaY started (standard MKA, CAK/CKN from EAP session %s)", label);
     rd_event(supplicant.tag, "MKA", supplicant.event_target, "開始",
-             "自端末の最終 EAP 成功の後に KaY を起動（事前共有 CAK/CKN。値は出力しない）");
+             "自端末の最終 EAP 成功の後に、EAP セッション %s の MSK から CAK/CKN を導出", label);
 }
 
 /**
@@ -766,9 +762,30 @@ static void remove_wpa_interface(struct wpa_supplicant **wpa_s)
 }
 
 /**
- * @brief 認証と KaY を止める（メニュー 3・4・0、認証タイムアウト、シグナル）。
- * @details DISCONNECT_LOGOFF なら先に EAPOL-Logoff を送る。KaY を止めると
- *          wpa_supplicant が MACsec インターフェースを撤去する。
+ * @brief KaY を止める。
+ * @details wpa_supplicant が CAK・ICK・KEK・SAK を消去し、SA と MACsec インターフェースを
+ *          撤去する。
+ */
+static void stop_kay(void)
+{
+    char macsec_ifname[IFNAMSIZ];
+
+    if (supplicant.kay == NULL)
+    {
+        return;
+    }
+    remove_wpa_interface(&supplicant.kay);
+    supplicant.session_id.length = 0;
+    os_memset(&supplicant.last_reported_sa, 0, sizeof(supplicant.last_reported_sa));
+    rd_log(supplicant.tag, "KaY stopped; macsec interface %s",
+           find_kay_macsec_interface(macsec_ifname, sizeof(macsec_ifname)) ? "still present"
+                                                                           : "removed");
+}
+
+/**
+ * @brief 認証と KaY を止める（メニュー 3・4・0、認証タイムアウト、MKA の失効、シグナル）。
+ * @details DISCONNECT_LOGOFF なら先に EAPOL-Logoff を送る。EAP セッションの鍵素材は、
+ *          インターフェースの削除のときに wpa_supplicant が消去する。
  * @param[in] mode   切断の方法。
  * @param[in] reason 事象ログに出す切断の理由。
  */
@@ -776,8 +793,8 @@ static void disconnect_access_port(enum disconnect_mode mode, const char *reason
 {
     const bool send_logoff = mode == DISCONNECT_LOGOFF;
     const struct rd_mka_status sa = collect_mka_status();
-    char macsec_ifname[IFNAMSIZ];
 
+    supplicant.is_automatic_retry = false;
     if (supplicant.auth == NULL && supplicant.kay == NULL)
     {
         rd_log(supplicant.tag, "disconnect: not connected");
@@ -789,13 +806,7 @@ static void disconnect_access_port(enum disconnect_mode mode, const char *reason
         eapol_sm_notify_logoff(supplicant.auth->eapol, true);
         rd_log(supplicant.tag, "disconnect: EAPOL-Logoff sent");
     }
-    if (supplicant.kay != NULL)
-    {
-        remove_wpa_interface(&supplicant.kay);
-        rd_log(supplicant.tag, "KaY stopped; macsec interface %s",
-               find_kay_macsec_interface(macsec_ifname, sizeof(macsec_ifname)) ? "still present"
-                                                                               : "removed");
-    }
+    stop_kay();
     remove_wpa_interface(&supplicant.auth);
     rd_log(supplicant.tag, "%s complete; authentication stopped",
            send_logoff ? "disconnect" : "stop");
@@ -803,8 +814,21 @@ static void disconnect_access_port(enum disconnect_mode mode, const char *reason
              send_logoff ? "EAPOL-Logoff送信" : "停止",
              "%s。直前の状態=%s、tx_sa=%u rx_sa=%u。KaY と MACsec IF を撤去", reason,
              supplicant.state, sa.tx_sa_enabled, sa.rx_sa_enabled);
-    os_memset(&supplicant.last_reported_sa, 0, sizeof(supplicant.last_reported_sa));
     update_connection_state();
+}
+
+/**
+ * @brief 今の接続を捨て、自動で認証からやり直す（EAPOL-Logoff は送らない）。
+ * @details 利用者が切断するまで続けるので、Switch や RADIUS の停止が長引いても、戻れば復帰
+ *          する。
+ * @param[in] reason 事象ログに出す理由。
+ */
+static void restart_authentication(const char *reason)
+{
+    rd_log(supplicant.tag, "re-authenticating: %s", reason);
+    disconnect_access_port(DISCONNECT_STOP, reason);
+    connect_access_port();
+    supplicant.is_automatic_retry = true;
 }
 
 /**
@@ -975,6 +999,8 @@ static void handle_eap_status(const char *text)
 static void handle_eap_failure(void)
 {
     supplicant.eap_success_seen = false;
+    supplicant.has_new_eap_session = false;
+    supplicant.has_reauth_failed = supplicant.kay != NULL;
     supplicant.eap_failures++;
     rd_log(supplicant.tag, "EAP failure event");
     if (supplicant.eap_failure_reason[0] == '\0' && supplicant.server_cert == SERVER_CERT_VERIFIED)
@@ -1024,6 +1050,7 @@ static void on_wpa_message(void *ctx, int level, enum wpa_msg_type type, const c
     else if (starts_with(text, EVENT_EAP_SUCCESS))
     {
         supplicant.eap_success_seen = true;
+        supplicant.has_new_eap_session = true;
         rd_log(supplicant.tag, "EAP success event");
         /* この時点では「未到達」と「失敗」を区別せず「未確認」とする。 */
         rd_event(supplicant.tag, "EAP-TLS", supplicant.event_target, "成功",
@@ -1056,6 +1083,7 @@ static void on_wpa_message(void *ctx, int level, enum wpa_msg_type type, const c
 
 /**
  * @brief auth_timeout 内に EAP が成功しなかったことを記録し、認証を止める。
+ * @details MKA の失効による自動の再認証なら、止めずにもう一度始める。
  */
 static void stop_on_auth_timeout(void)
 {
@@ -1081,23 +1109,35 @@ static void stop_on_auth_timeout(void)
              supplicant.auth_timeout_s, supplicant.eap_starts, supplicant.eap_failures,
              server_cert_label(supplicant.server_cert),
              wpa_supplicant_state_txt(supplicant.auth->wpa_state), last_reason);
+    if (supplicant.is_automatic_retry)
+    {
+        restart_authentication("自動の再認証のタイムアウト");
+        return;
+    }
     disconnect_access_port(DISCONNECT_STOP, "認証タイムアウト");
 }
 
 /**
- * @brief 認証中の進行を確かめる。最終 EAP 成功なら KaY を起動し、期限切れなら止める。
- * @pre supplicant.auth != NULL かつ supplicant.kay == NULL。
+ * @brief 認証の進行を確かめる。最終 EAP 成功なら KaY を起動し、期限切れなら止める。
+ * @details KaY の動作中に再認証が成功したときも、古い KaY を鍵ごと捨てて新しいセッションで
+ *          起動する。再認証の途中は、結果が出るまで古い KaY を使い続ける。
+ * @pre supplicant.auth != NULL。
  */
 static void check_authentication_progress(void)
 {
-    if (is_port_authorized())
+    if (supplicant.has_new_eap_session && is_port_authorized())
     {
         /* 自端末の最終 EAP 成功: MKA を開始する。 */
         rd_log(supplicant.tag,
                "final EAP success confirmed (EAP-Success, COMPLETED); starting KaY");
         rd_event(supplicant.tag, "ポート認可（端末側）", supplicant.event_target, "Authorized",
                  "EAP-Success と EAPOL 状態機械の COMPLETED を確認");
+        stop_kay();
         start_kay();
+        return;
+    }
+    if (supplicant.kay != NULL || is_port_authorized())
+    {
         return;
     }
 
@@ -1111,6 +1151,58 @@ static void check_authentication_progress(void)
 }
 
 /**
+ * @brief 最終 EAP 成功を受けて MKA を始めた後かを判定する。
+ * @retval true KaY が動いている、または起動に失敗したまま認可されている。
+ */
+static bool is_mka_session_open(void)
+{
+    return supplicant.kay != NULL || (is_port_authorized() && !supplicant.has_new_eap_session);
+}
+
+/**
+ * @brief MKA の参加者を作り、失効した、または成立しないセッションを終える。
+ * @details EAP 由来の CAK では、対向を失った KaY は同じ鍵のまま復帰しない（Key Server の
+ *          hostapd も同じ）。古い鍵を使い続けず、認証からやり直す。
+ */
+static void check_mka_session(void)
+{
+    const struct rd_mka_status sa = collect_mka_status();
+    struct os_reltime now;
+
+    if (supplicant.has_reauth_failed)
+    {
+        restart_authentication("再認証の失敗");
+        return;
+    }
+    if (supplicant.kay != NULL && !supplicant.is_mka_actor_requested)
+    {
+        create_mka_actor();
+    }
+    os_get_reltime(&now);
+    if (sa.tx_sa_enabled > 0 && sa.rx_sa_enabled > 0)
+    {
+        supplicant.has_established_mka = true;
+        supplicant.is_automatic_retry = false;
+        supplicant.mka_ready_time = now;
+        return;
+    }
+    if (supplicant.has_established_mka && sa.live_peers == 0)
+    {
+        restart_authentication("MKA の失効");
+    }
+    else if (os_reltime_expired(&now, &supplicant.mka_ready_time, MKA_SESSION_TIMEOUT_S))
+    {
+        rd_event(supplicant.tag, "MKA", supplicant.event_target, "タイムアウト",
+                 "%d 秒、送受信 SA が成立しない。観測: live=%u potential=%u tx_sa=%u rx_sa=%u、"
+                 "OSS ログ（このプロセス全体）の ICV 不一致 %d 件。認証からやり直す",
+                 MKA_SESSION_TIMEOUT_S, sa.live_peers, sa.potential_peers, sa.tx_sa_enabled,
+                 sa.rx_sa_enabled,
+                 count_lines_containing(supplicant.oss_log_path, OSS_LOG_ICV_MISMATCH));
+        restart_authentication("MKA が成立しない");
+    }
+}
+
+/**
  * @brief 周期処理（TICK_INTERVAL_US ごと）。eloop のタイムアウトとして自身を再登録する。
  * @param[in] eloop_ctx 使わない。
  * @param[in] user_ctx  使わない。
@@ -1119,9 +1211,13 @@ static void on_periodic_tick(void *eloop_ctx, void *user_ctx)
 {
     (void)eloop_ctx;
     (void)user_ctx;
-    if (supplicant.auth != NULL && supplicant.kay == NULL)
+    if (supplicant.auth != NULL)
     {
         check_authentication_progress();
+    }
+    if (supplicant.auth != NULL && is_mka_session_open())
+    {
+        check_mka_session();
     }
     if (supplicant.kay != NULL)
     {

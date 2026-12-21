@@ -8,8 +8,13 @@
  *          src/switch/Makefile を参照）。アクセスポートごとに hostapd のインターフェースを
  *          2 つ使い、このプロセスの eloop で動かす。
  *          - 認証用: wired ドライバ。802.1X Authenticator / RADIUS NAS。常に動く。
- *          - KaY 用: macsec_linux ドライバ。事前共有 CAK/CKN による標準 MKA。端末を認可した
- *                    後にだけ動かす。SAK の生成・配布は hostapd、暗号化と復号はカーネル。
+ *          - KaY 用: macsec_linux ドライバ。標準 MKA。端末を認可した後にだけ動かす。SAK の
+ *                    生成・配布は hostapd、暗号化と復号はカーネル。
+ *
+ *          CAK/CKN は、端末の EAP-TLS セッションの MSK と EAP Session-Id から hostapd が
+ *          導出する（ieee802_1x_notify_create_actor_hapd）。本ファイルは鍵の値を読まず、
+ *          どのセッションから導出するかだけを決める。EAP セッションが変われば KaY を作り
+ *          直し、MKA が失効したセッションの認可は取り消す（再認証が必要になる）。
  *
  *          MACsec はポートごとに Switch で終端する。ブリッジには MACsec 仮想 NIC
  *          （macsec-a、macsec-b）だけを入れ、物理 NIC は入れない。物理 NIC の入口では、
@@ -49,16 +54,19 @@
 #include "drivers/driver.h"
 #include "ap/hostapd.h"
 #include "ap/ap_config.h"
+#include "ap/ieee802_1x.h"
 #include "ap/sta_info.h"
 #include "ap/wpa_auth_kay.h"
 #include "eapol_auth/eapol_auth_sm.h"
 #include "eapol_auth/eapol_auth_sm_i.h"
 #include "config_file.h"
 #include "eap_register.h"
+#include "eap_server/eap.h"
 #include "eap_server/eap_methods.h"
 
 #include "macsec_link.h"
 #include "rd_common.h"
+#include "rd_eap_session.h"
 #include "rd_mka_status.h"
 
 /*============================================================================
@@ -89,14 +97,12 @@
 #define DEFAULT_MKA_PRIORITY 16
 #define MAX_MKA_PRIORITY 254
 
-/** CAK/CKN の 16 進文字数の範囲。CAK は 128 または 256 bit、CKN は 1〜32 バイト。 */
-#define CAK_HEX_LENGTH_128 32
-#define CAK_HEX_LENGTH_256 64
-#define CKN_HEX_MIN_LENGTH 2
-#define CKN_HEX_MAX_LENGTH 64
-
-/** CAK/CKN の文字列を置くバッファの大きさ（バイト）。 */
-#define MKA_KEY_BUFFER_SIZE 128
+/**
+ * セッションの MKA が成立しない（一度も成立しない）ときに、セッションを終えるまでの秒数。
+ * EAP 由来の CAK では、hostapd の KaY は対向がいないと約 6 秒で参加者を消し、応答がないと
+ * 5 回（約 10 秒）で MKPDU の送信をやめる。それより長く待っても成立しない。
+ */
+#define MKA_SESSION_TIMEOUT_S 12
 
 /** 事象ログ・通常ログのタグ。 */
 #define LOG_TAG "switch"
@@ -135,12 +141,18 @@ struct access_port
     const char *label;                       /**< a / b。秘密のディレクトリ名に使う */
     struct hostapd_iface *auth_iface;        /**< 認証用の hostapd インターフェース */
     struct hostapd_iface *kay_iface;         /**< KaY 用。動いていなければ NULL */
-    unsigned int authorized_stations;        /**< このポートで認可済みの端末数 */
     struct forwarding_conditions conditions; /**< 直近に読んだ、転送を許す条件 */
     bool is_forwarding; /**< nftables の set に入っている（転送を許可している） */
-    bool kay_start_failed; /**< KaY の起動に失敗した。次の認可まで再試行しない */
-    bool is_key_server;    /**< Switch がこのリンクの Key Server（記録用） */
+    bool kay_start_failed; /**< KaY の起動に失敗した。このセッションでは再試行しない */
+    bool is_key_server;   /**< Switch がこのリンクの Key Server（記録用） */
     long carrier_changes; /**< 直近に読んだリンクの変化回数 */
+
+    /* 認可した EAP セッション。MKA の CAK/CKN はこのセッションからだけ導出する。 */
+    u8 station_addr[ETH_ALEN]; /**< 認可した端末の MAC。station_authorized のとき有効 */
+    struct rd_eap_session_id session_id; /**< KaY を起動したセッションの EAP Session-Id */
+    struct os_reltime session_start_time; /**< KaY を起動した（起動に失敗した）時刻 */
+    bool has_established_mka; /**< このセッションで MKA と SA が成立した */
+    bool has_unused_stations; /**< 認可した端末のほかに、使わない端末が認証を通っている */
 
     /* 事象ログ（rd_event）用: 直近の契機と、今回の認証での RADIUS 要求の集計。 */
     char close_trigger[160]; /**< 次に認可を解除したときに記録する契機 */
@@ -156,8 +168,7 @@ struct switch_state
     struct access_port ports[PORT_COUNT];
     const char *bridge;
     const char *template_dir;
-    const char *mka_bundle; /**< ポートごとの CAK/CKN を置いたディレクトリ */
-    int mka_priority;       /**< MKA の Key Server の優先度 */
+    int mka_priority; /**< MKA の Key Server の優先度 */
     struct nft_ctx *nft;
     int lease_s;
     struct hapd_interfaces interfaces;
@@ -600,24 +611,49 @@ static void schedule_monitor_now(void)
 }
 
 /**
- * @brief 端末の EAP 認証が成功した状態にあるかを、hostapd の状態機械から読む。
+ * @brief 認可した端末の、認証用インターフェースの情報を探す。
  * @param[in] port ポート。
  * @param[in] addr 端末の MAC アドレス。
- * @retval true Authenticator PAE が AUTHENTICATED。
+ * @return 端末の情報。Authenticator PAE が AUTHENTICATED でなければ（再認証中を含む）NULL。
  */
-static bool is_station_authenticated(const struct access_port *port, const u8 *addr)
+static struct sta_info *find_authenticated_station(const struct access_port *port, const u8 *addr)
 {
-    const struct sta_info *sta = ap_get_sta(port->auth_iface->bss[0], addr);
+    struct sta_info *sta = ap_get_sta(port->auth_iface->bss[0], addr);
 
-    return sta != NULL && sta->eapol_sm != NULL &&
-           sta->eapol_sm->auth_pae_state == AUTH_PAE_AUTHENTICATED;
+    if (sta == NULL || sta->eapol_sm == NULL ||
+        sta->eapol_sm->auth_pae_state != AUTH_PAE_AUTHENTICATED)
+    {
+        return NULL;
+    }
+    return sta;
+}
+
+/**
+ * @brief 認可した端末の認可が解除されたことを記録し、その場で転送を止める。
+ * @details KaY の停止（鍵の消去）は、監視を予約して hostapd のコールバックの外で行う。
+ * @param[in,out] port ポート。
+ */
+static void handle_authorization_removed(struct access_port *port)
+{
+    char target[64];
+
+    port->conditions.station_authorized = false;
+    port->conditions.eap_authenticated = false;
+    update_forwarding(port);
+    rd_log(LOG_TAG, "port %s unauthorized (station " MACSTR ")", port->ifname,
+           MAC2STR(port->station_addr));
+    os_snprintf(port->station_mac, sizeof(port->station_mac), MACSTR, MAC2STR(port->station_addr));
+    rd_event(
+        LOG_TAG, "ポート認可", format_port_target(port, target, sizeof(target)), "解除", "契機=%s",
+        port->close_trigger[0] != '\0' ? port->close_trigger : "不明（直前に hostapd の事象なし）");
+    schedule_monitor_now();
 }
 
 /**
  * @brief 端末の認可・認可解除を受ける（hostapd の sta_authorized_cb）。
- * @details ポートは、認可済みの端末が 1 台以上なら認可、0 台になったら認可解除とする。
- *          認可だけでは転送を許さない（MKA と SA の成立を監視が確かめる）。認可解除では
- *          その場で転送を止め、KaY の停止を予約する。
+ * @details ポートを使えるのは、先に認可された 1 台だけ。その端末の EAP セッションに MKA を
+ *          結び付けるため、ほかの端末が認証を通っても認可を引き継がせない。認可だけでは
+ *          転送を許さない（MKA と SA の成立を監視が確かめる）。
  * @param[in] ctx          対象のポート（struct access_port）。
  * @param[in] addr         端末の MAC アドレス。
  * @param[in] authorized   0 以外なら認可、0 なら認可解除。
@@ -628,41 +664,33 @@ static void on_station_authorized(void *ctx, const u8 *addr, int authorized, con
                                   const u8 *ip)
 {
     struct access_port *port = ctx;
+    const bool is_port_in_use = port->conditions.station_authorized;
+    const bool is_port_station = os_memcmp(port->station_addr, addr, ETH_ALEN) == 0;
     char target[64];
 
     (void)p2p_dev_addr;
     (void)ip;
     if (!authorized)
     {
-        if (port->authorized_stations > 0)
+        if (is_port_in_use && is_port_station)
         {
-            port->authorized_stations--;
+            handle_authorization_removed(port);
         }
-        if (port->authorized_stations == 0 && port->conditions.station_authorized)
+        return;
+    }
+    if (is_port_in_use)
+    {
+        if (!is_port_station)
         {
-            port->conditions.station_authorized = false;
-            port->conditions.eap_authenticated = false;
-            update_forwarding(port);
-            rd_log(LOG_TAG, "port %s unauthorized (station " MACSTR ")", port->ifname,
-                   MAC2STR(addr));
-            os_snprintf(port->station_mac, sizeof(port->station_mac), MACSTR, MAC2STR(addr));
-            rd_event(LOG_TAG, "ポート認可", format_port_target(port, target, sizeof(target)),
-                     "解除", "契機=%s",
-                     port->close_trigger[0] != '\0' ? port->close_trigger
-                                                    : "不明（直前に hostapd の事象なし）");
-            schedule_monitor_now();
+            port->has_unused_stations = true;
+            rd_log(LOG_TAG, "port %s already in use: station " MACSTR " is not served",
+                   port->ifname, MAC2STR(addr));
         }
         return;
     }
 
-    port->authorized_stations++;
-    port->conditions.eap_authenticated = is_station_authenticated(port, addr);
-    if (port->conditions.station_authorized)
-    {
-        return;
-    }
+    os_memcpy(port->station_addr, addr, ETH_ALEN);
     port->conditions.station_authorized = true;
-    port->kay_start_failed = false;
     rd_log(LOG_TAG, "port %s authorized (station " MACSTR ")", port->ifname, MAC2STR(addr));
     os_snprintf(port->station_mac, sizeof(port->station_mac), MACSTR, MAC2STR(addr));
     /* 認可の通知は 802.1X の認証成功（Access-Accept）でだけ来る。 */
@@ -946,7 +974,7 @@ static int init_interface_driver(struct hostapd_iface *iface)
 
 /**
  * @brief テンプレートから hostapd の設定を作り、hostapd のインターフェースを作る。
- * @details 設定は秘密（RADIUS 共有秘密、CAK）を含むので、memfd に置いてパスで渡し、
+ * @details 設定は秘密（RADIUS 共有秘密）を含みうるので、memfd に置いてパスで渡し、
  *          ディスクには書かない。展開した文字列は渡した後に消去する。
  * @param[in] template_name テンプレートのファイル名（template_dir の下）。
  * @param[in] vars          置換変数。
@@ -1023,70 +1051,9 @@ static struct hostapd_iface *create_auth_interface(struct access_port *port,
  *===========================================================================*/
 
 /**
- * @brief ポートの事前共有 CAK/CKN を読み、形式を確かめる。値はログに出さない。
- * @details hostapd の設定の解析は、形式が誤った CAK をログに出すので、渡す前に確かめる。
- * @param[in]  port 対象のポート。
- * @param[out] cak  CAK（16 進文字列）。容量は MKA_KEY_BUFFER_SIZE。
- * @param[out] ckn  CKN（16 進文字列）。容量は MKA_KEY_BUFFER_SIZE。
- * @retval 0  成功。呼び出し側が使用後に消去する。
- * @retval -1 読めない、または形式が誤っている（cak と ckn は消去済み）。
- */
-static int read_mka_keys(const struct access_port *port, char *cak, char *ckn)
-{
-    char path[512];
-    bool is_valid = false;
-
-    os_snprintf(path, sizeof(path), "%s/%s/mka.cak", lab_switch.mka_bundle, port->label);
-    if (rd_read_secret_file(path, cak, MKA_KEY_BUFFER_SIZE) >= 0)
-    {
-        is_valid = rd_is_hex_string(cak, CAK_HEX_LENGTH_128, CAK_HEX_LENGTH_128) ||
-                   rd_is_hex_string(cak, CAK_HEX_LENGTH_256, CAK_HEX_LENGTH_256);
-    }
-    if (is_valid)
-    {
-        os_snprintf(path, sizeof(path), "%s/%s/mka.ckn", lab_switch.mka_bundle, port->label);
-        is_valid = rd_read_secret_file(path, ckn, MKA_KEY_BUFFER_SIZE) >= 0 &&
-                   rd_is_hex_string(ckn, CKN_HEX_MIN_LENGTH, CKN_HEX_MAX_LENGTH) &&
-                   os_strlen(ckn) % 2 == 0;
-    }
-    if (!is_valid)
-    {
-        rd_secure_wipe(cak, MKA_KEY_BUFFER_SIZE);
-        rd_secure_wipe(ckn, MKA_KEY_BUFFER_SIZE);
-        rd_log(LOG_TAG, "invalid CAK/CKN file: %s", path);
-        return -1;
-    }
-    return 0;
-}
-
-/**
- * @brief 両ポートの CAK/CKN が使え、互いに異なることを確かめる（起動時）。
- * @retval 0  問題なし。
- * @retval -1 読めない、形式の誤り、または CAK か CKN が両ポートで同じ。
- */
-static int check_mka_keys(void)
-{
-    char cak[PORT_COUNT][MKA_KEY_BUFFER_SIZE] = {{0}};
-    char ckn[PORT_COUNT][MKA_KEY_BUFFER_SIZE] = {{0}};
-    int result = 0;
-
-    for (size_t i = 0; i < PORT_COUNT && result == 0; i++)
-    {
-        result = read_mka_keys(&lab_switch.ports[i], cak[i], ckn[i]);
-    }
-    if (result == 0 && (os_strcasecmp(cak[0], cak[1]) == 0 || os_strcasecmp(ckn[0], ckn[1]) == 0))
-    {
-        rd_log(LOG_TAG, "ports A and B must use different CAK and CKN");
-        result = -1;
-    }
-    rd_secure_wipe(cak, sizeof(cak));
-    rd_secure_wipe(ckn, sizeof(ckn));
-    return result;
-}
-
-/**
  * @brief KaY を止め、その hostapd インターフェースを解放する。
- * @details SA はドライバが削除する。MACsec 仮想 NIC は残る（rd-switch が作ったもの）。
+ * @details KaY が持つ CAK・ICK・KEK・SAK は hostapd が消去し、SA はドライバが
+ *          削除する。MACsec 仮想 NIC は残る（rd-switch が作ったもの）。
  * @param[in,out] port 対象のポート。KaY が動いていなければ何もしない。
  */
 static void stop_kay(struct access_port *port)
@@ -1099,58 +1066,103 @@ static void stop_kay(struct access_port *port)
     hostapd_interface_deinit_free(port->kay_iface);
     port->kay_iface = NULL;
     port->is_key_server = false;
+    port->session_id.length = 0;
     rd_log(LOG_TAG, "port %s KaY stopped", port->ifname);
 }
 
 /**
- * @brief 事前共有 CAK/CKN で、ポートの KaY（MKA）を起動する。
- * @details 端末を認可した後にだけ呼ぶ。hostapd は端末の接続を契機に MKA を作るが、KaY 用の
- *          インターフェースは端末を扱わないので、MKA の作成を直接呼ぶ。
+ * @brief 認可した端末の EAP セッションから、RADIUS が配送した鍵素材の形式を確かめる。
+ * @details RFC 7268 2.2 に従い、要求した EAP-Key-Name がない Access-Accept は拒否と同じに
+ *          扱う。鍵の値は読まない（有無と長さだけを見る）。
+ * @param[in]  sta        認証を通った端末。
+ * @param[out] session_id EAP Session-Id。
+ * @retval true  EAP-TLS の Session-Id と、64 バイトの MSK がある。
+ * @retval false どちらかがない、または長さ・形式が違う。
+ */
+static bool read_session_keying(const struct sta_info *sta, struct rd_eap_session_id *session_id)
+{
+    size_t id_length = 0;
+    const u8 *id = ieee802_1x_get_session_id(sta->eapol_sm, &id_length);
+    const struct eap_eapol_interface *eap_if = sta->eapol_sm->eap_if;
+
+    return rd_eap_session_id_set(session_id, id, id_length) && eap_if->eapKeyAvailable &&
+           eap_if->eapKeyData != NULL && eap_if->eapKeyDataLen == RD_EAP_MSK_LENGTH;
+}
+
+/**
+ * @brief 端末の EAP セッションから CAK/CKN を導出し、ポートの KaY（MKA）を起動する。
+ * @details 鍵の取り出し、IEEE 802.1X の鍵導出、参加者の作成は hostapd の関数が行い、鍵の
+ *          値は本ファイルに渡らない。認証用インターフェースでは KaY を持たないので、
+ *          端末（sta）を KaY 用のインターフェースの KaY に結び付ける。
  * @param[in,out] port 対象のポート。
+ * @param[in]     sta  認可した端末（認証用インターフェースのもの）。
  * @pre port->kay_iface == NULL。
  * @retval 0  成功。
  * @retval -1 失敗（KaY は動いていない）。
  */
-static int start_kay(struct access_port *port)
+static int start_kay(struct access_port *port, struct sta_info *sta)
 {
-    char cak[MKA_KEY_BUFFER_SIZE] = "";
-    char ckn[MKA_KEY_BUFFER_SIZE] = "";
     char priority[16];
     const struct rd_template_var vars[] = {
         {"PORT", port->ifname},
         {"MKA_PRIORITY", priority},
-        {"MKA_CAK", cak},
-        {"MKA_CKN", ckn},
     };
 
-    if (read_mka_keys(port, cak, ckn) < 0)
-    {
-        return -1;
-    }
     os_snprintf(priority, sizeof(priority), "%d", lab_switch.mka_priority);
     port->kay_iface = create_hostapd_interface("kay.conf", vars, ARRAY_SIZE(vars));
-    rd_secure_wipe(cak, sizeof(cak));
-    rd_secure_wipe(ckn, sizeof(ckn));
     if (port->kay_iface == NULL)
     {
         return -1;
     }
 
     struct hostapd_data *hapd = port->kay_iface->bss[0];
-    const bool is_started = init_interface_driver(port->kay_iface) == 0 &&
-                            hostapd_setup_interface(port->kay_iface) == 0 &&
-                            ieee802_1x_create_preshared_mka_hapd(hapd, NULL) != NULL;
 
-    /* KaY は CAK を複製して持つので、設定に残った値は要らない。 */
-    rd_secure_wipe(hapd->conf->mka_cak, sizeof(hapd->conf->mka_cak));
-    if (!is_started)
+    if (init_interface_driver(port->kay_iface) != 0 ||
+        hostapd_setup_interface(port->kay_iface) != 0 ||
+        ieee802_1x_alloc_kay_sm_hapd(hapd, sta) != 0 ||
+        ieee802_1x_notify_create_actor_hapd(hapd, sta) == NULL)
     {
         stop_kay(port);
         return -1;
     }
-    rd_log(LOG_TAG, "port %s KaY started (pre-shared CKN, key server priority %d)", port->ifname,
-           lab_switch.mka_priority);
     return 0;
+}
+
+/**
+ * @brief 認可した端末の現在の EAP セッションで、KaY を起動する。
+ * @details 鍵素材が使えない、または KaY を起動できなければ、EAP の条件を不成立にして転送を
+ *          止めたままにする（事前共有鍵などへの切り替えはしない）。
+ * @param[in,out] port 対象のポート。KaY は止まっていること。
+ * @param[in]     sta  認可した端末。
+ */
+static void start_session(struct access_port *port, struct sta_info *sta)
+{
+    struct rd_eap_session_id session_id;
+    const bool has_keying = read_session_keying(sta, &session_id);
+    char target[64];
+    char label[RD_EAP_SESSION_LABEL_SIZE];
+
+    os_get_reltime(&port->session_start_time);
+    port->has_established_mka = false;
+    port->conditions.eap_authenticated = false;
+    port->kay_start_failed = !has_keying || start_kay(port, sta) < 0;
+    format_port_target(port, target, sizeof(target));
+    if (port->kay_start_failed)
+    {
+        rd_log(LOG_TAG, "port %s KaY not started (%s): forwarding stays blocked", port->ifname,
+               has_keying ? "KaY setup failed" : "missing or invalid EAP keying attributes");
+        rd_event(LOG_TAG, "MKA", target, "開始失敗", "%s。転送は遮断のまま",
+                 has_keying
+                     ? "KaY を起動できない（hostapd のログを確認）"
+                     : "Access-Accept の EAP-Key-Name か MS-MPPE の鍵がない、または長さが不正");
+        return;
+    }
+    port->session_id = session_id;
+    port->conditions.eap_authenticated = true;
+    rd_eap_session_label(&session_id, label, sizeof(label));
+    rd_log(LOG_TAG, "port %s KaY started (CAK/CKN from EAP session %s, key server priority %d)",
+           port->ifname, label, lab_switch.mka_priority);
+    rd_event(LOG_TAG, "MKA", target, "開始", "EAP セッション %s の MSK から CAK/CKN を導出", label);
 }
 
 /**
@@ -1178,16 +1190,89 @@ static bool detect_link_loss(struct access_port *port, bool *link_up)
 }
 
 /**
- * @brief リンク断のあったポートの端末の認可を取り消す。再び通信するには再認証が必要になる。
+ * @brief ポートの端末の認可を取り消す。再び通信するには再認証が必要になる。
+ * @param[in,out] port    対象のポート。
+ * @param[in]     trigger 契機（事象ログ用）。
+ */
+static void revoke_authorization(struct access_port *port, const char *trigger)
+{
+    os_strlcpy(port->close_trigger, trigger, sizeof(port->close_trigger));
+    port->has_unused_stations = false;
+    hostapd_free_stas(port->auth_iface->bss[0]);
+}
+
+/**
+ * @brief 認可した端末の EAP セッションに KaY を合わせる。
+ * @details 再認証が終わって EAP Session-Id が変わっていれば、古い KaY を鍵ごと捨てて新しい
+ *          セッションで作り直す。再認証の途中は、結果が出るまで古い KaY を使い続ける。
  * @param[in,out] port 対象のポート。
  */
-static void revoke_authorization(struct access_port *port)
+static void synchronize_kay_with_session(struct access_port *port)
 {
-    port->conditions.link_up = false;
-    update_forwarding(port);
-    os_strlcpy(port->close_trigger, "物理リンクの断", sizeof(port->close_trigger));
-    rd_log(LOG_TAG, "port %s link lost: revoking authorization", port->ifname);
-    hostapd_free_stas(port->auth_iface->bss[0]);
+    struct sta_info *sta = find_authenticated_station(port, port->station_addr);
+    size_t id_length = 0;
+
+    if (!port->conditions.station_authorized)
+    {
+        stop_kay(port);
+        port->kay_start_failed = false;
+        return;
+    }
+    if (sta == NULL)
+    {
+        return;
+    }
+
+    const u8 *id = ieee802_1x_get_session_id(sta->eapol_sm, &id_length);
+
+    if (port->kay_iface != NULL && rd_eap_session_id_equals(&port->session_id, id, id_length))
+    {
+        return;
+    }
+    if (port->kay_iface == NULL && port->kay_start_failed)
+    {
+        return;
+    }
+    if (port->kay_iface != NULL)
+    {
+        rd_log(LOG_TAG, "port %s re-authenticated: replacing MKA keys", port->ifname);
+        /* 古い鍵の SA を消す前に、転送を止める。 */
+        port->conditions.eap_authenticated = false;
+        update_forwarding(port);
+        stop_kay(port);
+    }
+    start_session(port, sta);
+}
+
+/**
+ * @brief MKA が失効した、または成立しないセッションを終える。
+ * @details EAP 由来の CAK では、hostapd の KaY（Key Server）は対向を失うと同じ参加者のまま
+ *          復帰しない。認可を取り消し、新しい EAP セッションで鍵を作り直させる。再認証が
+ *          進んでいる間は、その結果を待つ。
+ * @param[in,out] port 対象のポート。
+ */
+static void end_failed_session(struct access_port *port)
+{
+    const bool is_mka_ready = port->conditions.mka_established && port->conditions.sa_enabled;
+    struct os_reltime now;
+
+    if (!port->conditions.station_authorized ||
+        find_authenticated_station(port, port->station_addr) == NULL)
+    {
+        return;
+    }
+    if (is_mka_ready)
+    {
+        port->has_established_mka = true;
+        return;
+    }
+    os_get_reltime(&now);
+    if ((port->has_established_mka && !port->conditions.mka_established) ||
+        os_reltime_expired(&now, &port->session_start_time, MKA_SESSION_TIMEOUT_S))
+    {
+        rd_log(LOG_TAG, "port %s MKA session ended: revoking authorization", port->ifname);
+        revoke_authorization(port, port->has_established_mka ? "MKA の失効" : "MKA が成立しない");
+    }
 }
 
 /**
@@ -1230,25 +1315,22 @@ static void monitor_port(struct access_port *port)
 
     if (detect_link_loss(port, &link_up) && port->auth_iface->bss[0]->sta_list != NULL)
     {
-        revoke_authorization(port);
+        port->conditions.link_up = false;
+        update_forwarding(port);
+        rd_log(LOG_TAG, "port %s link lost: revoking authorization", port->ifname);
+        revoke_authorization(port, "物理リンクの断");
     }
     port->conditions.link_up = link_up;
 
-    if (!port->conditions.station_authorized)
+    if (!port->conditions.station_authorized && port->has_unused_stations)
     {
-        stop_kay(port);
+        /* 使っていた端末がいなくなった。残りの端末は、認証からやり直して初めて使える。 */
+        revoke_authorization(port, "ポートの端末の交代");
     }
-    else if (port->kay_iface == NULL && !port->kay_start_failed && start_kay(port) < 0)
-    {
-        char target[64];
-
-        port->kay_start_failed = true;
-        rd_log(LOG_TAG, "port %s KaY failed to start: forwarding stays blocked", port->ifname);
-        rd_event(LOG_TAG, "MKA", format_port_target(port, target, sizeof(target)), "開始失敗",
-                 "CAK/CKN のファイルか hostapd のログを確認。転送は遮断のまま");
-    }
+    synchronize_kay_with_session(port);
     update_mka_conditions(port);
     update_forwarding(port);
+    end_failed_session(port);
 }
 
 /**
@@ -1377,7 +1459,6 @@ static int load_settings(int argc, char *argv[], const char **log_dir)
     {
         lab_switch.lease_s = MIN_LEASE_S;
     }
-    lab_switch.mka_bundle = rd_config_get_path("mka_bundle", NULL);
     lab_switch.mka_priority = rd_config_get_int("mka_priority", DEFAULT_MKA_PRIORITY);
     if (lab_switch.mka_priority < 0 || lab_switch.mka_priority > MAX_MKA_PRIORITY)
     {
@@ -1581,7 +1662,7 @@ int main(int argc, char *argv[])
     {
         return 1;
     }
-    if (check_network_topology() < 0 || check_mka_keys() < 0)
+    if (check_network_topology() < 0)
     {
         return 1;
     }

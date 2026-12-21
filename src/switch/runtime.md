@@ -10,4 +10,4 @@
 - 確認: `sudo nft list tables` が動くこと、`sudo modprobe -a macsec bridge`
 - NIC は3つ: A 側アクセス NIC（`port_a`）、B 側アクセス NIC（`port_b`）、RADIUS への NIC（`radius_if`、`nas_addr` を OS で設定済み）。アクセス NIC には IP を付けず、NetworkManager / systemd-networkd の管理対象から外す。ブリッジにも入れない（rd-switch が MACsec 仮想 NIC だけをブリッジに入れる）。
 - rd-switch は nftables の `netdev rd_lab` と `bridge rd_lab` だけを作り直す。どちらも終了後に残り、平文と転送を遮断し続ける。他のテーブルが、アクセス NIC の入口で EAPOL・MKA・MACsec を落とさないこと。
-- 秘密は、RADIUS 共有秘密と、ポートごとの CAK・CKN（`a/`、`b/`）。Switch は端末間の通信の平文を扱うので、信頼できる機体に置く。
+- 秘密のファイルは RADIUS 共有秘密だけ。MKA の CAK・CKN は、認証のたびに RADIUS から届く MSK から導出し、メモリーだけに持つ。Switch は端末間の通信の平文を扱うので、信頼できる機体に置く。

@@ -8,7 +8,7 @@ access_if=enp1s0
 macsec_addr=198.18.30.12/24
 # RADIUS サーバー証明書の照合名（scripts/pki.sh の RADIUS_SERVER_NAME）。
 radius_server_name=radius.rd-lab.test
-# この端末用の秘密（client.pem、client.key、ca.pem、mka.cak、mka.ckn）。
+# この端末用の秘密（client.pem、client.key、ca.pem）。
 bundle=/etc/rd_lab/secrets/b
 log_dir=/var/log/rd_lab
 # template_dir は省略時、配布物の templates/。

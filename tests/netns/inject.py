@@ -6,6 +6,7 @@
 KIND（括弧内は試験仕様書 TC-SEC-014 の番号）:
   vlan0-macsec vlan10-macsec (F1)   vlan0-mka vlan10-mka (F2)   vlan0-ip vlan10-ip (F3)
   qinq-ip (F4)   ip-bcast ip-mcast ip6-mcast arp-bcast (F5)   eapol0 (F6)
+  eapol-start                       EAPOL-Start（端末の再認証を起こす）
   plain macsec                      タグなし（--src で送信元を偽るとき）
   pcap-mka pcap-macsec              --pcap の中で --from が送った最後の MKPDU / MACsec フレームを
                                     使う。--src があれば送信元 MAC と SCI の MAC を書き換える。
@@ -62,6 +63,7 @@ def build(kind, dst):
         "ip6-mcast": (mac("33:33:00:00:00:01"), ether(0x86DD) + b"\x60" + b"\0" * 39 + marker),
         "arp-bcast": (bcast, ether(0x0806) + marker),
         "eapol0": (dst, ether(0x888E) + struct.pack("!BBH", 2, 0, len(marker)) + marker),
+        "eapol-start": (dst, ether(0x888E) + struct.pack("!BBH", 2, 1, 0)),
         "plain": (dst, ether(0x88B5) + marker),
         "macsec": (dst, macsec),
     }

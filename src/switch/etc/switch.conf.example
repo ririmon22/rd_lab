@@ -14,10 +14,7 @@ nas_addr=192.0.2.2
 radius_addr=192.0.2.1
 radius_port=1812
 secret_file=/etc/rd_lab/secrets/switch/radius.secret
-# ポートごとの事前共有 CAK/CKN: a/mka.cak、a/mka.ckn、b/mka.cak、b/mka.ckn。
-# A と B には違う値を使う（同じなら起動しない）。
-mka_bundle=/etc/rd_lab/secrets/switch
-# MKA の Key Server の優先度（0〜254。小さいほうが Key Server になる。端末は 255）。
+# MKA の Key Server の優先度（0〜254。MKPDU に載せる値。端末は 255）。
 mka_priority=16
 # 開いたポートが更新なしで開いたままでいる秒数（異常終了時の fail-closed）。
 lease=10

@@ -4,17 +4,21 @@
 # 使う。実機の物理配線による試験や、商用 Switch の試験の代わりにはならない。
 #
 #   sudo [RD_DIST=<dir>] tests/netns-lab.sh [OUT_DIR]
-#   sudo [RD_DIST=<dir>] tests/netns-lab.sh --group basic|attack|fault OUT_DIR
+#   sudo [RD_DIST=<dir>] tests/netns-lab.sh --group basic|attack|fault|keys|keying|session OUT_DIR
 #       RD_DIST: rd-radius/、rd-switch/、rd-supplicant/ を含むディレクトリ
 #                （既定: build/dist。tar を別の場所に展開したものでもよい）
 #       OUT_DIR の既定: logs/netns-<時刻>
 #
-# 確認は互いに依存しない 3 つの組に分かれ、--group なしではすべてを同時に実行する。
+# 確認は互いに依存しない 6 つの組に分かれ、--group なしではすべてを同時に実行する。
 # 各組は専用の名前空間（rd-<組>-a、-b、-sw、-r）と秘密を作り、終了時に削除する。
 #   basic   SM-01〜SM-10  認証、MKA、SA、仮想 NIC、疎通、暗号化、遮断、平文の迂回、切断
-#   attack  SM-12、SM-13  SAK 更新の独立、不正・改変・再送、CAK 不一致
+#   attack  SM-12、SM-13  SAK 更新の独立、不正・改変・再送
 #   fault   SM-11、SM-14、SM-15  リンク断、端末の異常終了、Switch の異常終了と再起動
+#   keys    P2-01〜P2-04、P2-06〜P2-08、P2-12  EAP の MSK から導出した MKA 鍵と、その切り替え
+#   keying  P2-05  鍵素材の欠落・不正・不一致（SM-09）
+#   session P2-09〜P2-11  認証失敗、MKA の失効、2 台目の端末
 # SM-01〜SM-15 は docs/switch-terminated-macsec-instructions.md 5 章の番号に対応する。
+# P2 は docs/phase2-phase3-instructions.md 4 章の合格条件を分けたもの。
 #
 # rd-supplicant の端末メニューは、人が番号を入力するのと同じく FIFO を標準入力にして操作
 # する。判定と観測事実を OUT_DIR/results.md に書き出す。
@@ -24,7 +28,7 @@ export PYTHONDONTWRITEBYTECODE=1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 DIST=$(cd -- "${RD_DIST:-$root/build/dist}" && pwd)
 SUP=$DIST/rd-supplicant SW=$DIST/rd-switch RAD=$DIST/rd-radius
-GROUPS_ALL=(basic attack fault)
+GROUPS_ALL=(basic attack fault keys keying session)
 group=''
 if [[ ${1:-} == --group ]]; then group=${2:?group}; shift 2; [[ " ${GROUPS_ALL[*]} " == *" $group "* ]] || { echo "unknown group: $group" >&2; exit 2; }; fi
 out=${1:-$root/logs/netns-$(date +%Y%m%dT%H%M%S)}
@@ -36,7 +40,7 @@ install -d -m 0700 -- "$out"
 out=$(cd -- "$out" && pwd)
 modprobe macsec 2>/dev/null || true
 
-# ------------------------------------------------ 全体: 3 つの組を同時に実行してまとめる
+# ------------------------------------------------ 全体: 6 つの組を同時に実行してまとめる
 if [[ -z $group ]]; then
     pids=() status=0
     for g in "${GROUPS_ALL[@]}"; do
@@ -58,13 +62,13 @@ if [[ -z $group ]]; then
         echo "| --- | --- | --- | --- |"
         for g in "${GROUPS_ALL[@]}"; do cat "$out/$g/results.md" 2>/dev/null; done | sort -s -t'|' -k2,2
         echo
-        for n in $(seq -w 1 15); do
-            rows=$(cat "$out"/*/results.md 2>/dev/null | grep "^| SM-$n |" || true)
+        for n in $(printf 'SM-%02d ' $(seq 1 15)) $(printf 'P2-%02d ' $(seq 1 12)); do
+            rows=$(cat "$out"/*/results.md 2>/dev/null | grep "^| $n |" || true)
             if [[ -z $rows ]]; then v=未実施
             elif grep -q '| 不合格 |' <<< "$rows"; then v=不合格
             elif grep -q '| 観測不足 |' <<< "$rows"; then v=観測不足
             else v=合格; fi
-            echo "- SM-$n: $v"
+            echo "- $n: $v"
         done
     } > "$out/results.md"
     for g in "${GROUPS_ALL[@]}"; do grep -q '^終了: ' "$out/$g/done" 2>/dev/null || { echo "- 組 $g は最後まで実行できていない（$g.console を参照）" >> "$out/results.md"; status=1; }; done
@@ -81,13 +85,14 @@ PLAIN_A=198.18.40.11 PLAIN_B=198.18.40.12
 MSEC_A=198.18.30.11 MSEC_B=198.18.30.12
 NAS_ADDR=192.0.2.2 RADIUS_ADDR=192.0.2.1
 NS=rd-$group
-FRAMES=$root/tests/qemu4/macsec-frames.py INJECT=$root/tests/netns/inject.py
+FRAMES=$root/tests/qemu4/macsec-frames.py INJECT=$root/tests/netns/inject.py KEYS=$root/tests/netns/eap_mka_keys.py
+SAK_BITS=128
 MARK=deadbeefcafef00d1122334455667788
 MARK_BYTES=$(printf '\xde\xad\xbe\xef\xca\xfe\xf0\x0d')
 results=$out/results.md
 LOG_FILE=$out/netns-lab.log
 fails=0 insufficient=0
-captures=()
+captures=() long_captures=()
 declare -A tfd tpid
 rpid='' swpid=''
 : > "$results"
@@ -120,9 +125,9 @@ cleanup() {
     sleep 1
     for s in a b; do stop_pid "${tpid[$s]:-}"; done
     stop_pid "$swpid"; stop_pid "$rpid"
-    (( ${#captures[@]} )) && kill "${captures[@]}" 2>/dev/null
+    (( ${#captures[@]} + ${#long_captures[@]} )) && kill "${captures[@]}" "${long_captures[@]}" 2>/dev/null
     sleep 0.5
-    for s in a b sw r; do ip netns del "$NS-$s" 2>/dev/null; done
+    for s in a b c h sw r; do ip netns del "$NS-$s" 2>/dev/null; done
     return 0
 }
 trap cleanup EXIT
@@ -178,7 +183,7 @@ dead() { ! kill -0 "$1" 2>/dev/null; }
 start_switch() { # start_switch 端末出力のファイル
     ip netns exec "$NS-sw" "$SW/bin/rd-switch" "$SW/etc/switch.conf.example" \
         "port_a=$PORT_A" "port_b=$PORT_B" radius_if=ctl-sw "nas_addr=$NAS_ADDR" "radius_addr=$RADIUS_ADDR" \
-        "secret_file=$SEC/switch/radius.secret" "mka_bundle=$SEC/switch" "log_dir=$out" "lease=$LEASE" \
+        "secret_file=$SEC/switch/radius.secret" "log_dir=$out" "lease=$LEASE" \
         < /dev/null > "$1" 2>&1 &
     swpid=$!
     wait_for 20 grep -q 'ready: embedded hostapd' "$1" || { cat "$1"; die "Switch did not start"; }
@@ -224,6 +229,9 @@ stop_captures() {
     wait "${captures[@]}" 2>/dev/null || true
     captures=()
 }
+# 途中の stop_captures では止まらない、組の全体にわたる捕捉
+capture_long() { capture "$@"; long_captures+=("${captures[-1]}"); unset 'captures[-1]'; }
+stop_long_captures() { captures+=("${long_captures[@]}"); long_captures=(); stop_captures; }
 pcap_count() { tcpdump -n -r "$out/$1.pcap" "${2:-}" 2>/dev/null | wc -l; }
 mark_count() { LC_ALL=C grep -oaF "${2:-$MARK_BYTES}" "$out/$1.pcap" | wc -l || true; }
 
@@ -265,13 +273,18 @@ in_ns "$NS-r" ip addr add "$RADIUS_ADDR/24" dev ctl-r
 for x in "a access0" "b access0" "sw ctl-sw" "r ctl-r"; do set -- $x; in_ns "$NS-$1" ip link set "$2" up; done
 
 # RADIUS と Switch: 非対話。標準入力は閉じる。
-# libdir、dictdir、raddb は指定せず、配布物の中の既定値を使う。
-ip netns exec "$NS-r" env FR_LIBRARY_PATH=/nonexistent "$RAD/bin/rd-radius" "$RAD/etc/radius.conf.example" \
-    listen_if=ctl-r "listen_addr=$RADIUS_ADDR" "nas_addr=$NAS_ADDR" "bundle=$SEC/radius" \
-    "run_dir=$out/run/radius" "log_dir=$out" \
-    < /dev/null > "$out/radius.console" 2>&1 &
-rpid=$!
-wait_for 20 grep -q 'Ready to process requests' "$out/radius.console" || { cat "$out/radius.console"; die "RADIUS did not start"; }
+# libdir、dictdir は指定せず、配布物の中の既定値を使う。raddb も、試験用の変種を渡さなければ同じ。
+start_radius() { # start_radius [raddb]: 動いていれば止めてから起動する
+    stop_pid "$rpid"
+    [[ -e $out/radius.console ]] && mv -- "$out/radius.console" "$out/radius.console.$SECONDS"
+    ip netns exec "$NS-r" env FR_LIBRARY_PATH=/nonexistent "$RAD/bin/rd-radius" "$RAD/etc/radius.conf.example" \
+        listen_if=ctl-r "listen_addr=$RADIUS_ADDR" "nas_addr=$NAS_ADDR" "bundle=$SEC/radius" \
+        "run_dir=$out/run/radius" "log_dir=$out" ${1:+"raddb=$1"} \
+        < /dev/null > "$out/radius.console" 2>&1 &
+    rpid=$!
+    wait_for 20 grep -q 'Ready to process requests' "$out/radius.console" || { cat "$out/radius.console"; die "RADIUS did not start"; }
+}
+start_radius
 swlog=$out/switch.console
 
 connect_both() { # 両端末を接続し、両ポートの転送が許されるまで待つ
@@ -403,8 +416,8 @@ rekey() { # rekey a|b 手段 コマンド...: 1 つのリンクだけ SAK を更
 rx_stats() { sw ip -s macsec show macsec-a > "$out/$1"; python3 -I "$FRAMES" stats "$out/$1"; }
 stat_sum() { tr ' ' '\n' <<< "$1" | awk -F= -v k="$2" '$1 ~ "[.]" k "$" {s += $2} END {print s + 0}'; }
 # 送った不正フレームが macsec-a に現れず、カーネルの受信統計のどれかで数えられたことを確かめる
-drop_check() { # drop_check 名前 確認 統計名(|区切り) コマンド...
-    local name=$1 what=$2 keys=$3 before after k d total=0 fact='' seen; shift 3
+drop_check() { # drop_check ID 名前 確認 統計名(|区切り) コマンド...
+    local id=$1 name=$2 what=$3 keys=$4 before after k d total=0 fact='' seen; shift 4
     before=$(rx_stats "$name-before.txt")
     capture "$name" sw macsec-a in
     "$@" >> "$out/inject.log" 2>&1
@@ -412,36 +425,15 @@ drop_check() { # drop_check 名前 確認 統計名(|区切り) コマンド...
     after=$(rx_stats "$name-after.txt")
     for k in ${keys//|/ }; do d=$(( $(stat_sum "$after" "$k") - $(stat_sum "$before" "$k") )); total=$((total + d)); fact+="$k +$d "; done
     seen=$(pcap_count "$name" "ether src $MAC_A and icmp")
-    if (( seen > 0 )); then record SM-13 "$what" 不合格 "$fact; macsec-a に出現 $seen"
-    elif (( total < 5 )); then record SM-13 "$what" 観測不足 "$fact; macsec-a に出現 0（破棄の統計を確認できない）"
-    else record SM-13 "$what" 合格 "$fact; macsec-a に出現 0"; fi
+    if (( seen > 0 )); then record "$id" "$what" 不合格 "$fact; macsec-a に出現 $seen"
+    elif (( total < 5 )); then record "$id" "$what" 観測不足 "$fact; macsec-a に出現 0（破棄の統計を確認できない）"
+    else record "$id" "$what" 合格 "$fact; macsec-a に出現 0"; fi
 }
 send_hex() { in_ns "$NS-$1" python3 -I "$FRAMES" send access0 0.02 < "$2"; }
 
 run_attack() {
-    # CAK/CKN が両ポートで同じなら起動しない
-    cp -r "$SEC/switch" "$SEC/same"; cp "$SEC/same/a/mka.cak" "$SEC/same/b/"
-    local rc=0
-    timeout 10 ip netns exec "$NS-sw" "$SW/bin/rd-switch" "$SW/etc/switch.conf.example" \
-        "port_a=$PORT_A" "port_b=$PORT_B" radius_if=ctl-sw "nas_addr=$NAS_ADDR" "radius_addr=$RADIUS_ADDR" \
-        "secret_file=$SEC/switch/radius.secret" "mka_bundle=$SEC/same" "log_dir=$out" < /dev/null > "$out/same-key.console" 2>&1 || rc=$?
-    pass_if 鍵 "両ポートで同じ CAK なら起動を拒否" "終了コード $rc; $(grep -o 'ports A and B must.*' "$out/same-key.console" || true)" \
-        test "$rc" = 1 -a -n "$(grep 'must use different' "$out/same-key.console" || true)"
-
     start_switch "$swlog"
-    # 認可済みでも MKA が成立しなければ転送しない: B の端末だけ別の CAK
-    cp -r "$SEC/b" "$SEC/b-bad"; openssl rand -hex 32 > "$SEC/b-bad/mka.cak"
-    start_term a; start_term b "$SEC/b-bad"
-    term_connect a || true; term_connect b || true
-    wait_for 30 port_open a || true
-    sleep 10
-    local ab; ab=$(reach a "$MSEC_B")
-    pass_if SM-09 "B は認可済み・MKA 未成立（CAK 不一致）: B を遮断" "$(forward_set); B=$(term_state b); $(grep -o 'port lan-b authorized' "$swlog" | tail -1); A→B $ab" \
-        bash -c "[[ '$(forward_set)' != *macsec-b* && '$ab' == 届かない ]] && grep 'port lan-b authorized' '$swlog' >/dev/null"
-    term_quit b || true
-    start_term b
-    term_connect b || true
-    wait_for 30 both_open || true
+    connect_both
     pass_if SM-13 "正規の通信（対照）" "$(forward_set)" macsec_ping_both
 
     # 不正・改変・再送。A の正規フレームを lan-a で捕捉して使う
@@ -471,12 +463,12 @@ save("pn", [changed(last, i, None) for i in range(10)])
 other = bytearray(last); other[27] ^= 0xFF
 save("sci", [bytes(other)] * 10)
 PY
-    drop_check st13-replay "再送（使用済みの PN）" "InPktsLate|InPktsDelayed" send_hex a "$out/replay.hex"
-    drop_check st13-payload "本体の改変" "InPktsNotValid" send_hex a "$out/payload.hex"
-    drop_check st13-icv "ICV の改変" "InPktsNotValid" send_hex a "$out/icv.hex"
-    drop_check st13-pn "PN だけの改変" "InPktsNotValid" send_hex a "$out/pn.hex"
-    drop_check st13-sci "未知の SCI" "InPktsNoSCI|InPktsUnknownSCI" send_hex a "$out/sci.hex"
-    drop_check st13-bogus "形式が不正な MACsec フレーム" "InPktsBadTag|InPktsNoSCI|InPktsUnknownSCI|InPktsNotValid|InPktsNotUsingSA" probe a "$MAC_B" macsec 10
+    drop_check SM-13 st13-replay "再送（使用済みの PN）" "InPktsLate|InPktsDelayed" send_hex a "$out/replay.hex"
+    drop_check SM-13 st13-payload "本体の改変" "InPktsNotValid" send_hex a "$out/payload.hex"
+    drop_check SM-13 st13-icv "ICV の改変" "InPktsNotValid" send_hex a "$out/icv.hex"
+    drop_check SM-13 st13-pn "PN だけの改変" "InPktsNotValid" send_hex a "$out/pn.hex"
+    drop_check SM-13 st13-sci "未知の SCI" "InPktsNoSCI|InPktsUnknownSCI" send_hex a "$out/sci.hex"
+    drop_check SM-13 st13-bogus "形式が不正な MACsec フレーム" "InPktsBadTag|InPktsNoSCI|InPktsUnknownSCI|InPktsNotValid|InPktsNotUsingSA" probe a "$MAC_B" macsec 10
     # A のリンクのフレームを B のリンクへ入れても通らない（SAK が独立）
     capture st13-cross sw macsec-b in
     send_hex b "$out/pn.hex" >> "$out/inject.log"
@@ -565,6 +557,202 @@ run_fault() {
     pass_if SM-15 "再認証・MKA を経て復旧" "$rec、約 $((SECONDS - t0)) 秒; 再認証 A $(grep -c 'port lan-a authorized' "$swlog") 回 B $(grep -c 'port lan-b authorized' "$swlog") 回; $(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
 }
 
+# ------------------------------------------------ keys（EAP の MSK から導出した MKA 鍵）
+session_of() { # session_of a|b switch|term: KaY が鍵を導出した EAP セッション（Session-Id の先頭）
+    if [[ $2 == switch ]]; then grep -o "port lan-$1 KaY started (CAK/CKN from EAP session [0-9a-f]*" "$swlog"
+    else grep -ho 'KaY started (standard MKA, CAK/CKN from EAP session [0-9a-f]*' "$(console "$1")"; fi | tail -1 | grep -o '[0-9a-f]*$'
+}
+session_changed() { local x; x=$(session_of "$1" switch); [[ -n $x && $x != "$2" ]]; }
+sessions_match() { [[ -n $(session_of "$1" switch) && $(session_of "$1" switch) == $(session_of "$1" term) ]]; }
+# RADIUS の Access-Accept を端末ごとに書き換える raddb を作る（試験用。製品の raddb は変えない）
+raddb_variant() { # raddb_variant 名前 A の応答 B の応答
+    cp -r "$RAD/raddb" "$out/raddb-$1"
+    A_REPLY=$2 B_REPLY=$3 python3 -I - "$out/raddb-$1/sites-enabled/rd_lab" <<'PY'
+import os, sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+mark = "        rd_lab_accept\n"
+assert text.count(mark) == 1
+rules = "".join(f'        if (&User-Name == "{u}") {{\n            update reply {{\n                {os.environ[u + "_REPLY"]}\n            }}\n        }}\n' for u in "AB")
+open(path, "w", encoding="utf-8").write(text.replace(mark, rules + mark))
+PY
+}
+# 端末は認証を通るが、鍵素材に不備がある。両ポートとも転送を許さないことを確かめる
+bad_keying() { # bad_keying 変種名 "ID|A の条件|Switch のログ" "ID|B の条件|Switch のログ"
+    local name=$1 s n id what pattern spec; shift
+    start_radius "$out/raddb-$name"
+    n=$(wc -l < "$swlog")
+    term_connect a || true; term_connect b || true
+    : > "$out/$name-forward.txt"
+    for _ in $(seq 1 14); do forward_set >> "$out/$name-forward.txt"; sleep 0.5; done
+    local ab ba; ab=$(reach a "$MSEC_B") ba=$(reach b "$MSEC_A")
+    for s in a b; do
+        IFS='|' read -r id what pattern <<< "$1"; shift
+        pass_if "$id" "$what: 認可後も転送しない" "認可 $(switch_logged "$n" "port lan-$s authorized" | wc -l) 回; $(switch_logged "$n" "$pattern" | head -1 | sed 's/.*port/port/'); 転送を許した観測 $(grep -c "macsec-$s" "$out/$name-forward.txt" || true)/14; A→B $ab B→A $ba" \
+            bash -c "tail -n +$((n + 1)) '$swlog' | grep 'port lan-$s authorized' >/dev/null && tail -n +$((n + 1)) '$swlog' | grep '$pattern' >/dev/null && ! grep -q 'macsec-$s' '$out/$name-forward.txt' && [[ $ab$ba == 届かない届かない ]]"
+    done
+    term_disconnect a || true; term_disconnect b || true
+}
+
+run_keys() {
+    local s n old_a old_b ka kb files
+    files=$(find "$SEC" \( -name '*.cak' -o -name '*.ckn' \) | wc -l)
+    pass_if P2-01 "配る秘密に CAK/CKN がない" "$(find "$SEC" -name '*.cak' -o -name '*.ckn' | wc -l) 件; 設定の CAK/CKN の指定 $(grep -rlE '^[^#]*(mka_cak|mka_ckn|mka_bundle)' "$SW/etc" "$SW/templates" "$SUP/etc" "$SUP/templates" | wc -l) 件" \
+        test "$files$(grep -rlE '^[^#]*(mka_cak|mka_ckn|mka_bundle)' "$SW/etc" "$SW/templates" "$SUP/etc" "$SUP/templates" | wc -l)" = 00
+    start_switch "$swlog"
+    capture_long radius sw ctl-sw inout; capture_long mka-a sw lan-a inout; capture_long mka-b sw lan-b inout
+    connect_both
+    pass_if P2-01 "事前共有鍵なしで EAP-TLS → MKA → SA → 双方向通信" "$(forward_set)" macsec_ping_both
+    old_a=$(session_of a switch) old_b=$(session_of b switch)
+    for s in a b; do
+        pass_if P2-02 "${s^^}: 端末と Switch が同じ EAP セッションから導出" "端末 $(session_of "$s" term) / Switch $(session_of "$s" switch)" sessions_match "$s"
+    done
+    pass_if P2-02 "A と B は別のセッション" "$old_a / $old_b" test "$old_a" != "$old_b"
+
+    # 再認証: 端末と同じ MAC の EAPOL-Start を入れて、A だけ再認証させる
+    capture keys-old sw lan-a in; ping_ok a "$MSEC_B" || true; sleep 2.5
+    ka=$(key_id a) kb=$(key_id b)
+    inject a eapol-start --dst 01:80:c2:00:00:03 --count 1
+    wait_for 15 session_changed a "$old_a" || true
+    wait_for 20 both_open || true
+    wait_traffic
+    pass_if P2-06 "A の再認証: 新しい鍵へ切り替え" "セッション $old_a → $(session_of a switch)（端末 $(session_of a term)）、鍵識別子 $ka → $(key_id a)、AN $(tx_an a); 許可から疎通確認まで $recovered_s 秒" \
+        bash -c "[[ '$(session_of a switch)' != '$old_a' && '$(session_of a switch)' == '$(session_of a term)' && '$(key_id a)' != '$ka' && $recovered_s != なし ]]"
+    pass_if P2-06 "A の再認証: B の鍵は変わらない" "セッション $old_b → $(session_of b switch)、鍵識別子 $kb → $(key_id b)" test "$old_b$kb" = "$(session_of b switch)$(key_id b)"
+    # 前のセッションの正規フレームと MKPDU を入れる。PN は受信側の期待値より先にして、再送の検査で落ちないようにする
+    python3 -I - "$out/keys-old.pcap" "$out/keys-old.hex" "$FRAMES" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("frames", sys.argv[3])
+frames = importlib.util.module_from_spec(spec); spec.loader.exec_module(frames)
+last = frames.macsec(sys.argv[1])[-1]
+with open(sys.argv[2], "w") as f:
+    f.writelines((last[:16] + (100000 + i).to_bytes(4, "big") + last[20:]).hex() + "\n" for i in range(10))
+    f.writelines(x.hex() + "\n" for x in frames.macsec(sys.argv[1])[-10:])
+PY
+    n=$(key_id a)
+    drop_check P2-07 keys-stale "前のセッションの鍵で保護したフレーム" "InPktsNotValid|InPktsLate|InPktsDelayed|InPktsNotUsingSA" send_hex a "$out/keys-old.hex"
+    inject a pcap-mka --pcap "$out/keys-old.pcap" --from "$MAC_A" --count 10
+    sleep 3
+    pass_if P2-07 "前のセッションの MKPDU の再送: SA と転送を維持" "鍵識別子 $n → $(key_id a); $(forward_set)" bash -c "[[ '$n' == '$(key_id a)' ]] && [[ '$(forward_set)' == *macsec-a*macsec-b* ]]"
+    pass_if P2-07 "正規の通信（対照）" "$(forward_set)" macsec_ping_both
+
+    # 切断して接続し直すと、別のセッションの鍵になる
+    n=$(session_of b switch)
+    term_disconnect b || true; wait_for 5 port_closed b || true
+    pass_if P2-08 "B の切断: KaY を止めて鍵を捨てる" "$(forward_set); $(grep 'lan-b KaY stopped' "$swlog" | tail -1 | sed 's/.*port/port/'); 残った SA $(sw ip macsec show macsec-b | grep -c 'PN')" \
+        bash -c "[[ '$(forward_set)' != *macsec-b* && $(sw ip macsec show macsec-b | grep -c 'PN') == 0 ]]"
+    term_connect b || true; wait_for 20 both_open || true; wait_traffic
+    pass_if P2-08 "B の再接続: 新しいセッションの鍵" "$n → $(session_of b switch); 許可から疎通確認まで $recovered_s 秒" bash -c "[[ '$n' != '$(session_of b switch)' && $recovered_s != なし ]]"
+    sleep 2.5
+    stop_long_captures
+
+    # 製品とは別の実装で RADIUS の応答から鍵を導出し、回線上の MKPDU と照合する
+    local rc=0 mac_sa mac_sb
+    mac_sa=$(sw cat /sys/class/net/lan-a/address) mac_sb=$(sw cat /sys/class/net/lan-b/address)
+    python3 -I "$KEYS" --radius "$out/radius.pcap" --secret "$SEC/radius/radius.secret" --mka "$out/mka-a.pcap" --mka "$out/mka-b.pcap" \
+        --mac "$MAC_A=$mac_sa" --mac "$MAC_B=$mac_sb" --patterns "$SEC/derived.key" \
+        --scan "switch=$swpid" --scan "a=${tpid[a]}" --scan "b=${tpid[b]}" > "$out/key-derivation.txt" 2>&1 || rc=$?
+    pass_if P2-03 "RADIUS の応答: 要求の EAP-Key-Name、MSK と Session-Id の長さ、属性" "$(grep -c '^accept' "$out/key-derivation.txt") 件の Access-Accept。$(grep -o 'request_key_name=[^ ]*\|msk_len=[0-9]*\|session_id_len=[0-9]*\|type=[0-9a-f]*\|attributes=.*' "$out/key-derivation.txt" | sort | uniq -c | tr -s ' \n' ' ')。属性 311:16・311:17 が MSK、102 が EAP-Key-Name。EMSK を運ぶ属性はない" \
+        bash -c "[[ \$(grep -c '^accept' '$out/key-derivation.txt') == 4 ]] && ! grep '^accept' '$out/key-derivation.txt' | grep -qvE 'request_key_name=00 msk_len=64 session_id_len=65 type=0d ' && ! grep -o 'attributes=.*' '$out/key-derivation.txt' | tr ',' '\n' | sed 's/attributes=//' | grep -qvxE '1|79|80|102|311:16|311:17'"
+    pass_if P2-04 "標準の鍵導出で計算した CAK/CKN と、回線上の MKPDU の CKN・ICV が一致" "$(grep '^  ' "$out/key-derivation.txt" | sed 's/^ *//' | paste -sd'/' | cut -c1-900)" test "$rc" = 0
+    pass_if P2-04 "配布された SAK の長さ" "$(grep -o '暗号スイート=.*' "$out/key-derivation.txt" | sort | uniq -c | tr -s ' \n' ' ')" \
+        test "$(grep -o 'SAK の長さ=.*' "$out/key-derivation.txt" | sort -u)" = "SAK の長さ=$SAK_BITS bit"
+
+    # 記憶の走査: 終わった 2 つのセッションの鍵はどこにもなく、今のセッションの鍵は使用中（対照）
+    local sa sb stale current
+    sa=$(session_of a switch) sb=$(session_of b switch)
+    stale=$(grep '^memory' "$out/key-derivation.txt" | grep -v "/$sa:\|/$sb:" | grep -c '=[1-9]' || true)
+    current=$(grep "^memory switch .*/\($sa\|$sb\):" "$out/key-derivation.txt" | grep -c ' CAK=[1-9]' || true)
+    pass_if P2-12 "終わったセッションの MSK・CAK・KEK・ICK・SAK がプロセスのメモリーに残らない" "Switch と両端末を走査。終わったセッションの鍵が残る組 $stale（$(grep '^memory' "$out/key-derivation.txt" | grep -vc "/$sa:\|/$sb:") 組中）、今のセッションの CAK を持つ組 $current（対照）" \
+        test "$stale/$current" = 0/2
+}
+
+# ------------------------------------------------ keying（鍵素材の不備）
+run_keying() {
+    start_switch "$swlog"
+    start_term a; start_term b
+    # 鍵素材の欠落・不正・不一致。どれも端末の認証は成功する
+    raddb_variant missing '&EAP-Key-Name !* ANY' '&MS-MPPE-Recv-Key !* ANY'
+    bad_keying missing "P2-05|A の応答に EAP-Key-Name がない|lan-a KaY not started (missing or invalid" "P2-05|B の応答に MS-MPPE-Recv-Key がない|lan-b KaY not started (missing or invalid"
+    raddb_variant invalid '&EAP-Key-Name := 0x0d0102030405060708' "&MS-MPPE-Send-Key := 0x$(printf '22%.0s' $(seq 1 16))"
+    bad_keying invalid "P2-05|A の EAP-Key-Name の長さが不正|lan-a KaY not started (missing or invalid" "P2-05|B の MS-MPPE-Send-Key の長さが不正|lan-b KaY not started (missing or invalid"
+    raddb_variant mismatch "&EAP-Key-Name := 0x0d$(printf '11%.0s' $(seq 1 64))" "&MS-MPPE-Recv-Key := 0x$(printf '22%.0s' $(seq 1 32))"
+    bad_keying mismatch "SM-09|認可済み・MKA 未成立（A の EAP-Key-Name が別のセッションの値）|lan-a KaY started" "SM-09|認可済み・MKA 未成立（B の MSK が別の値）|lan-b KaY started"
+    start_radius
+    term_connect a || true; term_connect b || true
+    wait_for 20 both_open || true; wait_traffic
+    pass_if P2-05 "正規の応答に戻すと復帰（対照）" "$(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
+}
+
+# ------------------------------------------------ session（認証の失敗と、セッションの失効）
+MAC_C=02:00:00:00:00:0c
+insert_hub() { # ポート A と端末 A の間に、EAPOL も通すハブ（名前空間 h）を入れ、端末 c を足す
+    local s
+    for s in h c; do ip netns add "$NS-$s"; in_ns "$NS-$s" ip link set lo up; done
+    in_ns "$NS-a" ip link delete access0
+    in_ns "$NS-h" ip link add hub type bridge stp_state 0 mcast_snooping 0 group_fwd_mask 8
+    ip link add psw netns "$NS-h" type veth peer name "$PORT_A" netns "$NS-sw"
+    ip link add access0 netns "$NS-a" address "$MAC_A" type veth peer name pa netns "$NS-h"
+    ip link add access0 netns "$NS-c" address "$MAC_C" type veth peer name pc netns "$NS-h"
+    for s in psw pa pc; do in_ns "$NS-h" ip link set "$s" master hub up; done
+    in_ns "$NS-h" ip link set hub up
+    in_ns "$NS-a" ip addr add "$PLAIN_A/24" dev access0
+    for s in a c; do in_ns "$NS-$s" ip link set access0 up; done
+}
+run_session() {
+    local n
+    insert_hub
+    start_switch "$swlog"
+    start_term b
+    # 認証の失敗: KaY も動かさない
+    "$root/scripts/pki.sh" init "$SEC/other" >/dev/null
+    cp -r "$SEC/a" "$SEC/a-bad"; cp "$SEC"/other/a/client.* "$SEC/a-bad/"
+    start_term a "$SEC/a-bad"
+    n=$(wc -l < "$swlog")
+    menu a 1 >/dev/null; term_connect b || true
+    wait_for 20 port_open b || true
+    pass_if P2-09 "別の CA の証明書の A: 認可も KaY の起動もない。B は独立に成立" "A の認可 $(switch_logged "$n" 'lan-a authorized' | wc -l)、KaY の起動 $(switch_logged "$n" 'lan-a KaY started' | wc -l); $(forward_set); A の EAP 失敗 $(grep -c 'EAP-Failure' "$(console a)" || true)" \
+        bash -c "[[ '$(forward_set)' != *macsec-a* && '$(forward_set)' == *macsec-b* ]] && ! tail -n +$((n + 1)) '$swlog' | grep -qE 'lan-a (authorized|KaY started)'"
+    term_quit a || true
+    start_term a; term_connect a || true
+    wait_for 20 both_open || true; wait_traffic
+    pass_if P2-09 "正規の証明書に戻すと成立（対照）" "$(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
+
+    # MKA の失効の後は、同じ鍵で復帰しない。リンクを保ったまま 20 秒の不通にする
+    n=$(session_of a switch)
+    in_ns "$NS-a" nft -f - <<'NFT'
+table netdev cut {
+    chain i { type filter hook ingress device access0 priority 0; policy drop; }
+    chain e { type filter hook egress device access0 priority 0; policy drop; }
+}
+NFT
+    local ab t0=$SECONDS; wait_for 15 port_closed a || true
+    local took=$((SECONDS - t0)); sleep $((took < 20 ? 20 - took : 0))
+    in_ns "$NS-a" nft delete table netdev cut; t0=$SECONDS
+    wait_for 45 both_open || true; wait_traffic
+    pass_if P2-10 "MKA の失効（リンクは保ったまま 20 秒の不通）: 遮断し、新しいセッションで自動復帰" "約 $took 秒で遮断; セッション $n → $(session_of a switch); 復旧から約 $((SECONDS - t0)) 秒、端末の操作なし; $(forward_set)" \
+        bash -c "[[ $recovered_s != なし && $took -lt 15 && '$n' != '$(session_of a switch)' ]]"
+
+    # 使用中のポートに、正規の証明書を持つ別の MAC の端末をつなぐ。認証は通っても使わせない
+    local other
+    capture second-b b access0 in; capture second-br sw macsec-b out
+    n=$(wc -l < "$swlog")
+    mkfifo -m 0600 "$out/c.menu"
+    ip netns exec "$NS-c" "$SUP/bin/rd-supplicant" "$SUP/etc/terminal-a.conf.example" access_if=access0 \
+        macsec_addr=198.18.30.13/24 "bundle=$SEC/a" "log_dir=$out" < "$out/c.menu" > "$out/second.console" 2>&1 &
+    other=$!
+    exec {tfd[c]}>"$out/c.menu"
+    sleep 1; printf '1\n' >&"${tfd[c]}"
+    sleep 12
+    in_ns "$NS-c" ping -q -c 3 -i 0.2 -W 1 "$MSEC_B" >/dev/null 2>&1 && ab=届いた || ab=届かない
+    stop_captures
+    local leaked; leaked=$(( $(pcap_count second-b "ether src $MAC_C") + $(pcap_count second-br "ether src $MAC_C") ))
+    printf '0\n' >&"${tfd[c]}"; sleep 1; stop_pid "$other"; exec {tfd[c]}>&-; unset 'tfd[c]'
+    wait_for 45 both_open || true; wait_traffic
+    pass_if P2-11 "使用中のポートにつないだ 2 台目の端末: 転送しない" "2 台目の EAP 成功 $(grep -c 'final EAP success confirmed' "$out/second.console" || true) 回、$(switch_logged "$n" 'already in use' | head -1 | sed 's/.*port/port/'); 2 台目から B へ $ab、転送されたフレーム $leaked; 取り外し後の A の疎通確認まで $recovered_s 秒" \
+        test "$ab/$leaked" = 届かない/0 -a "$recovered_s" != なし
+}
+
 "run_$group"
 
 # ------------------------------------------------ まとめ
@@ -574,7 +762,7 @@ rm -f -- "$out"/*.menu  # FIFO は証跡ではなく、grep がそこで止ま�
 evidence=()
 while IFS= read -r -d '' f; do evidence+=("$f"); done < <(find "$out" -mindepth 1 -maxdepth 1 ! -name secrets -print0)
 if "$root/tests/check-secrets.sh" "$SEC" "${evidence[@]}" > "$out/secret-check.txt" 2>&1; then
-    record 秘密 "ログ・捕捉への秘密の混入なし（$group）" 合格 "共有秘密・CAK・秘密鍵の値を照合"
+    record 秘密 "ログ・捕捉への秘密の混入なし（$group）" 合格 "共有秘密・秘密鍵$([[ -e $SEC/derived.key ]] && echo "・導出した MSK/CAK/KEK/ICK/SAK" || true)の値を照合"
 else
     record 秘密 "ログ・捕捉への秘密の混入なし（$group）" 不合格 "$(head -c 300 "$out/secret-check.txt" | tr '\n' ' ')"
 fi

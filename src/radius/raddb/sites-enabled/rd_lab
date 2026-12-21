@@ -19,6 +19,14 @@ server rd_lab {
         eap
     }
     post-auth {
+        # Switch が EAP-Key-Name を要求したら、EAP Session-Id を返す（RFC 7268 2.2）。
+        # Switch は MS-MPPE-Recv-Key・Send-Key（MSK）と合わせて MKA の CAK/CKN を導出する。
+        # EMSK は RADIUS の外に出さない（内部属性で、パケットに載らない）。
+        if (&EAP-Key-Name && &reply:EAP-Session-Id) {
+            update reply {
+                &EAP-Key-Name := &reply:EAP-Session-Id
+            }
+        }
         rd_lab_accept
         Post-Auth-Type REJECT {
             rd_lab_reject

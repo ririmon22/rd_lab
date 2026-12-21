@@ -1,4 +1,4 @@
-# src/common/rd_common.c の単体試験（ホストで実行する。root 権限は不要）。
+# src/common の rd_common.c と rd_eap_session.c の単体試験（ホストで実行する。root 権限は不要）。
 #
 #   make -C tests/unit            現在の src/common を試験する
 #   make -C tests/unit COMMON=<dir> LEGACY_NAMES=1
@@ -38,8 +38,14 @@ $(BUILD)/test_rd_common: test_rd_common.c $(COMMON)/rd_common.c $(COMMON)/rd_com
 	$(CC) $(CPPFLAGS) -I$(COMMON) $(CFLAGS) $(LDFLAGS) -o $@ test_rd_common.c \
 		$(COMMON)/rd_common.c $(LDLIBS)
 
-run: $(BUILD)/test_rd_common
+$(BUILD)/test_rd_eap_session: test_rd_eap_session.c $(COMMON)/rd_eap_session.c \
+		$(COMMON)/rd_eap_session.h
+	@mkdir -p $(BUILD)
+	$(CC) -I$(COMMON) $(CFLAGS) $(LDFLAGS) -o $@ test_rd_eap_session.c $(COMMON)/rd_eap_session.c
+
+run: $(BUILD)/test_rd_common $(BUILD)/test_rd_eap_session
 	$(BUILD)/test_rd_common
+	$(BUILD)/test_rd_eap_session
 
 clean:
 	rm -rf $(BUILD)

@@ -3,7 +3,8 @@
 #
 #   tests/check-secrets.sh SECRETS_DIR EVIDENCE_DIR...
 #
-# 照合する値: RADIUS 共有秘密、CAK、すべての秘密鍵（*.key）の base64 行すべて。
+# 照合する値: RADIUS 共有秘密、すべての秘密鍵（*.key）の base64 行すべて。
+# 試験が導出した MSK・CAK などの値（derived.key、16 進）も *.key として照合する。
 # 一致はファイル名だけで報告し、値は表示しない。
 set -euo pipefail
 secrets=${1:?secrets dir}; shift
@@ -11,7 +12,7 @@ secrets=${1:?secrets dir}; shift
 patterns=$(mktemp)
 trap 'rm -f -- "$patterns"' EXIT
 {
-    find "$secrets" -type f \( -name radius.secret -o -name mka.cak \) -exec cat {} +
+    find "$secrets" -type f -name radius.secret -exec cat {} +
     find "$secrets" -type f -name '*.key' -exec grep -hv -- '-----' {} +
 } | awk 'length($0) >= 16' | sort -u > "$patterns"
 [[ -s $patterns ]] || { echo "no secret values found under $secrets" >&2; exit 2; }
@@ -31,5 +32,5 @@ if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
         echo "secrets/run/logs tracked by git"; status=1
     fi
 fi
-(( status )) || echo "secret check: no RADIUS secret, CAK or private key material found in $* or git"
+(( status )) || echo "secret check: no RADIUS secret, private key or derived key material found in $* or git"
 exit "$status"
