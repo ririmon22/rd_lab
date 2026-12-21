@@ -42,6 +42,9 @@ RCSID("rd_lab rd-radius")
 /** RADIUS の UDP ポート番号の既定値（RFC 2865 の認証ポート）。 */
 #define DEFAULT_RADIUS_PORT_TEXT "1812"
 
+/** アテステーションの応答を待つ時間（秒）の既定値。 */
+#define DEFAULT_ATTEST_TIMEOUT_TEXT "10"
+
 /** radius_event_process が SIGHUP を受けたときに返す値（再読み込みの要求）。 */
 #define EVENT_PROCESS_HUP 0x80
 
@@ -187,6 +190,8 @@ static int export_site_environment(const struct radius_settings *settings)
     set_env_or_exit("RD_RADIUS_LISTEN_ADDR", settings->listen_addr);
     set_env_or_exit("RD_RADIUS_PORT", rd_config_get("port", DEFAULT_RADIUS_PORT_TEXT));
     set_env_or_exit("RD_NAS_ADDR", rd_config_get_required("nas_addr"));
+    set_env_or_exit("RD_ATTEST_REGISTRY", rd_config_get_path("attest_registry", NULL));
+    set_env_or_exit("RD_ATTEST_TIMEOUT", rd_config_get("attest_timeout", DEFAULT_ATTEST_TIMEOUT_TEXT));
     set_env_or_exit("RD_RADIUS_SECRET", secret);
     rd_secure_wipe(secret, sizeof(secret));
     return 0;

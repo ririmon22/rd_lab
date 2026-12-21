@@ -59,7 +59,10 @@ for role in radius switch supplicant; do
 	done
 	case $role in
 	switch) install -D -m 0755 "$root/tests/switch-observe.sh" "$stage/tools/switch-observe.sh" ;;
-	supplicant) install -D -m 0755 "$root/tests/send-frames.py" "$stage/tools/send-frames.py" ;;
+	supplicant)
+		install -D -m 0755 "$root/tests/send-frames.py" "$stage/tools/send-frames.py"
+		install -D -m 0755 "$root/scripts/attest-enroll.sh" "$stage/tools/attest-enroll.sh"
+		;;
 	esac
 
 	: > "$deps"

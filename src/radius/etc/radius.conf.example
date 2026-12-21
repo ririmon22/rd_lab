@@ -12,3 +12,8 @@ bundle=/etc/rd_lab/secrets/radius
 run_dir=/run/rd_lab/radius
 log_dir=/var/log/rd_lab
 # raddb、libdir、dictdir は省略時、配布物の raddb/、lib/、share/freeradius/。
+# アテステーションの登録（端末ごとの証明書、AK、EK、PCR の期待値）。scripts/attest-enroll.sh で
+# 作る。秘密は含まないが、書き換えられると検証の意味がなくなるので、root だけが書けるようにする。
+attest_registry=/etc/rd_lab/attest/registry.conf
+# アテステーションを要求してから、端末の応答を受け付ける時間（秒）。
+attest_timeout=10

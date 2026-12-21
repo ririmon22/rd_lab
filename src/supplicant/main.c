@@ -45,6 +45,7 @@
 #include "eapol_supp/eapol_supp_sm.h"
 #include "pae/ieee802_1x_kay.h"
 
+#include "attest_peer.h"
 #include "rd_common.h"
 #include "rd_eap_session.h"
 #include "rd_macsec_cipher.h"
@@ -74,6 +75,14 @@
 
 /** macsec_addr にプレフィックス長がないときに使う値。 */
 #define DEFAULT_IPV4_PREFIX_LENGTH 24
+
+/** TPM の永続ハンドルの既定値（scripts/attest-enroll.sh の既定と同じ）。 */
+#define DEFAULT_TPM_EK_HANDLE_TEXT "0x81010001"
+#define DEFAULT_TPM_AK_HANDLE_TEXT "0x81010002"
+
+/** TPM の永続ハンドルの範囲（TPM 2.0 Library Part 2 の TPM_HC の PERSISTENT）。 */
+#define TPM_PERSISTENT_HANDLE_FIRST 0x81000000UL
+#define TPM_PERSISTENT_HANDLE_LAST 0x81ffffffUL
 
 /** wpa_supplicant が wpa_msg で通知する EAP の事象（ctrl_iface の事象と同じ文字列）。 */
 #define EVENT_EAP_STARTED "CTRL-EVENT-EAP-STARTED"
@@ -120,6 +129,7 @@ struct supplicant_state
     const char *server_name; /**< 期待する RADIUS サーバー名 */
     int auth_timeout_s;
     int eapol_start_period_s;
+    struct rd_tpm_settings tpm; /**< アテステーションに使う TPM と鍵 */
 
     /* 接続の進行 */
     bool eap_success_seen;          /**< 現在の EAP 交換で EAP-Success を受けた */
@@ -1030,6 +1040,25 @@ static void handle_eap_failure(void)
 }
 
 /**
+ * @brief アテステーションの応答を返した（返せなかった）ことを記録する。
+ * @param[in] failure    NULL なら返した。それ以外は、返せなかった理由。
+ * @param[in] elapsed_ms TPM の処理にかかった時間（ミリ秒）。
+ */
+static void on_attestation_evidence(const char *failure, double elapsed_ms)
+{
+    if (failure != NULL)
+    {
+        os_snprintf(supplicant.eap_failure_reason, sizeof(supplicant.eap_failure_reason),
+                    "アテステーションの証拠を作れない: %s", failure);
+        rd_event(supplicant.tag, "アテステーション", supplicant.event_target, "失敗", "%s",
+                 failure);
+        return;
+    }
+    rd_event(supplicant.tag, "アテステーション", supplicant.event_target, "応答",
+             "TPM の Quote を送信（TPM の処理 %.1f ミリ秒）。判定は RADIUS が行う", elapsed_ms);
+}
+
+/**
  * @brief wpa_supplicant の wpa_msg のコールバック。auth インターフェースの EAP 事象を処理する。
  * @param[in] ctx    事象を出した wpa_supplicant インターフェース。
  * @param[in] level  ログレベル（使わない）。
@@ -1349,6 +1378,30 @@ static void on_stdin_readable(int sock, void *eloop_ctx, void *sock_ctx)
  *===========================================================================*/
 
 /**
+ * @brief TPM の永続ハンドルの設定を読む。
+ * @param[in]  key          項目名。
+ * @param[in]  default_text 既定値（16 進の文字列）。
+ * @param[out] handle       ハンドル。
+ * @retval true  成功。
+ * @retval false 永続ハンドルでない（標準エラーに出す）。
+ */
+static bool read_tpm_handle(const char *key, const char *default_text, uint32_t *handle)
+{
+    const char *text = rd_config_get(key, default_text);
+    char *end = NULL;
+    const unsigned long value = strtoul(text, &end, 16);
+
+    if (end == text || *end != '\0' || value < TPM_PERSISTENT_HANDLE_FIRST ||
+        value > TPM_PERSISTENT_HANDLE_LAST)
+    {
+        fprintf(stderr, "%s: not a persistent TPM handle: %s\n", key, text);
+        return false;
+    }
+    *handle = (uint32_t)value;
+    return true;
+}
+
+/**
  * @brief 設定ファイルと起動引数から端末の設定を読む。
  * @details 必須項目がなければ rd_common がプロセスを終了する（終了コード 2）。
  * @param[in]  argc     main の argc（2 以上）。
@@ -1377,7 +1430,12 @@ static int load_settings(int argc, char *argv[], const char **log_dir)
         supplicant.eapol_start_period_s = MIN_EAPOL_START_PERIOD_S;
     }
     *log_dir = rd_config_get_path("log_dir", rd_install_path("var/log"));
-    return 0;
+    supplicant.tpm.tcti = rd_config_get_required("tpm_tcti");
+    return read_tpm_handle("tpm_ek_handle", DEFAULT_TPM_EK_HANDLE_TEXT, &supplicant.tpm.ek_handle) &&
+                   read_tpm_handle("tpm_ak_handle", DEFAULT_TPM_AK_HANDLE_TEXT,
+                                   &supplicant.tpm.ak_handle)
+               ? 0
+               : -1;
 }
 
 /**
@@ -1414,6 +1472,12 @@ static int start_wpa_supplicant(const char *log_dir)
     if (supplicant.global == NULL)
     {
         rd_log(supplicant.tag, "wpa_supplicant_init failed");
+        return -1;
+    }
+    /* 方式の一覧は wpa_supplicant_init が作るので、その後に足す。 */
+    if (rd_attest_peer_register(&supplicant.tpm, on_attestation_evidence) < 0)
+    {
+        rd_log(supplicant.tag, "cannot register the attestation method");
         return -1;
     }
     wpa_msg_register_cb(on_wpa_message);

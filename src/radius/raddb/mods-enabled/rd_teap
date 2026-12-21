@@ -1,3 +1,7 @@
-# rd-radius のモジュール（src/radius/rlm_rd_teap.c）。設定項目はない。
+# rd-radius のモジュール（src/radius/rlm_rd_teap.c）: TEAP のトンネルへの結び付けと、
+# アテステーションの内側方式 RDATTEST。
 rd_teap {
+    registry = $ENV{RD_ATTEST_REGISTRY}
+    # CHALLENGE を送ってから EVIDENCE を受け付ける時間（秒）。
+    timeout = $ENV{RD_ATTEST_TIMEOUT}
 }

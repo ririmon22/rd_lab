@@ -20,6 +20,33 @@ RCSID("rd_lab teap_tunnel")
 /** raddb の mods-enabled/eap のインスタンス名。 */
 #define EAP_INSTANCE_NAME "eap"
 
+/** アテステーションの状態を SSL に付けるときの番号。rd_teap_tunnel_init が決める。 */
+static int attestation_index = -1;
+
+/** @brief SSL を解放するときに OpenSSL が呼ぶ。状態（秘密を含む）を消す。 */
+static void free_attestation(UNUSED void *parent, void *attestation, UNUSED CRYPTO_EX_DATA *data,
+                             UNUSED int index, UNUSED long argl, UNUSED void *argp)
+{
+    OPENSSL_clear_free(attestation, sizeof(struct rd_attest_session));
+}
+
+/** @brief トンネルのアテステーションの状態を返す。なければ作る。失敗なら NULL。 */
+static struct rd_attest_session *get_attestation(SSL *ssl)
+{
+    struct rd_attest_session *attestation = SSL_get_ex_data(ssl, attestation_index);
+
+    if (!attestation)
+    {
+        attestation = OPENSSL_zalloc(sizeof(*attestation));
+        if (attestation && SSL_set_ex_data(ssl, attestation_index, attestation) != 1)
+        {
+            OPENSSL_free(attestation);
+            attestation = NULL;
+        }
+    }
+    return attestation;
+}
+
 /**
  * @brief 1 つの EAP セッションのトンネルから値を読む。
  * @details tls-unique は、最初の Finished（再開しないハンドシェイクではクライアントのもの）で
@@ -37,15 +64,22 @@ static bool read_tunnel(eap_handler_t const *handler, struct rd_teap_tunnel *tun
         return false;
     }
     SSL *ssl = session->ssl;
+    X509 const *certificate = SSL_get0_peer_certificate(ssl);
 
-    if (!SSL_is_init_finished(ssl) || SSL_version(ssl) != TLS1_2_VERSION ||
+    if (!certificate || !SSL_is_init_finished(ssl) || SSL_version(ssl) != TLS1_2_VERSION ||
         SSL_session_reused(ssl) || SSL_get_extms_support(ssl) != 1)
     {
         return false;
     }
     tunnel->session_id[0] = RD_EAP_TYPE_TEAP;
-    return SSL_get_peer_finished(ssl, tunnel->session_id + 1, sizeof(tunnel->session_id) - 1) ==
-           sizeof(tunnel->session_id) - 1;
+    tunnel->attestation = get_attestation(ssl);
+    return tunnel->attestation &&
+           SSL_get_peer_finished(ssl, tunnel->session_id + 1, sizeof(tunnel->session_id) - 1) ==
+               sizeof(tunnel->session_id) - 1 &&
+           SSL_export_keying_material(ssl, tunnel->binding, sizeof(tunnel->binding),
+                                      RD_ATTEST_EXPORTER_LABEL, strlen(RD_ATTEST_EXPORTER_LABEL),
+                                      NULL, 0, 0) == 1 &&
+           X509_digest(certificate, EVP_sha256(), tunnel->certificate_sha256, NULL) == 1;
 }
 
 /** @brief 要求の State と一致する EAP セッションを探して読む。 */
@@ -78,4 +112,22 @@ bool rd_teap_tunnel_find(REQUEST *request, struct rd_teap_tunnel *tunnel)
     }
     pthread_mutex_unlock(&eap->session_mutex);
     return found;
+}
+
+bool rd_teap_tunnel_init(void)
+{
+    int reserved;
+
+    /*
+     * FreeRADIUS は、OpenSSL から割り当てを受けずに SSL の番号を使う（tls-h の
+     * FR_TLS_EX_INDEX_* の 10〜18 と、SSL_SESSION 用に取った fr_tls_ex_index_certs）。
+     * それより後ろの番号になるまで空けて、重ならないようにする。
+     */
+    do
+    {
+        reserved = SSL_get_ex_new_index(0, NULL, NULL, NULL, NULL);
+    } while (reserved >= 0 && (reserved < FR_TLS_EX_INDEX_HOME || reserved < fr_tls_ex_index_certs));
+    attestation_index =
+        reserved < 0 ? -1 : SSL_get_ex_new_index(0, NULL, NULL, NULL, free_attestation);
+    return attestation_index >= 0;
 }

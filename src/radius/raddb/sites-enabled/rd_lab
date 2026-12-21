@@ -33,26 +33,24 @@ server rd_lab {
     }
 }
 
-# TEAP のトンネル内。外側の TLS でクライアント証明書を検証した後に呼ばれる。
-# 端末は自身の検証済み証明書だけで認可する: 外側の TLS の証明書の CN が既知の端末
-# （scripts/pki.sh が発行する CN の A または B）で、外側・内側の EAP Identity と一致すること。
-# 各要求は独立に判定し、他方の端末は待たない。
-#
-# 【段階 1 の検証用】認可の後、内側は EAP-TLS を行う。
+# TEAP のトンネル内。外側の TLS でクライアント証明書を検証した後に呼ばれる。次の両方を満たす
+# 端末だけを認可する。各要求は独立に判定し、他方の端末は待たない。
+#   1. 端末の認可規則: 外側の TLS の証明書の CN が既知の端末（scripts/pki.sh が発行する CN の
+#      A または B）で、外側・内側の EAP Identity と一致する（このファイルの authorize）
+#   2. アテステーションの成功（rd_teap。登録は attest_registry）
 server rd-inner {
     authorize {
         if (&outer.request:TLS-Client-Cert-Common-Name && &User-Name && \
             &outer.request:TLS-Client-Cert-Common-Name == &User-Name && \
             &outer.request:User-Name == &User-Name && \
             (&User-Name == "A" || &User-Name == "B")) {
-            inner-eap
+            update control {
+                &Auth-Type := rd_teap
+            }
         }
         else {
             update control {
                 &Auth-Type := Reject
-            }
-            update control {
-                &Tmp-String-0 := "拒否"
             }
             # 判定は上の条件だけで決まる。以下はログに残す理由の分類だけ。
             if (!&outer.request:TLS-Client-Cert-Common-Name) {
@@ -71,17 +69,27 @@ server rd-inner {
                     &Tmp-String-1 := "CN と EAP Identity が不一致"
                 }
             }
-            rd_lab_authz
         }
     }
     authenticate {
-        inner-eap
+        rd_teap
     }
     post-auth {
         update control {
             &Tmp-String-0 := "許可"
-            &Tmp-String-1 := "CN が既知の端末で、EAP Identity と一致"
+            &Tmp-String-1 := "CN が既知の端末で、EAP Identity と一致し、アテステーションに成功"
         }
         rd_lab_authz
+        Post-Auth-Type REJECT {
+            update control {
+                &Tmp-String-0 := "拒否"
+            }
+            if (!&control:Tmp-String-1) {
+                update control {
+                    &Tmp-String-1 := "%{Module-Failure-Message[0]}"
+                }
+            }
+            rd_lab_authz
+        }
     }
 }

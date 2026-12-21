@@ -34,16 +34,18 @@ $(WPA_OBJ)/.built: $(VARS)
 	touch $@
 
 RD_OBJS := $(addprefix $(OBJ)/,main.o rd_common.o rd_eap_session.o rd_mka_status.o \
-	rd_macsec_cipher.o)
+	rd_macsec_cipher.o attest_peer.o tpm_device.o rd_attest_message.o rd_attest_keys.o)
 
-$(OBJ)/%.o: %.c $(wildcard $(COMMON)/*.h) $(VARS)
+$(OBJ)/%.o: %.c $(wildcard *.h $(COMMON)/*.h) $(VARS)
 	$(CC) $(WPA_CFLAGS) -I$(WPA) -I$(COMMON) -c -o $@ $(abspath $<)
 
 $(OBJ)/%.o: $(COMMON)/%.c $(wildcard $(COMMON)/*.h) $(VARS)
 	$(CC) $(WPA_CFLAGS) -I/usr/include/libnl3 -c -o $@ $<
 
-$(OBJ)/rd-supplicant: $(RD_OBJS) $(WPA_OBJ)/.built
-	$(CC) $(WPA_LDFLAGS) -o $@ $(RD_OBJS) $(WPA_LIB_OBJS) $(WPA_LIBS) $(WPA_EXTRALIBS) -lpthread
+# teap_layout_check.o はリンクしない（コンパイルできることが確認になる）。
+$(OBJ)/rd-supplicant: $(RD_OBJS) $(OBJ)/teap_layout_check.o $(WPA_OBJ)/.built
+	$(CC) $(WPA_LDFLAGS) -o $@ $(RD_OBJS) $(WPA_LIB_OBJS) $(WPA_LIBS) $(WPA_EXTRALIBS) \
+		-ltss2-esys -ltss2-mu -ltss2-tctildr -lpthread
 
 $(OUT)/bin/rd-supplicant: $(OBJ)/rd-supplicant $(wildcard templates/* etc/*)
 	install -d -m 0755 $(BUILD) $(OUT) $(OUT)/bin $(OUT)/templates $(OUT)/etc

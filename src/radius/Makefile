@@ -10,9 +10,9 @@ FR_PREFIX := $(BUILD)/freeradius
 OBJ := $(BUILD)/obj/radius
 VARS := $(OBJ)/vars.mk
 OUT := $(BUILD)/rd-radius
-# 実行に使うライブラリと、raddb/ が読み込む上流のモジュール（eap、eap の teap と tls、linelog）。
+# 実行に使うライブラリと、raddb/ が読み込む上流のモジュール（eap、eap の teap、linelog）。
 FR_LIBRARIES := libfreeradius-server.so libfreeradius-radius.so libfreeradius-eap.so \
-	rlm_eap.so rlm_eap_teap.so rlm_eap_tls.so rlm_linelog.so
+	rlm_eap.so rlm_eap_teap.so rlm_linelog.so
 
 .PHONY: all clean
 all: $(OUT)/bin/rd-radius
@@ -49,15 +49,21 @@ $(OBJ)/rd_common.o: $(COMMON)/rd_common.c $(COMMON)/rd_common.h $(VARS)
 	cd $(FR) && $(CC) $(FR_CFLAGS) -c -o $@ $<
 
 # rd_lab のモジュール。TEAP のトンネルを読むので、rlm_eap の内部ヘッダを使う。
-MODULE_OBJS := $(addprefix $(OBJ)/module/,rlm_rd_teap.o teap_tunnel.o)
+MODULE_OBJS := $(addprefix $(OBJ)/module/,rlm_rd_teap.o teap_tunnel.o \
+	attest_verifier.o attest_registry.o tpm_crypto.o rd_attest_message.o rd_attest_keys.o)
 
 $(OBJ)/module/%.o: %.c $(wildcard *.h $(COMMON)/*.h) $(VARS)
 	mkdir -p $(OBJ)/module
 	cd $(FR) && $(CC) $(FR_CFLAGS) -fPIC -I$(COMMON) -Isrc/modules/rlm_eap \
 		-Isrc/modules/rlm_eap/libeap -c -o $@ $(abspath $<)
 
+$(OBJ)/module/%.o: $(COMMON)/%.c $(wildcard $(COMMON)/*.h) $(VARS)
+	mkdir -p $(OBJ)/module
+	cd $(FR) && $(CC) $(FR_CFLAGS) -fPIC -c -o $@ $<
+
 $(OBJ)/rlm_rd_teap.so: $(MODULE_OBJS)
-	$(CC) -shared -o $@ $^ -L$(FR_PREFIX)/lib -lfreeradius-server -lfreeradius-radius -lssl -lcrypto
+	$(CC) -shared -o $@ $^ -L$(FR_PREFIX)/lib -lfreeradius-server -lfreeradius-radius -lfreeradius-eap \
+		-ltss2-mu -lssl -lcrypto
 
 $(OBJ)/rd-radius: $(OBJ)/main.o $(OBJ)/rd_common.o
 	$(CC) -o $@ $^ $(FR_OBJS) \

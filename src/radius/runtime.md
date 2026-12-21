@@ -6,3 +6,4 @@
 - FreeRADIUS は OS のパッケージを使わない。配布物の `lib/`（libfreeradius-*.so、rlm_*.so）と `share/freeradius/`（辞書）を、実行ファイルの位置から見つける。展開先はどこでもよい。環境変数 `FR_LIBRARY_PATH` は無視する（起動時に消す）。
 - OS の freeradius サービスが同じポートで動いていないこと（`ss -lun 'sport = :1812'`）。
 - `listen_addr` は RADIUS 側 NIC に OS で設定しておく。NAS（Switch）から UDP 1812 に届くこと（ファイアウォールを含む）。
+- アテステーションの登録（`attest_registry`）が要る。`scripts/attest-enroll.sh` で端末ごとに作る。RADIUS の機体に TPM は要らない。

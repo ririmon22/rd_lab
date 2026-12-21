@@ -9,7 +9,7 @@
 linelog rd_lab_authz {
     filename = $ENV{RD_RUN_DIR}/decisions.log
     permissions = 0644
-    format = "%S authz user=%{User-Name} calling=%{outer.request:Calling-Station-Id} 事象 段階=認可（証明書の CN） 結果=%{control:Tmp-String-0} 理由=%{control:Tmp-String-1} 証明書CN=%{outer.request:TLS-Client-Cert-Common-Name} 発行者=%{outer.request:TLS-Client-Cert-Issuer} 有効期限=%{outer.request:TLS-Client-Cert-Expiration} シリアル=%{outer.request:TLS-Client-Cert-Serial}"
+    format = "%S authz user=%{User-Name} calling=%{outer.request:Calling-Station-Id} 事象 段階=認可（証明書の CN とアテステーション） 結果=%{control:Tmp-String-0} 理由=%{control:Tmp-String-1} 証明書CN=%{outer.request:TLS-Client-Cert-Common-Name} 発行者=%{outer.request:TLS-Client-Cert-Issuer} 有効期限=%{outer.request:TLS-Client-Cert-Expiration} シリアル=%{outer.request:TLS-Client-Cert-Serial}"
 }
 linelog rd_lab_accept {
     filename = $ENV{RD_RUN_DIR}/decisions.log

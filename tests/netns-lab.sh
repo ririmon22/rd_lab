@@ -4,12 +4,12 @@
 # 使う。実機の物理配線による試験や、商用 Switch の試験の代わりにはならない。
 #
 #   sudo [RD_DIST=<dir>] tests/netns-lab.sh [OUT_DIR]
-#   sudo [RD_DIST=<dir>] tests/netns-lab.sh --group basic|attack|fault|keys|keying|session|cipher OUT_DIR
+#   sudo [RD_DIST=<dir>] tests/netns-lab.sh --group basic|attack|fault|keys|keying|session|cipher|attest|tamper|relay|stall OUT_DIR
 #       RD_DIST: rd-radius/、rd-switch/、rd-supplicant/ を含むディレクトリ
 #                （既定: build。配布用の tar を展開したディレクトリでもよい）
 #       OUT_DIR の既定: logs/netns-<時刻>。所有者は sudo の実行元のユーザーになる
 #
-# 確認は互いに依存しない 7 つの組に分かれ、--group なしではすべてを同時に実行する。
+# 確認は互いに依存しない 11 の組に分かれ、--group なしではすべてを同時に実行する。
 # 各組は専用の名前空間（rd-<組>-a、-b、-sw、-r）と秘密を作り、終了時に削除する。
 #   basic   SM-01〜SM-10  認証、MKA、SA、仮想 NIC、疎通、暗号化、遮断、平文の迂回、切断
 #   attack  SM-12、SM-13  SAK 更新の独立、不正・改変・再送
@@ -17,9 +17,16 @@
 #   keys    P2-01〜P2-04、P2-06〜P2-08、P2-12  EAP の MSK から導出した MKA 鍵と、その切り替え
 #   keying  P2-05  鍵素材の欠落・不正・不一致（SM-09）
 #   session P2-09〜P2-11  認証失敗、MKA の失効、2 台目の端末
+#   attest  TA-01〜TA-03、TA-07、TA-13、TA-14  TEAP とアテステーションの成立、PCR、登録、再認証
+#   tamper  TA-03〜TA-06  Quote の署名・nonce・PCR の値の改ざん、古い Quote の再提示
+#   relay   TA-07、TA-08、TA-15  別の AK、別の端末の TPM、Crypto-Binding
+#   stall   TA-09〜TA-12  応答の遅れ・通信断・TPM なし、成功前の遮断
 #   cipher  P3-03、P3-04  暗号スイートの不一致（P3-01 は basic、P3-02 は keys）
 # SM-01〜SM-15 は docs/switch-terminated-macsec-instructions.md 5 章の番号に対応する。
 # P2 は docs/phase2-phase3-instructions.md 4 章、P3 は 5 章の合格条件を分けたもの。
+#
+# TA は docs/testing/test-specification.md のアテステーションの試験の番号。端末の TPM は
+# swtpm で、端末ごとに別のプロセスにする。
 #
 # rd-supplicant の端末メニューは、人が番号を入力するのと同じく FIFO を標準入力にして操作
 # する。判定と観測事実を OUT_DIR/results.md に書き出す。
@@ -28,13 +35,13 @@ umask 022  # 結果は一般ユーザーが読める。秘密（$SEC）は pki.s
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 DIST=$(cd -- "${RD_DIST:-$root/build}" && pwd)
 SUP=$DIST/rd-supplicant SW=$DIST/rd-switch RAD=$DIST/rd-radius
-GROUPS_ALL=(basic attack fault keys keying session cipher)
+GROUPS_ALL=(basic attack fault keys keying session cipher attest tamper relay stall)
 group=''
 if [[ ${1:-} == --group ]]; then group=${2:?group}; shift 2; [[ " ${GROUPS_ALL[*]} " == *" $group "* ]] || { echo "unknown group: $group" >&2; exit 2; }; fi
 out=${1:-$root/logs/netns-$(date +%Y%m%dT%H%M%S)}
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 [[ ! -e $out ]] || { echo "exists: $out" >&2; exit 1; }
-for c in ip nft tcpdump ping python3 bridge; do command -v "$c" >/dev/null || { echo "missing $c" >&2; exit 1; }; done
+for c in ip nft tcpdump ping python3 bridge swtpm tpm2_createek; do command -v "$c" >/dev/null || { echo "missing $c" >&2; exit 1; }; done
 for b in rd-radius rd-switch rd-supplicant; do [[ -x $DIST/$b/bin/$b ]] || { echo "missing $DIST/$b/bin/$b (run make)" >&2; exit 1; }; done
 # 結果は、sudo の実行元のユーザーの所有にする（組ごとの実行と全体のまとめの終わりに直す）
 owner=${SUDO_UID:-0}:${SUDO_GID:-0}
@@ -44,7 +51,7 @@ trap 'chown -R "$owner" "$out"' EXIT
 out=$(cd -- "$out" && pwd)
 modprobe macsec 2>/dev/null || true
 
-# ------------------------------------------------ 全体: 7 つの組を同時に実行してまとめる
+# ------------------------------------------------ 全体: 11 の組を同時に実行してまとめる
 if [[ -z $group ]]; then
     pids=() status=0
     for g in "${GROUPS_ALL[@]}"; do
@@ -67,7 +74,7 @@ if [[ -z $group ]]; then
         echo "| --- | --- | --- | --- |"
         for g in "${GROUPS_ALL[@]}"; do cat "$out/$g/results.md" 2>/dev/null; done | sort -s -t'|' -k2,2
         echo
-        for n in $(printf 'SM-%02d ' $(seq 1 15)) $(printf 'P2-%02d ' $(seq 1 12)) $(printf 'P3-%02d ' $(seq 1 4)); do
+        for n in $(printf 'SM-%02d ' $(seq 1 15)) $(printf 'P2-%02d ' $(seq 1 12)) $(printf 'P3-%02d ' $(seq 1 4)) $(printf 'TA-%02d ' $(seq 1 15)); do
             rows=$(cat "$out"/*/results.md 2>/dev/null | grep "^| $n |" || true)
             if [[ -z $rows ]]; then v=未実施
             elif grep -q '| 不合格 |' <<< "$rows"; then v=不合格
@@ -92,6 +99,7 @@ NAS_ADDR=192.0.2.2 RADIUS_ADDR=192.0.2.1
 NS=rd-$group
 FRAMES=$root/tests/netns/macsec-frames.py INJECT=$root/tests/netns/inject.py KEYS=$root/tests/netns/eap_mka_keys.py
 SAK_BITS=256 SUITE=GCM-AES-256
+ATTEST_TIMEOUT=5
 MARK=deadbeefcafef00d1122334455667788
 MARK_BYTES=$(printf '\xde\xad\xbe\xef\xca\xfe\xf0\x0d')
 results=$out/results.md
@@ -99,7 +107,7 @@ LOG_FILE=$out/netns-lab.log
 fails=0 insufficient=0
 captures=() long_captures=()
 declare -A tfd tpid
-rpid='' swpid=''
+rpid='' swpid='' proxypid=''
 : > "$results"
 
 now() { local t=$EPOCHREALTIME; printf '%(%Y-%m-%dT%H:%M:%S)T.%s' "${t%.*}" "${t#*.}"; }
@@ -129,7 +137,8 @@ cleanup() {
     done
     sleep 1
     for s in a b; do stop_pid "${tpid[$s]:-}"; done
-    stop_pid "$swpid"; stop_pid "$rpid"
+    stop_pid "$swpid"; stop_pid "$rpid"; stop_pid "$proxypid"
+    for s in a b; do kill -CONT "${tpmpid[$s]:-}" 2>/dev/null; stop_pid "${tpmpid[$s]:-}"; done
     (( ${#captures[@]} + ${#long_captures[@]} )) && kill "${captures[@]}" "${long_captures[@]}" 2>/dev/null
     sleep 0.5
     for s in a b c h sw r; do ip netns del "$NS-$s" 2>/dev/null; done
@@ -155,7 +164,7 @@ start_term() { # start_term a|b [バンドル] [KEY=VALUE...]: メニュー付�
     mkfifo "$out/$s.menu"
     [[ -e $(console "$s") ]] && mv -- "$(console "$s")" "$(console "$s").$SECONDS"
     ip netns exec "$NS-$s" "$SUP/bin/rd-supplicant" "$SUP/etc/terminal-$s.conf.example" \
-        access_if=access0 "bundle=${2:-$SEC/$s}" "log_dir=$out" "${@:3}" < "$out/$s.menu" > "$(console "$s")" 2>&1 &
+        access_if=access0 "bundle=${2:-$SEC/$s}" "log_dir=$out" "tpm_tcti=$(tcti "$s")" "${@:3}" < "$out/$s.menu" > "$(console "$s")" 2>&1 &
     tpid[$s]=$!
     exec {fd}>"$out/$s.menu"
     tfd[$s]=$fd
@@ -268,6 +277,27 @@ blocked_both() {
 
 # ------------------------------------------------ 準備
 "$root/scripts/pki.sh" init "$SEC" >/dev/null
+# 端末ごとの swtpm と、アテステーションの登録。状態は $SEC/tpm-<端末>（秘密鍵を含む）に置く
+declare -A tpmpid
+tcti() { echo "swtpm:path=$SEC/tpm-$1/sock"; }
+start_tpm() { # start_tpm a|b: 電源を入れた直後の状態（PCR は初期値）で起動する
+    local d=$SEC/tpm-$1
+    mkdir -p "$d"
+    swtpm socket --tpm2 --tpmstate "dir=$d" --server "type=unixio,path=$d/sock" \
+        --ctrl "type=unixio,path=$d/sock.ctrl" --flags not-need-init,startup-clear > "$out/swtpm-$1.log" 2>&1 &
+    tpmpid[$1]=$!
+    wait_for 5 test -S "$d/sock" || { cat "$out/swtpm-$1.log"; die "swtpm $1 did not start"; }
+}
+stop_tpm() { stop_pid "${tpmpid[$1]:-}"; rm -f "$SEC/tpm-$1/sock" "$SEC/tpm-$1/sock.ctrl"; }
+tpm() { local s=$1; shift; TPM2TOOLS_TCTI=$(tcti "$s") "$@"; }
+enroll() { tpm "$1" "$root/scripts/attest-enroll.sh" "${1^^}" "$SEC/$1/client.pem" "$SEC/enroll-$1" > "$out/enroll-$1.log" 2>&1; }
+start_tpm a; start_tpm b
+enroll a & enroll_a=$!
+enroll b || { cat "$out/enroll-b.log"; die "enrollment failed (b)"; }
+wait "$enroll_a" || { cat "$out/enroll-a.log"; die "enrollment failed (a)"; }
+mkdir "$SEC/attest"
+cp "$SEC"/enroll-a/*.pub "$SEC"/enroll-b/*.pub "$SEC/attest/"
+cat "$SEC/enroll-a/registry.conf" "$SEC/enroll-b/registry.conf" > "$SEC/attest/registry.conf"
 for s in a b sw r; do ip netns add "$NS-$s"; in_ns "$NS-$s" ip link set lo up; done
 ip link add access0 netns "$NS-a" address "$MAC_A" type veth peer name "$PORT_A" netns "$NS-sw"
 ip link add access0 netns "$NS-b" address "$MAC_B" type veth peer name "$PORT_B" netns "$NS-sw"
@@ -285,7 +315,7 @@ start_radius() { # start_radius [raddb]: 動いていれば止めてから起動
     [[ -e $out/radius.console ]] && mv -- "$out/radius.console" "$out/radius.console.$SECONDS"
     ip netns exec "$NS-r" env FR_LIBRARY_PATH=/nonexistent "$RAD/bin/rd-radius" "$RAD/etc/radius.conf.example" \
         listen_if=ctl-r "listen_addr=$RADIUS_ADDR" "nas_addr=$NAS_ADDR" "bundle=$SEC/radius" \
-        "run_dir=$out/run/radius" "log_dir=$out" ${1:+"raddb=$1"} \
+        "attest_registry=${registry:-$SEC/attest/registry.conf}" "attest_timeout=$ATTEST_TIMEOUT" "run_dir=$out/run/radius" "log_dir=$out" ${1:+"raddb=$1"} \
         < /dev/null > "$out/radius.console" 2>&1 &
     rpid=$!
     wait_for 20 grep -q 'Ready to process requests' "$out/radius.console" || { cat "$out/radius.console"; die "RADIUS did not start"; }
@@ -298,6 +328,254 @@ connect_both() { # 両端末を接続し、両ポートの転送が許される�
     term_connect a || die "A の認証に失敗"
     term_connect b || die "B の認証に失敗"
     wait_for 30 both_open || die "両ポートの転送が許されない: $(forward_set)"
+}
+
+# ------------------------------------------------ attest・tamper・stall に共通
+DECISIONS=$out/run/radius/decisions.log
+decided_since() { tail -n +"$(( $1 + 1 ))" "$DECISIONS" 2>/dev/null; }
+decisions() { wc -l < "$DECISIONS" 2>/dev/null || echo 0; }
+has_denial() { decided_since "$1" | grep 'authz user=A .*結果=拒否' | grep -q -- "$2"; }
+refused_since() { switch_logged "$1" '段階=802.1X 認証 対象=lan-a.*結果=失敗'; }
+radius_events() { cat "$out"/radius.console* | grep '段階=アテステーション' | grep -c -- "$1" || true; }
+# A が拒否され、許可も KaY もなく、転送されず、B は影響を受けないことを確かめる
+check_denied() { # check_denied ID 条件 Switch のログの行 判定の行 RADIUS の理由
+    local id=$1 what=$2 n=$3 d=$4 reason=$5 found=0 ab
+    wait_for 25 has_denial "$d" "$reason" && found=1
+    # 拒否は reject_delay の後に届く。その前に端末を起動し直すと、新しい端末が前の接続の
+    # EAP-Failure を受け取って保留（heldPeriod）に入るので、届くまで待つ
+    wait_for 5 refused_since "$n" || true
+    ab=$(reach a "$MSEC_B")
+    pass_if "$id" "$what: 認可しない" "RADIUS の理由: $(decided_since "$d" | grep 'authz user=A' | tail -1 | grep -o '理由=[^ ]* *[^=]*' | sed 's/ 証明書CN$//'); Access-Accept $(decided_since "$d" | grep -c 'accept user=A' || true)、A の認可 $(switch_logged "$n" 'lan-a authorized' | wc -l)、KaY の起動 $(switch_logged "$n" 'lan-a KaY started' | wc -l); $(forward_set); A→B $ab" \
+        bash -c "[[ $found == 1 && $ab == 届かない && '$(forward_set)' != *macsec-a* && '$(forward_set)' == *macsec-b* ]] && ! tail -n +$((d + 1)) '$DECISIONS' | grep -q 'accept user=A' && ! tail -n +$((n + 1)) '$swlog' | grep -qE 'lan-a (authorized|KaY started)'"
+}
+# 端末 A を別の設定で起動して接続し、拒否を確かめてから終了する
+denied_with() { # denied_with ID 条件 RADIUS の理由 [KEY=VALUE...]
+    local id=$1 what=$2 reason=$3 n d; shift 3
+    start_term a "$SEC/a" "$@"
+    n=$(wc -l < "$swlog") d=$(decisions)
+    menu a 1 >/dev/null
+    check_denied "$id" "$what" "$n" "$d" "$reason"
+    term_quit a || true
+}
+recovers() { # recovers ID 説明: 正規の設定の A が認可されることを確かめる（対照）
+    start_term a
+    term_connect a || true
+    wait_for 30 both_open || true; wait_traffic
+    pass_if "$1" "$2" "$(forward_set); 許可から疎通確認まで $recovered_s 秒" test "$recovered_s" != なし
+}
+
+# ------------------------------------------------ attest
+run_attest() {
+    local n d s x first
+    start_switch "$swlog"
+    capture ta01 sw lan-a inout
+    connect_both
+    pass_if TA-01 "証明書認証とアテステーションの両方に成功: 双方向の MACsec 通信" "$(decided_since 0 | grep -c '結果=許可') 件の許可; $(forward_set)" macsec_ping_both
+    stop_captures
+    # 順序: アテステーションの成功 → Access-Accept → ポートの認可 → 最初の MKPDU（RADIUS と Switch の時計は同じ）
+    x=$(grep -h '対象=A/.*段階=\|段階=アテステーション 対象=A/.* 結果=成功' "$out/radius.console" | head -1 | cut -c1-26)
+    s=$(grep 'port lan-a authorized' "$swlog" | head -1 | cut -c1-26)
+    first=$(tcpdump -tttt -n -r "$out/ta01.pcap" 'ether proto 0x888e and ether[15] = 5' 2>/dev/null | head -1 | cut -c1-26 | tr ' ' T)
+    pass_if TA-01 "順序: アテステーションの成功 → 認可 → 最初の MKPDU" "$x → $s → $first" bash -c "[[ -n '$x' && -n '$s' && -n '$first' && '$x' < '$s' && '$s' < '$first' ]]"
+
+    # 再認証: 端末がセッションチケットと再開を求めても、毎回アテステーションを行う
+    term_disconnect a || true; term_quit a || true
+    cp -r "$SUP/templates" "$out/templates-resume"
+    sed -i 's/tls_disable_session_ticket=1/tls_disable_session_ticket=0/' "$out/templates-resume/auth.conf"
+    start_term a "$SEC/a" "template_dir=$out/templates-resume"
+    n=$(radius_events '対象=A/.*結果=成功') d=$(decisions)
+    term_connect a || true; wait_for 30 both_open || true
+    x=$(session_of a switch)
+    inject a eapol-start --dst 01:80:c2:00:00:03 --count 1
+    wait_for 15 session_changed a "$x" || true
+    wait_for 20 both_open || true; wait_traffic
+    x=$(( $(radius_events '対象=A/.*結果=成功') - n ))
+    pass_if TA-13 "再開を求める端末の接続と再認証: 毎回アテステーションを行う" "アテステーションの成功 $x 回、Access-Accept $(decided_since "$d" | grep -c 'accept user=A') 回; 許可から疎通確認まで $recovered_s 秒" \
+        test "$x" = 2 -a "$(decided_since "$d" | grep -c 'accept user=A')" = 2 -a "$recovered_s" != なし
+    term_disconnect a || true; term_quit a || true
+
+    # 証明書認証の失敗: アテステーションに進まない
+    "$root/scripts/pki.sh" init "$SEC/other" >/dev/null
+    cp -r "$SEC/a" "$SEC/a-bad"; cp "$SEC"/other/a/client.* "$SEC/a-bad/"
+    n=$(wc -l < "$swlog") d=$(decisions) x=$(radius_events '対象=A/')
+    start_term a "$SEC/a-bad"
+    menu a 1 >/dev/null
+    wait_for 15 eval "decided_since $d | grep -q 'reject user=A'" || true
+    wait_for 5 refused_since "$n" || true
+    pass_if TA-02 "別の CA の証明書: 認可せず、CHALLENGE も送らない" "$(decided_since "$d" | grep 'reject user=A' | head -1 | grep -o '理由=.*' | cut -c1-120); アテステーションの記録 $(( $(radius_events '対象=A/') - x )); $(forward_set)" \
+        bash -c "[[ $(radius_events '対象=A/') == $x && '$(forward_set)' != *macsec-a* ]] && tail -n +$((d + 1)) '$DECISIONS' | grep -q 'reject user=A' && ! tail -n +$((n + 1)) '$swlog' | grep -qE 'lan-a (authorized|KaY started)'"
+    term_quit a || true
+
+    # PCR が期待値と違う（起動後に PCR 7 を拡張する）。TPM を再起動すると期待値に戻る
+    tpm a tpm2_pcrextend "7:sha256=$(printf '5a%.0s' $(seq 1 32))"
+    denied_with TA-03 "PCR 7 が期待値と違う" "PCR の値が登録した期待値と一致しない"
+    stop_tpm a; start_tpm a
+    recovers TA-03 "TPM の再起動で PCR が期待値に戻ると成立（対照）"
+    term_disconnect a || true; term_quit a || true
+
+    # 登録の不備。端末の証明書と TPM は正しい
+    term_disconnect b || true
+    grep -v '^A ' "$SEC/attest/registry.conf" > "$SEC/attest/only-b.conf"
+    registry=$SEC/attest/only-b.conf start_radius
+    term_connect b || true; wait_for 30 port_open b || true
+    denied_with TA-07 "A の AK が登録されていない" "端末の AK が登録されていない"
+    term_disconnect b || true
+    sed "s/^A [0-9a-f]*/A $(printf '00%.0s' $(seq 1 32))/" "$SEC/attest/registry.conf" > "$SEC/attest/other-cert.conf"
+    registry=$SEC/attest/other-cert.conf start_radius
+    term_connect b || true; wait_for 30 port_open b || true
+    denied_with TA-14 "登録した証明書と違う証明書（CN と CA は正しい）" "端末証明書が、AK と一緒に登録したものと違う"
+}
+
+# ------------------------------------------------ tamper
+start_proxy() { # start_proxy 方法 [別の TPM のソケット]: 端末 A の TPM の前に中継を置く
+    stop_pid "$proxypid"
+    rm -rf "$SEC/proxy"; mkdir "$SEC/proxy"
+    ln -s "$SEC/tpm-a/sock.ctrl" "$SEC/proxy/sock.ctrl"
+    python3 -IB "$root/tests/netns/tpm_proxy.py" "$1" "$SEC/proxy/sock" "$SEC/tpm-a/sock" ${2:+"$2"} >> "$out/proxy.log" 2>&1 &
+    proxypid=$!
+    wait_for 5 test -S "$SEC/proxy/sock"
+}
+connect_b() {
+    start_switch "$swlog"
+    start_term b; term_connect b || die "B の認証に失敗"
+    wait_for 30 port_open b || true
+}
+run_tamper() {
+    local via="tpm_tcti=swtpm:path=$SEC/proxy/sock" n d
+    connect_b
+
+    start_proxy pass
+    start_term a "$SEC/a" "$via"; term_connect a || true; wait_for 30 both_open || true; wait_traffic
+    pass_if TA-04 "中継が何も変えなければ成立（対照）" "$(forward_set)" test "$recovered_s" != なし
+    term_disconnect a || true; term_quit a || true
+
+    start_proxy signature
+    denied_with TA-04 "Quote の署名を変えた" "Quote の署名が、この端末に登録した AK のものでない" "$via"
+    start_proxy nonce
+    denied_with TA-05 "別の nonce の Quote（署名は正しい）" "Quote が今回の nonce とトンネルのものでない" "$via"
+
+    # 1 回目は正規に成功し、その Quote を 2 回目の接続で使う
+    start_proxy replay
+    start_term a "$SEC/a" "$via"; term_connect a || true; wait_for 30 both_open || true
+    pass_if TA-06 "再提示する Quote の採取（1 回目は成立する。対照）" "$(forward_set)" both_open
+    term_disconnect a || true
+    n=$(wc -l < "$swlog") d=$(decisions)
+    menu a 1 >/dev/null
+    check_denied TA-06 "前の接続の Quote の再提示" "$n" "$d" "Quote が今回の nonce とトンネルのものでない"
+    term_quit a || true
+
+    # PCR が変わったのに、値だけを期待値に見せかける
+    start_proxy pcr
+    tpm a tpm2_pcrread sha256:0 >/dev/null
+    start_term a "$SEC/a" "$via"; term_connect a || true; wait_for 30 both_open || true
+    term_disconnect a || true
+    tpm a tpm2_pcrextend "4:sha256=$(printf '5a%.0s' $(seq 1 32))"
+    n=$(wc -l < "$swlog") d=$(decisions)
+    menu a 1 >/dev/null
+    check_denied TA-03 "PCR 4 が変わり、PCR の値だけを期待値に偽る" "$n" "$d" "PCR の値が Quote の pcrDigest と一致しない"
+    term_quit a || true
+}
+run_relay() {
+    local via="tpm_tcti=swtpm:path=$SEC/proxy/sock" n d
+    connect_b
+    # 登録していない AK。ActivateCredential は正規の AK で行い、サーバー側の検出を確かめる
+    tpm a tpm2_createak -C 0x81010001 -c "$SEC/ak2.ctx" -G ecc -g sha256 -s ecdsa >/dev/null
+    tpm a tpm2_flushcontext -t; tpm a tpm2_evictcontrol -C o -c "$SEC/ak2.ctx" 0x81010003 >/dev/null
+    tpm a tpm2_flushcontext -t || true; tpm a tpm2_flushcontext -s || true
+    start_proxy ak
+    denied_with TA-07 "登録していない AK（A の TPM の中の別の鍵）の Quote" "Quote の署名が、この端末に登録した AK のものでない" "$via"
+    start_proxy other "$SEC/tpm-b/sock"
+    denied_with TA-08 "B の TPM の AK で作った Quote を A の接続に流用" "Quote の署名が、この端末に登録した AK のものでない" "$via"
+    # A の証明書を B の機体（B の TPM）で使う。A 向けの資格情報を解けず、応答できない
+    start_term a "$SEC/a" "tpm_tcti=$(tcti b)"
+    n=$(wc -l < "$swlog"); d=$(decisions)
+    menu a 1 >/dev/null
+    wait_for 15 grep -q 'TPM2_ActivateCredential が失敗' "$(console a)" || true
+    sleep 3
+    pass_if TA-08 "A の証明書を B の TPM で使う: 認可しない" "$(grep -o '結果=失敗 理由=TPM2_Activate.*' "$(console a)" | head -1); Access-Accept $(decided_since "$d" | grep -c 'accept user=A' || true); $(forward_set)" \
+        bash -c "grep -q 'TPM2_ActivateCredential が失敗' '$(console a)' && [[ '$(forward_set)' != *macsec-a* && '$(forward_set)' == *macsec-b* ]] && ! tail -n +$((n + 1)) '$swlog' | grep -qE 'lan-a (authorized|KaY started)'"
+    term_quit a || true
+
+    # 内側方式の鍵が両端で違う: アテステーションは成功するが、Crypto-Binding で落ちる
+    cp -r "$RAD/raddb" "$out/raddb-inner-key"
+    python3 -IB - "$out/raddb-inner-key/sites-enabled/rd_lab" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+mark = '            &Tmp-String-0 := "許可"\n'
+assert text.count(mark) == 1
+head, tail = text.split(mark)
+at = head.rindex("        update control {")
+keys = "".join(f"            &{name} := 0x{'5a' * 64}\n" for name in ("EAP-MSK", "EAP-EMSK"))
+open(path, "w", encoding="utf-8").write(head[:at] + "        update reply {\n" + keys + "        }\n" + head[at:] + mark + tail)
+PY
+    start_radius "$out/raddb-inner-key"
+    start_term a
+    n=$(wc -l < "$swlog") d=$(decisions)
+    menu a 1 >/dev/null
+    wait_for 20 eval "decided_since $d | grep -q 'reject user=A'" || true
+    wait_for 5 refused_since "$n" || true
+    pass_if TA-15 "内側方式の鍵が両端で違う: アテステーションに成功しても、Crypto-Binding の不一致で認可しない" "Verifier の判定 $(grep '対象=A/' "$out/radius.console" | tail -1 | grep -o '結果=[^ ]*'); 端末のログ「$(grep -oh '[A-Z]* Compound MAC did not match' "$(ls -t "$out"/supplicant-A-wpa*.log | head -1)" | head -1)」; $(decided_since "$d" | grep 'reject user=A' | head -1 | grep -o '理由=.*' | cut -c1-90); Access-Accept $(decided_since "$d" | grep -c 'accept user=A' || true); $(forward_set)" \
+        bash -c "grep '対象=A/' '$out/radius.console' | tail -1 | grep -q '結果=成功' && grep -q 'Compound MAC did not match' '$(ls -t "$out"/supplicant-A-wpa*.log | head -1)' && tail -n +$((d + 1)) '$DECISIONS' | grep -q 'reject user=A' && ! tail -n +$((d + 1)) '$DECISIONS' | grep -q 'accept user=A' && [[ '$(forward_set)' != *macsec-a* ]] && ! tail -n +$((n + 1)) '$swlog' | grep -qE 'lan-a (authorized|KaY started)'"
+    term_quit a || true
+    start_radius
+    recovers TA-15 "正規の設定に戻すと成立（対照）"
+}
+
+# ------------------------------------------------ stall
+challenged() { (( $(radius_events '対象=A/.*結果=開始') > $1 )); }
+hold_attestation() { # A の TPM を止めて接続を始め、CHALLENGE が出るまで待つ。結果は held_n、held_d
+    local c; c=$(radius_events '対象=A/.*結果=開始')
+    kill -STOP "${tpmpid[a]}"
+    held_n=$(wc -l < "$swlog") held_d=$(decisions)
+    menu a 1 >/dev/null
+    wait_for 15 challenged "$c" || die "CHALLENGE が出ない"
+}
+run_stall() {
+    local x n t0
+    connect_b
+    start_term a
+
+    # 応答がない間は、ポートを開けず、MKA も始めない。その後に届いた応答は期限切れで拒否する
+    capture ta11 sw lan-a inout
+    hold_attestation; t0=$EPOCHREALTIME
+    : > "$out/ta11-forward.txt"
+    while (( ${EPOCHREALTIME/./} - ${t0/./} < (ATTEST_TIMEOUT + 1) * 1000000 )); do forward_set >> "$out/ta11-forward.txt"; sleep 0.3; done
+    x=$(reach a "$PLAIN_B")
+    pass_if TA-11 "アテステーションの完了前: ポートを開けない" "$(wc -l < "$out/ta11-forward.txt") 回の観測のうち A の転送を許したもの $(grep -c macsec-a "$out/ta11-forward.txt" || true); A の認可 $(switch_logged "$held_n" 'lan-a authorized' | wc -l); 平文 ping A→B $x" \
+        bash -c "! grep -q macsec-a '$out/ta11-forward.txt' && [[ $x == 届かない ]] && ! tail -n +$((held_n + 1)) '$swlog' | grep -q 'lan-a authorized'"
+    kill -CONT "${tpmpid[a]}"
+    check_denied TA-10 "応答が期限（$ATTEST_TIMEOUT 秒）を過ぎた" "$held_n" "$held_d" "EVIDENCE が期限を過ぎて届いた"
+    stop_captures
+    n=$(pcap_count ta11 'ether proto 0x888e and ether[15] = 5') x=$(pcap_count ta11 'ether proto 0x88e5')
+    pass_if TA-12 "アテステーションの完了前と失敗後: MKA も MACsec も始めない" "lan-a の EAPOL $(pcap_count ta11 'ether proto 0x888e')、うち MKPDU $n、MACsec $x; KaY の起動 $(switch_logged "$held_n" 'lan-a KaY started' | wc -l)" \
+        test "$n$x" = 00 -a "$(pcap_count ta11 'ether proto 0x888e')" -gt 0
+    term_quit a || true
+    recovers TA-10 "TPM が応答すると成立（対照）"
+    term_disconnect a || true
+
+    # アテステーションの途中でリンクが切れる
+    hold_attestation
+    in_ns "$NS-a" ip link set access0 down
+    sleep 1
+    kill -CONT "${tpmpid[a]}"
+    sleep 3
+    pass_if TA-09 "アテステーションの途中のリンク断: 認可しない" "Access-Accept $(decided_since "$held_d" | grep -c 'accept user=A' || true)、A の認可 $(switch_logged "$held_n" 'lan-a authorized' | wc -l); $(forward_set)" \
+        bash -c "[[ '$(forward_set)' != *macsec-a* && '$(forward_set)' == *macsec-b* ]] && ! tail -n +$((held_d + 1)) '$DECISIONS' | grep -q 'accept user=A'"
+    in_ns "$NS-a" ip link set access0 up
+    term_quit a || true
+    recovers TA-09 "リンクの復旧後の接続で成立（対照）"
+    term_disconnect a || true; term_quit a || true
+
+    # TPM がない（必要な情報を出せない）
+    n=$(wc -l < "$swlog") x=$(decisions)
+    start_term a "$SEC/a" "tpm_tcti=swtpm:path=$SEC/none"
+    menu a 1 >/dev/null
+    wait_for 15 grep -q 'TPM に接続できない' "$(console a)" || true
+    sleep 3
+    pass_if TA-14 "TPM がない端末: 認可しない" "$(grep -o '結果=失敗 理由=TPM に.*' "$(console a)" | head -1); Access-Accept $(decided_since "$x" | grep -c 'accept user=A' || true); $(forward_set)" \
+        bash -c "grep -q 'TPM に接続できない' '$(console a)' && [[ '$(forward_set)' != *macsec-a* ]] && ! tail -n +$((x + 1)) '$DECISIONS' | grep -q 'accept user=A' && ! tail -n +$((n + 1)) '$swlog' | grep -qE 'lan-a (authorized|KaY started)'"
+    term_quit a || true
 }
 
 # ------------------------------------------------ basic
