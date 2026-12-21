@@ -3,8 +3,8 @@
 RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。MACsec と MKA は、端末どうしではなく、端末ごとに Switch のアクセスポートで終端する（端末 A ⇔ Switch ⇔ 端末 B の 2 区間を、別々の鍵で保護する）。ビルドしたディレクトリから直接起動でき、別の物理 Linux 機に置いて有線 LAN でも試験できる。この README は、ビルド、起動、配布、各機での設定・起動・停止の手順を扱う。
 
 - 仕様: [基本設計書](docs/basic-design.md)（構成・配線・外から見た動作）、[詳細設計書](docs/detailed-design.md)（ソース・関数・処理の流れ・配備時のパス）、[端末のメニュー操作と障害時の内部動作](docs/supplicant-operation-and-faults.md)（各番号の処理、リンク断・異常終了、実機との違い）、[MKA・MACsec 技術資料](docs/mka_macsec_technical_reference.md)。作業の指示は[スイッチ終端への変更](docs/switch-terminated-macsec-instructions.md)と[Phase 2・3](docs/phase2-phase3-instructions.md)
-- 試験（32 件。機能 5、セキュリティ 16、信頼性 6、性能 5）: [試験仕様書](docs/testing/test-specification.md)（目的と合格基準）、[試験実施手順書](docs/testing/netns-test-procedure.md)（名前空間での操作）、[試験設計書](docs/testing/test-design.md)（要求・リスク、異常検知の仕組みと障害検知マトリクス、制限事項）、[性能試験計画書](docs/testing/performance-plan.md)、[トレーサビリティ表](docs/testing/traceability.md)
-- スイッチ終端の構成で実行した試験: `tests/netns-lab.sh` の 31 項目（SM-01〜15、P2-01〜12、P3-01〜04。[実施結果](docs/phase2-phase3-results.md)）。上の 32 件は、この構成に合わせて見直したが、まだ正式に実施していない
+- 試験（36 件。機能 5、セキュリティ 16、アテステーション 4、信頼性 6、性能 5）: [試験仕様書](docs/testing/test-specification.md)（目的と合格基準）、[試験実施手順書](docs/testing/netns-test-procedure.md)（名前空間での操作）、[試験設計書](docs/testing/test-design.md)（要求・リスク、異常検知の仕組みと障害検知マトリクス、制限事項）、[性能試験計画書](docs/testing/performance-plan.md)、[トレーサビリティ表](docs/testing/traceability.md)
+- この構成で実行した試験: `tests/netns-lab.sh` の 47 項目（SM-01〜15、P2-01〜12、P3-01〜04、TA-01〜16。[実施結果](docs/teap-attestation-results.md)）。上の 36 件は、この構成に合わせて見直したが、まだ正式に実施していない
 - ビルド構成・権限の簡素化（2026-12-21）の[変更内容と試験結果](docs/build-simplification.md)
 - 過去の試験（旧体系 T01〜T11。**端末間 MACsec の版の結果で、いまの構成の合格には使わない**）: [検査結果](docs/test-results.md)（QEMU 4 台の予備確認）、[旧 ID と新しい項目の対応](docs/test-spec.md)
 - 基準タグ（どれも端末間 MACsec の版）: `baseline-v0.2.3`（`baseline-v0.2.2` の実装のまま、T09 の改変点を Switch の中継点に移した検査と、接続中の SAK 世代交代の検査 T11 を足した版）。`baseline-v0.2.2`（`baseline-v0.2.1` の実装のまま、MACsec の追加検査 T08〜T10 と検査結果を足した版。アテステーション導入の比較基準）も固定のまま残す。`baseline-v0.2.1`（`baseline-v0.2.0` に試験判定用の事象ログと QEMU 4 台の試験・検査結果を足した版。方針は同じ）も固定のまま残す。`baseline-v0.2.0`（Ubuntu 24.04 での役割別ビルド、実機への配布、有線試験手順）は固定のまま残す。前の基本形 `baseline-v0.1.0`（単一機の netns 予備確認まで）は固定のまま残す
@@ -26,7 +26,7 @@ RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。MACsec と MKA は、端�
 | Linux Switch（構成 B のみ） | `rd-switch` | hostapd 2.12（Authenticator、KaY）、libnftables、libnl | `src/switch/` | Linux Switch |
 | 共有コード・ビルド定義 | — | — | `src/common/` | （各実行ファイルに組み込む） |
 
-各実行ファイルは C の main を持ち、OSS の機能を**同じプロセス内で**呼ぶ。EAP-TLS 1.3、RADIUS、MKA、暗号は OSS と OpenSSL が処理し、MACsec の暗号化・復号は、端末でも Switch でも Linux カーネルが行う（[責務の分担](docs/basic-design.md#35-責務の分担)）。MKA の鍵（CAK/CKN）は配らない。接続のたびに、端末と Switch が EAP-TLS の MSK から導出する（[鍵の流れ](docs/basic-design.md#41-認証から-sa-までの鍵の流れ)）。MACsec の暗号スイートは、全区間で GCM-AES-256。別プロセスの wpa_supplicant / hostapd / radiusd は起動せず、wpa_ctrl も外部コマンドも使わない。対話メニューは `rd-supplicant` にだけあり、`rd-radius` と `rd-switch` は非対話で動く。
+各実行ファイルは C の main を持ち、OSS の機能を**同じプロセス内で**呼ぶ。EAP-TEAP（TLS 1.2）、RADIUS、MKA、暗号は OSS と OpenSSL が処理し、端末の TPM によるアテステーションは TEAP の内側方式として自作のコードが行う（[仕様](docs/attestation-spec.md)）。MACsec の暗号化・復号は、端末でも Switch でも Linux カーネルが行う（[責務の分担](docs/basic-design.md#35-責務の分担)）。MKA の鍵（CAK/CKN）は配らない。接続のたびに、端末と Switch が TEAP の MSK から導出する（[鍵の流れ](docs/basic-design.md#41-認証から-sa-までの鍵の流れ)）。MACsec の暗号スイートは、全区間で GCM-AES-256。別プロセスの wpa_supplicant / hostapd / radiusd は起動せず、wpa_ctrl も外部コマンドも使わない。対話メニューは `rd-supplicant` にだけあり、`rd-radius` と `rd-switch` は非対話で動く。
 
 ## 1. ビルド機での作業（Ubuntu 24.04）
 
@@ -34,7 +34,7 @@ RADIUS / IEEE 802.1X / MACsec の最小構成ラボ。MACsec と MKA は、端�
 
 ```sh
 sudo apt install build-essential pkg-config patchelf curl libssl-dev libnl-3-dev \
-    libnl-genl-3-dev libnl-route-3-dev libnftables-dev libtalloc-dev
+    libnl-genl-3-dev libnl-route-3-dev libnftables-dev libtalloc-dev libtss2-dev
 make                      # 3 役割すべて。make -j4 のように並列でもよい
 make -C src/radius        # 1 役割だけなら、次のどれか
 make -C src/switch
@@ -52,10 +52,12 @@ make clean                # build/ を消す
 
 ```sh
 scripts/pki.sh init                       # 初回だけ。secrets/ を作る（1.3）
+# 初回だけ。端末の TPM を登録し、attest/ を作る（1.5）
 sudo modprobe macsec
 # RADIUS、Linux Switch、端末 A を、それぞれのターミナル（またはそれぞれの機体・名前空間）で起動する
 sudo build/rd-radius/bin/rd-radius build/rd-radius/etc/radius.conf.example \
-    listen_if=<RADIUS側NIC> bundle=secrets/radius run_dir=run/radius log_dir=logs
+    listen_if=<RADIUS側NIC> bundle=secrets/radius run_dir=run/radius log_dir=logs \
+    attest_registry=attest/registry.conf
 sudo build/rd-switch/bin/rd-switch build/rd-switch/etc/switch.conf.example \
     port_a=<A側NIC> port_b=<B側NIC> radius_if=<RADIUS側NIC> \
     secret_file=secrets/switch/radius.secret log_dir=logs
@@ -103,6 +105,20 @@ find "$D" -name secrets -prune -o -type d -exec chmod 0755 {} + -o -type f -exec
 ```
 
 `build/` は実行ファイルを含むので、`chown` の後に `make clean` して作り直すほうが確実。
+
+### 1.5 端末の TPM の登録（アテステーション）
+
+RADIUS は、登録した TPM を持ち、登録時と同じ PCR の値で起動した端末だけを認可する。端末ごとに 1 回、**正しい状態で起動した直後に**、その端末で行う（`tpm2-tools` が要る）。
+
+```sh
+sudo apt install tpm2-tools
+sudo TPM2TOOLS_TCTI=device:/dev/tpmrm0 scripts/attest-enroll.sh A secrets/a/client.pem enroll-a
+```
+
+- `enroll-a/` に `A.ak.pub`、`A.ek.pub`、`registry.conf` ができる。秘密は含まない。3 つを RADIUS の 1 つのディレクトリ（設定の `attest_registry` のある場所。例 `/etc/rd_lab/attest/`）に置く。B も同じようにし、`registry.conf` は A の行の下に B の行を足す。RADIUS を再起動すると反映する。
+- 見る PCR は既定で 0、2、4、7。4 番目の引数で変えられる。ファームウェア、ブートローダー、セキュアブートの設定を更新すると値が変わるので、登録し直す。
+- 物理 TPM の代わりに swtpm を使うときは、`tpm_tcti` と `TPM2TOOLS_TCTI` を `swtpm:path=<ソケット>` にする（[手順](docs/testing/netns-test-procedure.md#26-tpmswtpmの準備と登録)）。
+- 端末の証明書を発行し直したときも、登録し直す（証明書と AK を結び付けているため）。
 
 ## 2. 別の機体へ配布する（必要なときだけ）
 
@@ -192,7 +208,7 @@ sudo /opt/rd-supplicant/bin/rd-supplicant /etc/rd_lab/rd-supplicant.conf
 
 | メニュー | 動作 |
 | --- | --- |
-| 1) 接続 | アクセス NIC で EAP-TLS を始める。自端末の最終 EAP 成功を確認してから、その EAP セッションの鍵で KaY（MKA）を起動する。`auth_timeout` 秒以内に成功しなければ失敗とし、KaY は起動しない |
+| 1) 接続 | アクセス NIC で EAP-TEAP を始め、途中で TPM の Quote を示す。自端末の最終 EAP 成功を確認してから、その EAP セッションの鍵で KaY（MKA）を起動する。`auth_timeout` 秒以内に成功しなければ失敗とし、KaY は起動しない |
 | 2) 状態 | `state=disconnected / authenticating / authenticated-waiting-mka / sa-ready`、認証、KaY（principal、live peer、key server、送受信 SA）、MACsec ポリシー、MACsec IF を表示する |
 | 3) 切断 | EAPOL-Logoff を送り、KaY を止め（MACsec IF と SA を撤去）、認証を止める |
 | 4) 再接続 | 3) の後に 1) |
@@ -281,7 +297,7 @@ make -C tests/unit SANITIZE=1   # ASan・UBSan を有効にする（切り替え
 - 機器・NIC・ケーブルの対応
 - OS とカーネルの版
 - 商用 Switch の機種・FW・設定
-- ID ごとの判定と観測事実（EAP-TLS、ポート認可、MKA/SA、実通信を分ける）
+- ID ごとの判定と観測事実（EAP-TEAP、アテステーション、ポート認可、MKA/SA、実通信を分ける）
 - 各役割の事象ログ（`事象 段階=…`）と `decisions.log`。時刻と端末 MAC で同じ接続を突き合わせる
 
 構成 B（Linux Switch）、netns、QEMU 4 台の結果は予備確認として、構成 A（商用 Switch）とは分けて記録する。

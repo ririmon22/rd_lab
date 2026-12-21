@@ -27,7 +27,7 @@
 
 `rd-supplicant` の中では、次の 2 つが別々に動く。どちらも組み込みの wpa_supplicant のインターフェースで、同じ NIC（`access0`）を使う。
 
-- **auth**: 有線 802.1X の認証（EAP-TLS）
+- **auth**: 有線 802.1X の認証（EAP-TEAP。途中で TPM を使う）
 - **KaY**: auth の MSK から導出した CAK/CKN で Switch と MKA を行い、`macsec0` を作って使う
 
 状態は 0.2 秒ごとに次の順で判定する（`derive_connection_state()`）。
@@ -53,7 +53,7 @@
 | | `bring_interface_up()` | `access0` を up にする。**リンク（ケーブル）があるかは見ない** |
 | | `add_wpa_interface("wired", "auth.conf")` | 設定をメモリ上で作り、auth を始める。証明書と秘密鍵を読む |
 | | `eapol_sm_configure()` | EAPOL-Start の再送を 5 秒ごとにする。状態が `authenticating` になる |
-| 2.0 秒 | EAPOL-Start、EAP-TLS | Switch が RADIUS との間を中継し、互いの証明書を検証する |
+| 2.0 秒 | EAPOL-Start、EAP-TEAP | Switch が RADIUS との間を中継し、互いの証明書を検証した後、TPM の Quote を RADIUS が判定する |
 | 2.02 秒 | Switch | ポートを認可する。**転送はまだ止めたまま**。Access-Accept の MSK から CAK/CKN を導出し、KaY を始める |
 | 2.2 秒 | `check_authentication_progress()` → `start_kay()` | 0.2 秒ごとの確認で成功に気付き、KaY を用意する。状態が `authenticated-waiting-mka` になる |
 | 3.4 秒 | `create_mka_actor()` | 自分の MSK から CAK/CKN を導出し、MKA を始める。`macsec0` ができ、198.18.30.11/24 を付ける |

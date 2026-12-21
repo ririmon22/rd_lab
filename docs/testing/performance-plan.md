@@ -13,7 +13,7 @@
 
 | 区分 | 対象 | 優先度 |
 | --- | --- | --- |
-| 開通時間と区間の内訳 | EAP-TLS 認証時間、RADIUS の処理時間、Switch の認可反映、CAK/CKN の導出と KaY の開始、SAK の配布、転送の許可、MKA の確立、MACsec の設定（SA の有効化）、最初のデータの到達、総時間と各区間の割合 | 高（TC-PRF-001） |
+| 開通時間と区間の内訳 | EAP-TEAP 認証時間（アテステーションを含む）、RADIUS の処理時間、Switch の認可反映、CAK/CKN の導出と KaY の開始、SAK の配布、転送の許可、MKA の確立、MACsec の設定（SA の有効化）、最初のデータの到達、総時間と各区間の割合 | 高（TC-PRF-001） |
 | 認可の反映・解除と再接続 | 認可の反映、Logoff から認可解除まで、再接続の開通時間 | 中（TC-PRF-002） |
 | 鍵更新 | SAK の更新にかかる時間、更新中の通信の継続、通信断の時間、損失、更新の前後の遅延 | 高（TC-PRF-003） |
 | 障害からの復旧 | RADIUS・Switch の再起動、リンク断、MKA の欠落の後に通信が戻るまで | 中（TC-PRF-004） |
@@ -63,7 +63,7 @@
 | E04 | ポート A の認可 | SW | Switch の事象ログ `段階=ポート認可 結果=認可`。転送はまだ始まらない |
 | E04k | Switch の KaY の開始 | SW | Switch の事象ログ `段階=MKA 対象=<ポート A> 結果=開始`（CAK/CKN の導出を含む） |
 | E05w | EAP-Success（回線上） | SW | ポート A の送信の捕捉で、A 宛ての EAP-Success |
-| E05 | 端末 A の最終 EAP 成功 | A | 端末 A の事象ログ `段階=EAP-TLS 結果=成功` |
+| E05 | 端末 A の最終 EAP 成功 | A | 端末 A の事象ログ `段階=EAP-TEAP 結果=成功` |
 | E06 | KaY の起動 | A | 端末 A の事象ログ `段階=MKA 結果=開始`（CAK/CKN の導出を含む） |
 | E07 | A の最初の MKPDU | SW | ポート A の受信の捕捉で、送信元 A・EAPOL packet type 5 の最初のフレーム |
 | E08 | SAK の配布 | SW | Switch（Key Server）が送った、Distributed SAK のパラメータを含む最初の MKPDU（ポート A の捕捉だけ。区間 B の配布は含めない。`tshark` で MKA のパラメータの種類を判定） |
@@ -79,8 +79,8 @@
 
 | ID | 区間 | 定義 | 時計 | 依頼の指標との対応 |
 | --- | --- | --- | --- | --- |
-| S-AUTH | EAP-TLS 認証時間（端末から見た） | E05 − E00 | A | EAP-TLS 認証時間 |
-| S-AUTH-W | EAP-TLS 認証時間（回線上） | E05w − E01 | SW | 同上（端末の処理を含まない） |
+| S-AUTH | EAP-TEAP 認証時間（端末から見た） | E05 − E00 | A | EAP-TEAP 認証時間 |
+| S-AUTH-W | EAP-TEAP 認証時間（回線上） | E05w − E01 | SW | 同上（端末の処理を含まない） |
 | S-RAD | RADIUS の処理時間 | 一連の Access-Request ごとの（応答の時刻 − 要求の時刻）の合計。往復の回数も記録 | SW | RADIUS 認証処理時間 |
 | S-RAD-LAST | 最後の往復 | E03 − 最後の Access-Request | SW | 同上（判定の処理を含む往復） |
 | S-AUTHZ | 認可の反映 | E04 − E03 | SW | （Switch の処理） |
@@ -158,3 +158,13 @@ PRF-005 の平文の経路は、製品の Switch と別に作る。物理 NIC �
 | 片方向遅延 | 機体の間の時刻同期の精度を検証していないので、RTT と同じ機体の区間だけを使う |
 | 多数の端末での容量・拡張性、長時間（24 時間）の変化 | 構成が端末 2 台に限られる。長時間の試験は対象外 |
 | RFC 2544 に準拠したベンチマーク | 測定の項目を参考にするだけ。準拠に必要な手順・機器を用意していない |
+
+## 付録: 認証の区間だけの比較（`--group perf`）
+
+EAP-TLS の版との比較のために、認証の区間だけを自動で測る。定義と 2026-12-21 の値は[実施結果 4 章](../teap-attestation-results.md#4-認証時間特性評価)。TC-PRF-001 の代わりにはならない（開通の全区間を測らず、判定もしない）。
+
+```bash
+sudo RD_DIST=<EAP-TLS の版の build> tests/netns-lab.sh --group perf logs/perf-tls1    # 基準
+sudo tests/netns-lab.sh --group perf logs/perf-teap1                                  # 評価。この 2 つを交互にくり返す
+python3 tests/netns/auth_perf.py --summary logs/perf-teap?/perf.csv
+```

@@ -22,6 +22,8 @@
 #   relay   TA-07、TA-08、TA-15、TA-16  別の AK、別の端末の TPM、Crypto-Binding、最終判定
 #   stall   TA-09〜TA-12  応答の遅れ・通信断・TPM なし、成功前の遮断
 #   cipher  P3-03、P3-04  暗号スイートの不一致（P3-01 は basic、P3-02 は keys）
+# perf は合否のない測定で、--group perf でだけ動く: 端末 A の再認証を PERF_COUNT 回（既定 50）
+# 行い、所要時間を perf.csv に残す。RD_DIST を変えると、同じ環境で別の版を測れる。
 # SM-01〜SM-15 は docs/switch-terminated-macsec-instructions.md 5 章の番号に対応する。
 # P2 は docs/phase2-phase3-instructions.md 4 章、P3 は 5 章の合格条件を分けたもの。
 #
@@ -37,7 +39,7 @@ DIST=$(cd -- "${RD_DIST:-$root/build}" && pwd)
 SUP=$DIST/rd-supplicant SW=$DIST/rd-switch RAD=$DIST/rd-radius
 GROUPS_ALL=(basic attack fault keys keying session cipher attest tamper relay stall)
 group=''
-if [[ ${1:-} == --group ]]; then group=${2:?group}; shift 2; [[ " ${GROUPS_ALL[*]} " == *" $group "* ]] || { echo "unknown group: $group" >&2; exit 2; }; fi
+if [[ ${1:-} == --group ]]; then group=${2:?group}; shift 2; [[ " ${GROUPS_ALL[*]} perf " == *" $group "* ]] || { echo "unknown group: $group" >&2; exit 2; }; fi
 out=${1:-$root/logs/netns-$(date +%Y%m%dT%H%M%S)}
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 [[ ! -e $out ]] || { echo "exists: $out" >&2; exit 1; }
@@ -1117,6 +1119,22 @@ run_cipher() {
     stop_captures
     pass_if P3-04 "端末が暗号スイートの不一致を検出して切断" "A=$(term_state a); A が送った MACsec フレーム $(pcap_count cipher-128 "ether proto 0x88e5 and ether src $MAC_A")" \
         bash -c "grep -q 'MKA cipher suite is not GCM-AES-256' '$(console a)' && [[ $(term_state a) == disconnected && $(pcap_count cipher-128 "ether proto 0x88e5 and ether src $MAC_A") == 0 ]]"
+}
+
+# ------------------------------------------------ perf
+run_perf() {
+    local count=${PERF_COUNT:-50} i
+    start_switch "$swlog"
+    start_term a; term_connect a || die "A の認証に失敗"
+    # 再認証も、再開なしの完全なハンドシェイクになる。MKA の成立は待たず、認証だけを測る
+    for ((i = 1; i < count; i++)); do
+        sleep 1
+        inject a eapol-start --dst 01:80:c2:00:00:03 --count 1
+    done
+    sleep 2
+    python3 -IB "$root/tests/netns/auth_perf.py" "$out" "$count"
+    python3 -IB "$root/tests/netns/auth_perf.py" --summary "$out/perf.csv" | tee "$out/perf.md"
+    record 性能 "認証時間（端末 A、$count 回）" 記録 "$(sed -n 1p "$out/perf.md"); RADIUS の往復 $(grep -o '結果=成功 理由=RADIUS Access-Accept。要求 [0-9]* 件' "$swlog" | grep -o '[0-9]* 件' | sort | uniq -c | tr -s ' \n' ' ')"
 }
 
 "run_$group"

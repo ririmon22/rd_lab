@@ -2,8 +2,8 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | スイッチ終端 MACsec の版（ブランチ `feature/switch-terminated-macsec`、2026-12-21）。前の版 `baseline-v0.2.3` は端末間 MACsec（実装は `baseline-v0.2.1` と同じ。`baseline-v0.2.2` で MACsec の追加検査 T08〜T10 の観測方法を、`baseline-v0.2.3` で T09 の Switch の中継点での改変と T11 の SAK の世代交代の観測方法を足した。`baseline-v0.2.1` は `baseline-v0.2.0` に試験判定用の事象ログを足した版。認証・認可・鍵処理の方針は同じ） |
-| 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[試験仕様書](testing/test-specification.md)（32 件の判定基準）、[検査結果](test-results.md)（旧体系 T01〜T11） |
+| 版 | TEAP とアテステーションの版（ブランチ `feature/teap-attestation`、2026-12-21）。スイッチ終端 MACsec の版（`feature/switch-terminated-macsec`）から、EAP 方式とアテステーション、認可の条件を変えた。端末間 MACsec の `baseline-v0.2.3` は端末間 MACsec（実装は `baseline-v0.2.1` と同じ。`baseline-v0.2.2` で MACsec の追加検査 T08〜T10 の観測方法を、`baseline-v0.2.3` で T09 の Switch の中継点での改変と T11 の SAK の世代交代の観測方法を足した。`baseline-v0.2.1` は `baseline-v0.2.0` に試験判定用の事象ログを足した版。認証・認可・鍵処理の方針は同じ） |
+| 上位文書 | [基本設計書](basic-design.md)（外から見た振る舞い）、[試験仕様書](testing/test-specification.md)（36 件の判定基準）、[アテステーション仕様](attestation-spec.md)（メッセージと判定）、[検査結果](test-results.md)（旧体系 T01〜T11） |
 | 対象 | `src/common/`、`src/supplicant/`、`src/switch/`、`src/radius/` の C ソース、Makefile、設定例・テンプレート・raddb、ルートの `Makefile`、`scripts/`、`tests/` |
 
 この文書は、基本設計の振る舞いを内部でどう実現するかを、現行コードを追える粒度で書く。対象はモジュール分割、主要関数、データ、処理の流れ、異常時の処理、資源と秘密の扱い、ビルド成果物と実機に配備したときのパス解決。処理の根拠には `ファイル: 関数名` の形でソースを示す。OSS の関数は、採用版のソースで確認した名前を書く。
@@ -15,10 +15,13 @@ flowchart TB
     subgraph own["自作（C）"]
         C["src/common/rd_common.c<br/>設定・配備先・ログ・経路確認・秘密・テンプレート・memfd"]
         MS["src/common/rd_mka_status.c<br/>KaY の MKA・SA の状態の読み取り"]
+        AM["src/common/rd_attest_message.c・rd_attest_keys.c<br/>アテステーションのメッセージ・鍵の導出"]
         SU["src/supplicant/main.c<br/>main・メニュー・状態判定"]
+        AP["src/supplicant/attest_peer.c・tpm_device.c<br/>内側方式 RDATTEST・TPM の操作"]
         SW["src/switch/main.c<br/>main・NIC/経路/鍵の確認・ブリッジ・nft・KaY の開始停止・転送の許可"]
         ML["src/switch/macsec_link.c<br/>MACsec 仮想 NIC の作成・削除"]
         RA["src/radius/main.c<br/>main・起動手順・シグナル"]
+        RT["src/radius/rlm_rd_teap.c ほか<br/>FreeRADIUS のモジュール: トンネルの値・Verifier・最終判定"]
     end
     subgraph oss["組み込む OSS（同じプロセス内）"]
         W["wpa_supplicant 2.12 のオブジェクト<br/>（main_none.o を除く）"]
@@ -26,6 +29,7 @@ flowchart TB
         F["FreeRADIUS 3.2.11 の radiusd オブジェクト<br/>（radiusd.o を除く）＋ libfreeradius-*<br/>＋ rlm_* モジュール（dlopen）"]
         N["libnftables"]
         O["OpenSSL / libnl / talloc"]
+        T["tpm2-tss（libtss2）"]
     end
     K["Linux カーネル<br/>MACsec・ブリッジ・nftables"]
     SU --> C
@@ -35,6 +39,13 @@ flowchart TB
     SW --> ML
     ML --> O
     RA --> C
+    SU --> AP
+    AP --> AM
+    AP --> T
+    AP -->|"内側の EAP 方式として登録"| W
+    F -->|"dlopen"| RT
+    RT --> AM
+    RT --> T
     SU --> W
     SW --> H
     SW --> N
@@ -54,11 +65,15 @@ flowchart TB
 | `src/common/` | `rd_common.h`、`rd_common.c` | 3 役割が共有する関数（OSS のヘッダに依存しない） |
 | `src/common/` | `rd_mka_status.h`、`rd_mka_status.c` | 端末と Switch が共有する、KaY の MKA・SA の状態の読み取り（hostap の内部ヘッダを使う。各役割が自分の hostap と同じ `CFLAGS` でコンパイルする） |
 | `src/common/` | `rd_eap_session.h`、`rd_eap_session.c` | EAP Session-Id の検査・比較・ログ用の短い表示（OSS のヘッダに依存しない） |
+| `src/common/` | `rd_attest_message.{h,c}`、`rd_attest_keys.{h,c}` | アテステーションのメッセージの符号化・復号、qualifyingData と内側の鍵の導出（端末と RADIUS が共有） |
 | `src/common/` | `rd_macsec_cipher.h`、`rd_macsec_cipher.c` | カーネルの MACsec 仮想 NIC の暗号スイートが GCM-AES-256 かを、libnl で読んで確かめる |
 | `src/common/` | `oss.mk` | 3 役割の Makefile の共通部分（OSS の版・URL・SHA-256、取得・照合・展開、上流 Makefile の変数の読み出し） |
+| `src/supplicant/` | `attest_peer.{c,h}`、`tpm_device.{c,h}`、`teap_layout_check.c` | 内側方式 RDATTEST の端末側、TPM の操作（ESYS）、組み込む OSS の構造体の前提のコンパイル時の検査 |
 | `src/supplicant/` | `main.c`、`Makefile`、`wpa_supplicant.config`、`templates/`（auth.conf、kay.conf）、`etc/terminal-{a,b}.conf.example`、`runtime.md` | 端末 A/B |
 | `src/switch/` | `main.c`、`macsec_link.{c,h}`、`Makefile`、`hostapd.config`、`templates/`（hostapd.conf、kay.conf、port.nft）、`etc/switch.conf.example`、`runtime.md` | Linux Switch |
+| `src/radius/` | `rlm_rd_teap.c`、`teap_tunnel.{c,h}`、`attest_registry.{c,h}`、`attest_verifier.{c,h}`、`tpm_crypto.{c,h}` | モジュール `rd_teap`（6.4） |
 | `src/radius/` | `main.c`、`Makefile`、`raddb/`、`etc/radius.conf.example`、`runtime.md` | RADIUS |
+| `scripts/` | `attest-enroll.sh` | 端末の TPM の登録（配布物の `tools/` にも入る） |
 | `scripts/` | `pki.sh`、`mkdist.sh` | 証明書と秘密の発行（役割別バンドル。MKA の鍵は発行しない）、配布用の tar の作成（`make dist`） |
 | `tests/` | `netns-lab.sh`、`send-frames.py`、`switch-observe.sh`、`check-secrets.sh`、`unit/`、`netns/` | netns 予備確認、試験フレーム注入、Linux Switch の観測、秘密混入検査、[試験実施手順書](testing/netns-test-procedure.md)の補助スクリプト（`netns/`）、共通処理の単体試験（`unit/`）。`send-frames.py` と `switch-observe.sh` は配布用の tar の `tools/` にも入る |
 
@@ -87,7 +102,7 @@ flowchart TB
 
 | 役割 | ビルド設定 | リンク方法 | 主な依存ライブラリ |
 | --- | --- | --- | --- |
-| `rd-supplicant` | `src/supplicant/wpa_supplicant.config`（wired、macsec_linux、MACsec、EAP-TLS、TLS 1.3、OpenSSL、libnl。制御インターフェースなし） | 上流の `CONFIG_MAIN=main_none` でオブジェクトを `build/obj/wpa` に作り、`main_none.o` を除いた `OBJS` を `main.o`、`rd_common.o` とリンクする（`src/supplicant/Makefile`） | libnl-3、libnl-genl-3、libnl-route-3、libssl、libcrypto |
+| `rd-supplicant` | `src/supplicant/wpa_supplicant.config`（wired、macsec_linux、MACsec、EAP-TEAP、OpenSSL、libnl。制御インターフェースなし） | 上流の `CONFIG_MAIN=main_none` でオブジェクトを `build/obj/wpa` に作り、`main_none.o` を除いた `OBJS` を `main.o`、`rd_common.o` とリンクする（`src/supplicant/Makefile`） | libnl-3、libnl-genl-3、libnl-route-3、libssl、libcrypto、libtss2-esys・mu・tctildr |
 | `rd-switch` | `src/switch/hostapd.config`（wired と macsec_linux のドライバ、`CONFIG_MACSEC`、`CONFIG_L2_PACKET`、libnl、OpenSSL、`CONFIG_NO_CTRL_IFACE`、`CONFIG_NO_VLAN`）。`CONFIG_L2_PACKET=y` がないと、上流の Makefile は何も送受信しない `l2_packet_none` をリンクし、MKPDU が出ない | 上流のオブジェクトを `build/obj/hostapd` に作り、`hostapd/main.o` を除いた `OBJS` を自作オブジェクトと libnftables にリンクする（`src/switch/Makefile`） | libcrypto、libnftables、libnl-3、libnl-genl-3、libnl-route-3 |
 | `rd-radius` | `configure --prefix=build/freeradius --without-rlm_sql --without-pcre` の後に `make` と `make install` | 上流の `src/main/radiusd.mk` の `SOURCES` を読み出して `radiusd.c` を除き、対応する `build/objs/src/main/*.o` を自作オブジェクトとリンクする。`-lfreeradius-server -lfreeradius-radius -lfreeradius-eap`、`-Wl,-export-dynamic`（dlopen する rlm_* のため）、`-Wl,-rpath,'$ORIGIN/../lib'` を付ける（`src/radius/Makefile`） | libfreeradius-*、libssl、libcrypto、libtalloc、libcrypt |
 
@@ -99,7 +114,7 @@ flowchart TB
 | --- | --- |
 | `rd-supplicant` | `bin/rd-supplicant`、`templates/auth.conf`、`templates/kay.conf`、`etc/terminal-{a,b}.conf.example` |
 | `rd-switch` | `bin/rd-switch`、`templates/hostapd.conf`、`templates/kay.conf`、`templates/port.nft`、`etc/switch.conf.example` |
-| `rd-radius` | `bin/rd-radius`、`lib/`（libfreeradius-eap/radius/server.so、rlm_eap.so、rlm_eap_tls.so、rlm_linelog.so）、`share/freeradius/`（辞書）、`raddb/`、`etc/radius.conf.example` |
+| `rd-radius` | `bin/rd-radius`、`lib/`（libfreeradius-eap/radius/server.so、rlm_eap.so、rlm_eap_teap.so、rlm_linelog.so、自作の rlm_rd_teap.so）、`share/freeradius/`（辞書）、`raddb/`、`etc/radius.conf.example` |
 
 `rd-radius` の同梱ライブラリは、`src/radius/Makefile` の `FR_LIBRARIES` に挙げた 6 つ。上流は RUNPATH に `build/freeradius/lib` の絶対パスを入れるので、`patchelf --set-rpath '$ORIGIN'` で書き換える。
 
@@ -166,8 +181,9 @@ flowchart TB
 | 役割 | 段階 | 出す契機と、理由に入れるもの |
 | --- | --- | --- |
 | 端末 | 接続、EAP | 接続の開始（Identity、期待するサーバー名、期限）。Authenticator からの EAP 要求（回数） |
-| 端末 | EAP-TLS サーバー証明書検証 | wpa_supplicant の `CTRL-EVENT-EAP-STATUS`（remote certificate verification）と `CTRL-EVENT-EAP-TLS-CERT-ERROR`（reason、depth、subject、err）。成功時は確認した内容 |
-| 端末 | EAP-TLS | 成功（EAP-Success）。失敗（端末が拒否した理由、送受信した TLS アラート。理由を取れない場合は「TLS 交換の後に EAP-Failure」という事実）。タイムアウト（EAP 開始・EAP-Failure の回数、サーバー証明書の検証の到達、wpa_state、最後の理由） |
+| 端末 | EAP-TEAP サーバー証明書検証 | wpa_supplicant の `CTRL-EVENT-EAP-STATUS`（remote certificate verification）と `CTRL-EVENT-EAP-TLS-CERT-ERROR`（reason、depth、subject、err）。成功時は確認した内容 |
+| 端末 | アテステーション | 応答（TPM の処理時間）、または応答できない理由。判定はしない |
+| 端末 | EAP-TEAP | 成功（EAP-Success）。失敗（端末が拒否した理由、送受信した TLS アラート。理由を取れない場合は「TLS 交換の後に EAP-Failure」という事実）。タイムアウト（EAP 開始・EAP-Failure の回数、サーバー証明書の検証の到達、wpa_state、最後の理由） |
 | 端末 | ポート認可（端末側）、MKA | 最終 EAP 成功の確認、KaY の起動・起動失敗 |
 | 端末 | MKA/SA | live/potential peer 数、Key Server、送受信 SA 数が変わったとき（200 ms ごとの `on_periodic_tick` で比べる）。KaY 起動から 60 秒たっても送受信 SA がそろわないとき 1 回だけ「タイムアウト」（動作は変えない。OSS ログ中の ICV 不一致の件数を添える） |
 | 端末 | 切断 | Logoff 送信・停止の別、契機（メニュー、認証タイムアウト、シグナル）、直前の状態と SA 数 |
@@ -177,7 +193,8 @@ flowchart TB
 | Switch | データ転送 | 転送の許可・遮断と、その時の 5 つの条件（`eap=… authorized=… mka=… sa=… link=…`）。リースの更新の失敗、nftables の更新の失敗 |
 | Switch | RADIUS 要求 | 再送（応答待ち）ごとと、`No response from Authentication server` のとき。応答が届く間は出さない |
 | RADIUS | RADIUS 稼働 | 待ち受けの開始と停止（rd-radius） |
-| RADIUS | 認可（証明書の CN）、認証・認可 | `decisions.log` の `authz` 行（証明書の検証を通った後の認可判定と理由、証明書の CN・発行者・有効期限・シリアル）と、`accept`・`reject` 行の末尾（拒否は `Module-Failure-Message` の先頭） |
+| RADIUS | アテステーション | CHALLENGE の送信（PCR の数、期限）と、判定の結果・理由（標準出力と RADIUS のログ） |
+| RADIUS | 認可（証明書の CN とアテステーション）、認証・認可 | `decisions.log` の `authz` 行（証明書の検証を通った後の認可判定と理由、証明書の CN・発行者・有効期限・シリアル）と、`accept`・`reject` 行の末尾（拒否は `Module-Failure-Message` の先頭） |
 
 ポート・種別ごとの入出力は、常時のログには出さず、試験の前後に `switch-observe.sh snap/diff` で集計する。
 
@@ -187,11 +204,11 @@ flowchart TB
 | --- | --- | --- | --- |
 | 時刻 | 行頭（マイクロ秒、ISO 8601） | 行頭（同左） | `decisions.log` の行頭（秒） |
 | 端末・ポート | `対象=<ID>/<アクセス NIC の MAC>` | `対象=<ポートの NIC>/<端末 MAC>` | `user=<EAP Identity>`、`calling=<端末 MAC（ハイフン区切り、大文字）>`、`nas=<ポートの NIC>` |
-| 処理段階 | 接続、EAP、EAP-TLS サーバー証明書検証、EAP-TLS、ポート認可（端末側）、MKA、MKA/SA、切断 | 802.1X、802.1X 認証、RADIUS 要求、ポート認可、MKA、MKA/SA、データ転送 | 認可（証明書の CN）、認証・認可、RADIUS 稼働 |
+| 処理段階 | 接続、EAP、EAP-TEAP サーバー証明書検証、アテステーション、EAP-TEAP、ポート認可（端末側）、MKA、MKA/SA、切断 | 802.1X、802.1X 認証、RADIUS 要求、ポート認可、MKA、MKA/SA、データ転送 | アテステーション、認可（証明書の CN とアテステーション）、認証・認可、RADIUS 稼働 |
 | 結果 | 開始、成功、失敗、タイムアウト、TLSアラート送信/受信、Authorized、送受信SA有効、対向確認済み・SA待ち、対向喪失、対向未確認、停止 など | 成功、失敗、再送（応答待ち）、応答なし、EAPOL-Logoff受信、認可、解除、送受信SA有効、未成立、許可、遮断、許可できない | 許可、拒否、受理、待受開始、停止 |
 | 理由 | 端末が取得できた理由（証明書検証のエラー、TLS アラート）。取れない場合は観測した事実（「TLS 交換の後に EAP-Failure を受信」、EAP 開始・失敗の回数、wpa_state、ICV 不一致の件数） | 契機（認証成功、Logoff、リンクの断、hostapd による削除）、転送の 6 条件、RADIUS の要求・応答・再送の件数 | `Module-Failure-Message` の先頭、CN の認可の理由、証明書の CN・発行者・有効期限・シリアル |
 
-例（**端末間 MACsec の版**の QEMU 4 台の T06 R1 の準備で、端末 A が接続したとき。行の一部を省いた。いまの版では、ポート認可の結果は `認可`、端末の `key_server` は `no` になり、Switch に `段階=MKA/SA` と `段階=データ転送` の行が加わる。`段階=MKA` の理由は「EAP セッション xxxxxxxx の MSK から CAK/CKN を導出」になる）:
+例（**端末間 MACsec・EAP-TLS の版**の QEMU 4 台の T06 R1 の準備で、端末 A が接続したとき。行の一部を省いた。いまの版では、ポート認可の結果は `認可`、端末の `key_server` は `no` になり、Switch に `段階=MKA/SA` と `段階=データ転送` の行が加わる。`段階=MKA` の理由は「EAP セッション xxxxxxxx の MSK から CAK/CKN を導出」になる）:
 
 ```
 2026-12-12T05:46:54.946562 [supplicant A] 事象 段階=接続 対象=A/52:54:00:a0:00:01 結果=開始 理由=EAP-TLS を開始（Identity=A、期待するサーバー名=radius.rd-lab.test、期限 30 秒）
@@ -207,7 +224,7 @@ flowchart TB
 
 既知の集計不具合: Switch の「802.1X 認証」の RADIUS 要求・応答・再送の件数（`struct access_port` の `radius_requests_sent`、`radius_responses_received`、`radius_retransmissions`）は、認証の成功・失敗の事象を出したときにだけ 0 に戻す。RADIUS の応答がないまま端末側がタイムアウトした試行の件数は、そのポートの次の認証の行に足される（QEMU 4 台の T06 復帰時に `要求 7 件、応答 6 件、再送 3 件` などを観測）。判定には使っておらず、未修正。直すときは、Authenticator が新しい認証を始めた時点（EAP-Request/Identity の送信、または `deauthenticated` の事象）で 0 に戻す。
 
-`decisions.log` の行頭（`<時刻> accept|reject user=… nas=… nas_ip=… nas_port_id=… calling=…`）は変えていない。認可の理由の分類は `check-eap-tls` の中で `control:Tmp-String-0/1` に入れるだけで、判定の条件は変えていない。
+`decisions.log` の行頭（`<時刻> accept|reject user=… nas=… nas_ip=… nas_port_id=… calling=…`）は変えていない。認可の理由の分類は `rd-inner` の中で `control:Tmp-String-0/1` に入れるだけで、判定の条件は変えていない。
 
 ## 4. supplicant（`src/supplicant/main.c`）
 
@@ -240,6 +257,8 @@ flowchart TB
 | `auth_timeout` | 30 | 接続から最終 EAP 成功までの上限（秒） |
 | `eapol_start_period` | 5 | 未認証の間に EAPOL-Start を再送する間隔（秒、最小 1） |
 | `log_dir` | `<prefix>/var/log`（例の設定では `/var/log/rd_lab`） | ログの出力先 |
+| `tpm_tcti` | 必須 | TPM の接続先。物理 TPM は `device:/dev/tpmrm0`、swtpm は `swtpm:path=<ソケット>` |
+| `tpm_ek_handle`、`tpm_ak_handle` | `0x81010001`、`0x81010002` | EK と AK の永続ハンドル |
 
 ### 4.2 主要関数
 
@@ -252,7 +271,7 @@ flowchart TB
 | `create_mka_actor` | EAP Session-Id の形式を確かめ、MSK から CAK/CKN を導出させて、KaY の参加者を作る（4.3） | `eapol_sm_get_session_id`、`ieee802_1x_notify_create_actor` |
 | `stop_kay` | KaY 用インターフェースを外す。OSS が鍵を消去し、SA と MACsec IF を撤去する | `wpa_supplicant_remove_iface` |
 | `check_authentication_progress` | 最終 EAP 成功なら KaY を起動する（動いていれば作り直す）。期限切れなら止める | — |
-| `check_mka_session` | 参加者を作り、暗号スイートの違い、MKA の失効、未成立（12 秒）、再認証の失敗を見つけて、切断または再認証する | — |
+| `check_mka_session` | 参加者を作り、暗号スイートの違い（KaY を作った直後の設定の誤りと、Key Server の指定に従った変化の両方）、MKA の失効、未成立（12 秒）、再認証の失敗を見つけて、切断または再認証する | — |
 | `restart_authentication` | 接続を捨て、Logoff を送らずに認証からやり直す | — |
 | `is_macsec_ready` | 送受信 SA があり、KaY とカーネルの暗号スイートがどちらも GCM-AES-256 かを判定する | `rd_macsec_uses_required_cipher` |
 | `disconnect_access_port(mode)` | `mode` が `DISCONNECT_LOGOFF` なら EAPOL-Logoff を送る。KaY、認証の順にインターフェースを外す | `eapol_sm_notify_logoff`、`wpa_supplicant_remove_iface` |
@@ -301,7 +320,7 @@ sequenceDiagram
 - **KaY の起動**（`check_authentication_progress`）: 新しい EAP セッションが成功し、`is_port_authorized()` が真のときに `start_kay` を呼ぶ。動作中に再認証が成功したときも、古い KaY を鍵ごと捨ててから呼ぶ。Switch の KaY の状態も、もう一方の端末の状態も見ない。先に始まった側は MKPDU を送りながら待つ。
 - **参加者の作成**（`create_mka_actor`）: `start_kay` の次の周期で呼ぶ。wpa_supplicant は追加したインターフェースの準備の中で KaY を作り直すので、同じ周期で作ると参加者が消える。`ieee802_1x_notify_create_actor` は 1 つのインターフェースから EAPOL（MSK、Session-Id）と KaY の両方を読むため、呼び出しの間だけ、認証用インターフェースの `kay` に KaY 用インターフェースの KaY を入れ、直後に NULL へ戻す。CAK/CKN の導出は OSS が行い、値は `main.c` に渡らない。失敗しても事前共有鍵などには切り替えない。
 - **MKA の動作**: MKA の相手は Switch の、自分のポートの KaY。EAP から導出した鍵では、Authenticator である Switch が鍵サーバーになる。SAK の生成と配布、SA の設定は OSS に任せる。ポリシー: `macsec_policy=1`、`macsec_integ_only=0`（暗号化あり）、`macsec_replay_protect=1`、`macsec_replay_window=0`。カーネルの受信検証は strict。暗号スイートは `macsec_csindex=1`（`src/pae/ieee802_1x_kay.c` の `cipher_suite_tbl[1]` = GCM-AES-256、SAK 32 バイト、ICV 16 バイト）。鍵サーバーが別の暗号スイートを指定すると、端末の KaY は設定に関係なく従うので、`check_mka_session` と `is_macsec_ready` が実際の状態を確かめ、GCM-AES-256 でなければ切断する。暗号化・受信検証・リプレイ判定はカーネルの MACsec（offload なし）が行い、その結果は `ip -s macsec show` の受信統計に出る: 完全性検証の失敗は `InPktsNotValid`、リプレイ判定は `InPktsLate`（復号の前に PN で判定）、受理は `InPktsOK`。rd-supplicant も rd-switch もこれらの統計を読まず、事象ログにも出さない（試験スクリプトが直接読む）。
-- **SAK の世代交代**: Switch の KaY（鍵サーバー）が区間ごとに行う（5.7）。以下の OSS の動作は、端末と Switch で同じソース（hostap 2.12 の `src/pae`）による。既定のままで、rd_lab は契機を足していない。鍵サーバーは、SAK Use を作るたびに自分の送信 SA の次の PN（カーネルから `secy_get_transmit_next_pn` で読む）と受信の最小 PN、相手の SAK Use の LPN を `pn_exhaustion`（0xC0000000）と比べ、超えていれば新しい SAK を作って配る（ログ `KaY: My OLPN exhaustion` / `My LLPN exhaustion` / `Peer LPN exhaustion`）。ほかの契機は鍵サーバーの選出・参加者の変化と暗号スイートの変更で、`ieee802_1x_kay_new_sak()` は 2.12 に呼び出し元がない。直前の配布から `MKA_LIFE_TIME`（6 秒）たつまでは作らない（`Life time has not elapsed since prior SAK distributed`）。新しい SAK は次の AN（0 → 1 → 2 → 3 → 0）に入り、両端は新しい受信 SA を入れて送信の使用中 AN を切り替え、旧 SA を `MKA_SAK_RETIRE_TIME`（3 秒）の後に消す（端末間 MACsec の版の T11 では 0.2 秒の分解能で、新旧の SA が重なる期間と約 3 秒後の退役を観測した。0.2 秒より細かい順序は確かめていない）。MACsec IF と MKA の参加者（MI）は作り直さない。rd-supplicant は送受信 SA の数の変化を事象 `段階=MKA/SA`（`tx_sa=1 → 2 → 1`）として出すが、AN・PN・鍵識別子は出さない。T11 はそれらを `ip macsec show` の SA の行で観測する。そこに出る `key` は鍵識別子 KI（鍵サーバーの MI 12 バイト＋鍵番号 KN 4 バイト）で、SAK の値ではない。端末の「4) 再接続」は、KaY と MACsec IF を撤去して EAP-TLS からやり直すので、MKA の参加者と MACsec IF（ifindex）が作り直され、接続中の世代交代とは区別できる。CAK/CKN は、SAK の世代交代では変わらない。変わるのは、新しい EAP セッションで KaY を作り直したときだけ。
+- **SAK の世代交代**: Switch の KaY（鍵サーバー）が区間ごとに行う（5.7）。以下の OSS の動作は、端末と Switch で同じソース（hostap 2.12 の `src/pae`）による。既定のままで、rd_lab は契機を足していない。鍵サーバーは、SAK Use を作るたびに自分の送信 SA の次の PN（カーネルから `secy_get_transmit_next_pn` で読む）と受信の最小 PN、相手の SAK Use の LPN を `pn_exhaustion`（0xC0000000）と比べ、超えていれば新しい SAK を作って配る（ログ `KaY: My OLPN exhaustion` / `My LLPN exhaustion` / `Peer LPN exhaustion`）。ほかの契機は鍵サーバーの選出・参加者の変化と暗号スイートの変更で、`ieee802_1x_kay_new_sak()` は 2.12 に呼び出し元がない。直前の配布から `MKA_LIFE_TIME`（6 秒）たつまでは作らない（`Life time has not elapsed since prior SAK distributed`）。新しい SAK は次の AN（0 → 1 → 2 → 3 → 0）に入り、両端は新しい受信 SA を入れて送信の使用中 AN を切り替え、旧 SA を `MKA_SAK_RETIRE_TIME`（3 秒）の後に消す（端末間 MACsec の版の T11 では 0.2 秒の分解能で、新旧の SA が重なる期間と約 3 秒後の退役を観測した。0.2 秒より細かい順序は確かめていない）。MACsec IF と MKA の参加者（MI）は作り直さない。rd-supplicant は送受信 SA の数の変化を事象 `段階=MKA/SA`（`tx_sa=1 → 2 → 1`）として出すが、AN・PN・鍵識別子は出さない。T11 はそれらを `ip macsec show` の SA の行で観測する。そこに出る `key` は鍵識別子 KI（鍵サーバーの MI 12 バイト＋鍵番号 KN 4 バイト）で、SAK の値ではない。端末の「4) 再接続」は、KaY と MACsec IF を撤去して EAP-TEAP からやり直すので、MKA の参加者と MACsec IF（ifindex）が作り直され、接続中の世代交代とは区別できる。CAK/CKN は、SAK の世代交代では変わらない。変わるのは、新しい EAP セッションで KaY を作り直したときだけ。
 - **送受信 SA の成立**: `collect_mka_status` で、有効な送信 SA と受信 SA がどちらも 1 以上で、暗号スイートが GCM-AES-256（`is_macsec_ready`）なら `sa-ready` とする。Switch との区間だけの状態で、もう一方の端末とは関係しない。
 
 ### 4.4 切断・再接続・終了
@@ -328,7 +347,7 @@ Logoff の直後は、Authenticator が前のセッションを片付けてい�
 | EAP セッションから CAK/CKN を導出できない | `create_mka_actor`: `KaY not started: no usable EAP keying material` を出す。12 秒後に認証からやり直す |
 | 送受信 SA が 12 秒成立しない（`MKA_SESSION_TIMEOUT_S`） | `check_mka_session`: 事象ログ `段階=MKA 結果=タイムアウト` に対向と ICV 不一致の数を出し、認証からやり直す |
 | 成立していた MKA の対向を失った | `check_mka_session`: `re-authenticating: MKA の失効` を出し、認証からやり直す |
-| テンプレートの未定義プレースホルダ、memfd の失敗、インターフェース追加の失敗 | `add_wpa_interface` が NULL を返す。`connect: failed to start EAP-TLS interface` または `KaY failed to start` を出す |
+| テンプレートの未定義プレースホルダ、memfd の失敗、インターフェース追加の失敗 | `add_wpa_interface` が NULL を返す。`connect: failed to start EAP-TEAP interface` または `KaY failed to start` を出す |
 | 必須設定の欠落 | `rd_config_get_required` が `exit(2)` |
 
 ### 4.6 状態表示（メニュー 2）
@@ -482,7 +501,7 @@ sequenceDiagram
 | `on_station_authorized` | 認可: 端末の MAC と条件を記録し、監視をすぐに予約する。**転送は許さない**。すでに別の端末が使っていれば、引き継がせない。解除: その場で転送を止め、KaY の停止を予約する |
 | `monitor_port` | 1. リンク断を調べ、端末がいれば認可を取り消す。2. `synchronize_kay_with_session`。3. MKA・SA・暗号スイートの状態を条件に写す。4. `update_forwarding`。5. `end_failed_session` |
 | `synchronize_kay_with_session` | KaY を、認可した端末の今の EAP セッションに合わせる。Session-Id が変わっていれば（再認証の成功）、転送を止め、古い KaY を鍵ごと捨てて作り直す。再認証の途中は、結果が出るまで古い KaY を使う |
-| `read_session_keying` | Session-Id が 65 バイトで先頭が 0x0D、MSK が 64 バイトであることを確かめる。鍵の値は読まない |
+| `read_session_keying` | Session-Id が 13 バイトで先頭が 0x37（TEAP）、MSK が 64 バイトであることを確かめる。鍵の値は読まない |
 | `end_failed_session` | MKA が失効した、または 12 秒成立しないときに、認可を取り消す |
 | `update_forwarding` | 条件の全体を見て、転送を許す・止める唯一の関数。変わったときだけログと事象ログを出す |
 | `start_session`、`start_kay` | 鍵素材を確かめ、`kay.conf` を memfd で渡して KaY を始める。失敗したら、このセッションでは再試行せず、遮断のままにする |
@@ -528,17 +547,19 @@ sequenceDiagram
 | `nas_addr` | 必須 | `$ENV{RD_NAS_ADDR}`（唯一のクライアント） |
 | `run_dir` | `<prefix>/var/run` | `$ENV{RD_RUN_DIR}`（pid、`decisions.log`） |
 | `log_dir` | `<prefix>/var/log` | tee のログファイル |
+| `attest_registry` | 必須 | `$ENV{RD_ATTEST_REGISTRY}`（端末ごとの証明書・AK・EK・PCR の期待値） |
+| `attest_timeout` | 10 | `$ENV{RD_ATTEST_TIMEOUT}`（CHALLENGE から EVIDENCE までの秒数） |
 | `libdir`、`dictdir` | `<prefix>/lib`、`<prefix>/share/freeradius` | `$ENV{RD_RADIUS_LIBDIR}`、`main_config.dictionary_dir` |
 | （`bundle/radius.secret`） | — | `$ENV{RD_RADIUS_SECRET}`（解析後に削除する） |
 
 raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的ファイルで、次のように構成する。
 
 - `clients.conf`: NAS は1台。`require_message_authenticator = yes`。
-- `mods-enabled/eap`: EAP-TLS のみ、TLS 1.3 のみ、セッションキャッシュなし。証明書の検証後に `check-eap-tls` を呼ぶ。
+- `mods-enabled/eap`: EAP-TEAP のみ、TLS 1.2 のみ、暗号スイートは 1 つ、クライアント証明書が必須、セッションキャッシュなし。内側は仮想サーバー `rd-inner` で処理する。
 - `sites-enabled/rd_lab`:
-  - `authorize` は `eap` の `ok`/`updated` で戻り、それ以外は Reject にする。
-  - `check-eap-tls` は、`TLS-Client-Cert-Common-Name == User-Name` で、かつ `User-Name` が `A` または `B` のときだけ Accept にする。
-  - `post-auth` は、Switch が EAP-Key-Name を要求していれば EAP Session-Id を返し（RFC 7268 2.2）、`linelog` で判定を1行残す。MSK は `rlm_eap_tls` が MS-MPPE-Recv-Key・Send-Key に入れる。EMSK は内部の属性で、パケットに載らない。
+  - 外側の `authorize` は、`rd_teap` でトンネルの値を読んでから `eap` を呼び、`ok`/`updated` で戻る。それ以外は Reject にする。
+  - `rd-inner` の `authorize` は、`TLS-Client-Cert-Common-Name` と外側・内側の `User-Name` が一致し、`A` または `B` のときだけ `rd_teap`（アテステーション）に進む。Accept を直接返す経路はない。
+  - 外側の `post-auth` は、`rd_teap` で最終判定を行い、Switch が EAP-Key-Name を要求していれば EAP Session-Id を返し（RFC 7268 2.2）、`linelog` で判定を1行残す。MSK は `rlm_eap_teap` が MS-MPPE-Recv-Key・Send-Key に入れる。EMSK は内部の属性で、パケットに載らない。
 
 ### 6.2 起動手順（`main`）
 
@@ -554,7 +575,56 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 
 `on_fatal_signal` は、自プロセスなら `radius_signal_self(RADIUS_SIGNAL_SELF_TERM)` でイベントループを止める。子プロセスなら `_exit` で終わる。上流の radiusd 本体が定義するグローバル変数（`radacct_dir`、`radlog_dir`、`log_stripped_names`、`radiusd_version`）は `src/radius/main.c` で定義する。
 
-### 6.3 終了と資源の解放
+### 6.3 アテステーションと最終判定（`rlm_rd_teap`）
+
+`rd-radius` が dlopen する FreeRADIUS のモジュール。FreeRADIUS のソースは変えていない。
+
+| 時点 | 関数 | 処理 |
+| --- | --- | --- |
+| 起動 | `rlm_rd_teap.c: mod_instantiate`、`attest_registry.c` | 登録を読む。鍵の種類と属性が合わなければ起動しない |
+| 外側の authorize | `teap_tunnel.c: rd_teap_tunnel_find` | EAP の State からセッションを探し、TLS 1.2・EMS・再開なしを確かめて、トンネル固有の値、Session-Id、証明書の SHA-256 を写す。アテステーションの状態は、そのトンネルの SSL に結び付けて持つ |
+| 内側の authenticate | `send_challenge` → `attest_verifier.c` | 登録と証明書を照合し、nonce と資格情報を作る |
+| 内側の authenticate | `check_evidence` → `attest_verifier.c` | 判定する。合格なら内側の MSK・EMSK を `rlm_eap_teap` に渡す |
+| 外側の post-auth | `mod_post_auth` | 最終判定。合格した端末名が User-Name と一致しなければ `refuse_access_accept` で拒否に変える。一致すれば EAP-Key-Name を入れる |
+
+アテステーションの状態（`attest_verifier.h`）。1 つの TLS のトンネルに 1 つで、戻る遷移はない。
+
+```mermaid
+stateDiagram-v2
+    [*] --> NOT_STARTED: TLS のトンネル
+    NOT_STARTED --> WAITING: 登録と証明書が一致、CHALLENGE を送信
+    NOT_STARTED --> FAILED: 登録がない・証明書が違う
+    WAITING --> PASSED: EVIDENCE がすべての条件を満たす
+    WAITING --> FAILED: 期限切れ・条件の不成立
+    PASSED --> 認可: Crypto-Binding・Result の成功と、端末名の一致
+    PASSED --> 拒否: 上のどれかの不成立
+    FAILED --> 拒否
+    認可 --> [*]: Access-Accept → KaY の開始
+    拒否 --> [*]: Access-Reject（やり直しは新しいトンネルから）
+```
+
+- FreeRADIUS 3.2.11 の `eaptls_gen_eap_key` は、TLS 1.2 の TEAP の Session-Id を 65 バイトの別の値にする。端末（wpa_supplicant の `eap_teap_session_id`）と CKN が合わないので、このモジュールが tls-unique から正しい 13 バイトを作る。
+- FreeRADIUS は SSL の拡張データの番号 10〜18 を固定で使う。自作の番号は、それより後ろを確保する。
+
+### 6.4 TEAP の内部処理と、OSS・自作の分担
+
+| 処理 | 端末 | RADIUS | 担当 | 根拠 |
+| --- | --- | --- | --- | --- |
+| 外側の TLS、証明書の検証 | wpa_supplicant `eap_teap.c: eap_teap_process` | `rlm_eap_teap/eap_teap.c: eap_teap_process` | OSS・OpenSSL | RFC 9930、RFC 5246 |
+| 内側の Identity、方式の選択 | `eap_teap_phase2_request` | `eap_teap_phase2` → `rd-inner` | OSS。認可規則は raddb | RFC 9930 |
+| CHALLENGE / EVIDENCE | `attest_peer.c`、`tpm_device.c` | `rlm_rd_teap.c`、`attest_verifier.c`、`tpm_crypto.c` | **自作**（EAP Type 255） | rd_lab の方式。TPM の構造は TPM 2.0 Library |
+| TPM の通信・構造の変換 | libtss2-esys・mu・tctildr | libtss2-mu | OSS | TPM 2.0 Library Part 2・3 |
+| トンネル固有の値 | OpenSSL の exporter（`attest_peer.c` が呼ぶ） | 同（`teap_tunnel.c`） | OpenSSL | RFC 5705、RFC 7627 |
+| 鍵の混合（S-IMCK、CMK） | `eap_teap_common.c: eap_teap_derive_imck` | `eap_teap_derive_imck` | OSS | RFC 9930 |
+| Crypto-Binding | `eap_teap_process_crypto_binding` | `eap_teap_append_crypto_binding`、`eap_teap_validate_crypto_binding` | OSS | RFC 9930 |
+| 最終の MSK | `eap_teap_derive_msk` | `eap_teap_process` の後の MS-MPPE 属性 | OSS | RFC 9930、RFC 2548 |
+| 最終判定 | — | `mod_post_auth` | **自作** | rd_lab の要求 |
+| CAK/CKN の導出、MKA | `ieee802_1x_notify_create_actor` | （Switch の hostapd の KaY） | OSS | IEEE 802.1X（本文は未照合） |
+| 暗号化・復号 | Linux カーネル | （Switch の Linux カーネル） | カーネル | IEEE 802.1AE（本文は未照合） |
+
+TEAP からの鍵の流れ: 外側の TLS の `session_key_seed` に、内側の MSK・EMSK を `eap_teap_derive_imck` で混ぜて S-IMCK と CMK を作る。CMK で両端が Crypto-Binding を確かめ、S-IMCK から最終の MSK を作る。RADIUS は MSK を Access-Accept で Switch に渡し、端末と Switch の KaY が CAK/CKN を導出する。
+
+### 6.5 終了と資源の解放
 
 `radius_event_process` から戻ると、次の順で解放する。
 
@@ -630,7 +700,7 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 
 | ID | 確認すること | 確認する実装 |
 | --- | --- | --- |
-| SM-01 | 両端末の EAP-TLS 認証 | 端末 `connect_access_port`、Switch の認証用 hostapd インターフェース（5.2） |
+| SM-01 | 両端末の EAP 認証 | 端末 `connect_access_port`、Switch の認証用 hostapd インターフェース（5.2） |
 | SM-02 | リンクごとの MKA。Key Server は Switch | 端末 `start_kay`、Switch の KaY 用インターフェースと `kay.conf`（5.2、5.6） |
 | SM-03 | リンクごとの送受信 SA | 端末 `collect_mka_sa_summary`、Switch の監視（5.6） |
 | SM-04 | MACsec 仮想 NIC の生成とブリッジの構成 | `src/switch/macsec_link.c`（5.4） |
@@ -653,7 +723,7 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 | P3-01〜04 | GCM-AES-256 と、暗号スイートの不一致での遮断 | 4.3、5.2、5.4 |
 | 追加 | メニュー操作、秘密の混入 | 4.4、7 章 |
 
-32 項目の試験仕様との対応は[追跡表](testing/traceability.md)に書く。
+36 項目の試験仕様との対応は[追跡表](testing/traceability.md)に書く。
 
 ## 11. 実施状況
 
@@ -661,7 +731,7 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 | --- | --- | --- |
 | いまの版（MSK から導出する鍵、GCM-AES-256）: ビルドと netns 予備確認（VM） | 実施 | 31 項目すべて合格。[Phase 1〜3 の実施結果](phase2-phase3-results.md) |
 | 事前共有鍵のスイッチ終端の版: ビルドと netns 予備確認（VM） | 過去の記録 | 下の「スイッチ終端の版の確認」。鍵の方式と暗号スイートが違う |
-| スイッチ終端の版: 32 項目の試験仕様 | 未実施 | 全項目 NOT_RUN。予備確認の結果は転記しない |
+| 36 項目の試験仕様 | 未実施 | 全項目 NOT_RUN。予備確認の結果は転記しない |
 | スイッチ終端の版: 構成 B（Linux 4 台、物理 NIC とケーブル）、QEMU 4 台 | 未実施 | 物理 NIC のドライバ、リンクの上げ下げ、性能は確認していない |
 | 構成 A（商用 Switch） | 未実施 | 機種未選定。アクセスポートごとに MKA/MACsec を終端できる機種が必要 |
 | 端末間 MACsec の版（`baseline-v0.2.3` まで）の結果 | 過去の記録 | [検査結果](test-results.md)と、下の 2026-12-11 の 2 つの節。構成が違うため、この版の合格の根拠にはしない |
@@ -749,7 +819,7 @@ T01〜T03 は旧体系の ID（[旧試験仕様](test-spec.md)）。
 | Switch での平文 | 復号したデータは Switch の中を平文で通る。Switch の機体の保護に頼る |
 | 秘密の残留 | 7 章の制限のとおり |
 | 配布物の対象 | ビルド機と同じ CPU アーキテクチャと Ubuntu 24.04。OpenSSL、libnl、libnftables、libtalloc は実機の OS パッケージを使う。`DEPENDS.txt` の版はビルド機のもので、実機の版との差は確認しない |
-| `rd-radius` の同梱モジュール | `rlm_eap`、`rlm_eap_tls`、`rlm_linelog` だけ。raddb で別のモジュールを使う場合は `src/radius/Makefile` の `FR_LIBRARIES` に加える |
+| `rd-radius` の同梱モジュール | `rlm_eap`、`rlm_eap_teap`、`rlm_linelog` と、自作の `rlm_rd_teap` だけ。raddb で別のモジュールを使う場合は `src/radius/Makefile` の `FR_LIBRARIES` に加える |
 | ビルド機の追加依存 | RUNPATH の書き換えに `patchelf` を使う（実機では不要） |
 | 物理 NIC の扱い | 試験用 NIC の NetworkManager 管理外し、IPv6 の自動送信、オフロードは OS 側の設定。`rd-supplicant` と `rd-switch` は NIC の存在だけを確かめる |
 | リンク断 | hostapd の wired ドライバはリンクの変化を見ないので、rd-switch が sysfs を 0.2 秒ごとに読んで認可を取り消す。名前空間（veth）で確かめた。物理 NIC では未確認 |

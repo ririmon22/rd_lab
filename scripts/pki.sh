@@ -9,7 +9,7 @@
 #   DIR/radius/  ca.pem radius.pem radius.key radius.secret
 #   DIR/switch/  radius.secret（Linux Switch 用。商用機では共有秘密を NAS に入力する）
 #   DIR/a/ DIR/b/  ca.pem client.pem client.key
-# MKA の CAK/CKN は配らない。端末と Switch が、接続のたびに EAP-TLS の MSK から導出する。
+# MKA の CAK/CKN は配らない。端末と Switch が、接続のたびに TEAP の MSK から導出する。
 # 秘密の値は表示しない。名前は各役割の設定と一致させる:
 # RADIUS_SERVER_NAME = radius_server_name（src/supplicant/etc/terminal-*.conf.example）、A/B の
 # CN = identity（src/radius/raddb/sites-enabled/rd_lab で受け入れる）。
