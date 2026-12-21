@@ -53,11 +53,13 @@ flowchart TB
 | 最上位 | `Makefile` | `make -C src/<役割>` を呼ぶだけ（`supplicant`、`switch`、`radius`、`all`、`clean`） |
 | `src/common/` | `rd_common.h`、`rd_common.c` | 3 役割が共有する関数（OSS のヘッダに依存しない） |
 | `src/common/` | `rd_mka_status.h`、`rd_mka_status.c` | 端末と Switch が共有する、KaY の MKA・SA の状態の読み取り（hostap の内部ヘッダを使う。各役割が自分の hostap と同じ `CFLAGS` でコンパイルする） |
+| `src/common/` | `rd_eap_session.h`、`rd_eap_session.c` | EAP Session-Id の検査・比較・ログ用の短い表示（OSS のヘッダに依存しない） |
+| `src/common/` | `rd_macsec_cipher.h`、`rd_macsec_cipher.c` | カーネルの MACsec 仮想 NIC の暗号スイートが GCM-AES-256 かを、libnl で読んで確かめる |
 | `src/common/` | `oss.mk`、`print.mk`、`mkdist.sh` | OSS の tar の照合・展開、上流 Makefile の変数の読み出し、配布物の検査と tar 化 |
 | `src/supplicant/` | `main.c`、`Makefile`、`wpa_supplicant.config`、`templates/`（auth.conf、kay.conf）、`etc/terminal-{a,b}.conf.example`、`runtime.md` | 端末 A/B |
 | `src/switch/` | `main.c`、`macsec_link.{c,h}`、`Makefile`、`hostapd.config`、`templates/`（hostapd.conf、kay.conf、port.nft）、`etc/switch.conf.example`、`runtime.md` | Linux Switch |
 | `src/radius/` | `main.c`、`Makefile`、`fr-sources.mk`、`raddb/`、`etc/radius.conf.example`、`runtime.md` | RADIUS |
-| `scripts/` | `pki.sh` | 証明書と秘密の発行（役割別バンドル。CAK/CKN は区間ごと） |
+| `scripts/` | `pki.sh` | 証明書と秘密の発行（役割別バンドル。MKA の鍵は発行しない） |
 | `tests/` | `netns-lab.sh`、`send-frames.py`、`switch-observe.sh`、`check-secrets.sh`、`netns/`、`qemu4/` | netns 予備確認、試験フレーム注入、Linux Switch の観測、秘密混入検査、[試験実施手順書](testing/netns-test-procedure.md)の補助スクリプト（`netns/`）、QEMU 4 台による旧体系の T01〜T11 の予備確認（端末間 MACsec の版だけ）。`send-frames.py` と `switch-observe.sh` は配布物の `tools/` にも入る |
 
 各役割の実行ファイルは単一プロセス・単一スレッドのイベントループ（OSS の `eloop`）で動く。例外は `rd-switch` と `rd-radius` のログ用 tee スレッドと、FreeRADIUS が内部で使うスレッドプール。自作コードは外部コマンドを起動しない。OSS の制御インターフェース（wpa_ctrl、hostapd_cli）も使わない。
@@ -79,6 +81,7 @@ flowchart TB
   | FreeRADIUS | 3.2.11 | `6cc6be535ca33ad13080b7d4114b75f810a946f11ae0788f54557a271066b114` |
 
 - `src/common/print.mk`: 上流 Makefile に `-f` で追加し、`rd-print-<変数>` で上流が計算した `OBJS`、`CFLAGS`、`LIBS` などを表示する。結果は `build/obj/<役割>-vars.mk` に保存して `include` する。上流のファイルは変更せず、パッチも当てない。
+- hostapd と wpa_supplicant は `-fno-tree-dse -fno-dse` を付けてビルドする（`hostapd.config`、`wpa_supplicant.config`）。OSS の KaY は CAK・KEK・ICK を消去してから解放するが、解放の直前の書き込みは最適化で取り除かれ、鍵がメモリーに残ることを観測したため（7 章）。
 - 自作のソースは、組み込む OSS と同じ `CFLAGS` でコンパイルする。そのため、参照する OSS の構造体のレイアウトはリンクするオブジェクトと一致する。
 
 ### 2.2 役割別
@@ -145,7 +148,7 @@ flowchart TB
 | ログ | `rd_log_close` | — | tee を止めて（`tee_stop_pipe` パイプに1バイト書き、スレッドを join）、ログファイルを閉じる。`atexit` でも呼ばれる。fork した子プロセス（`tee_owner_pid` と異なる PID）では何もしない |
 | 秘密 | `rd_read_secret_file` | パス、バッファ | ファイルを読み、末尾の改行を除く。group/world の権限があるファイルや空のファイルは拒否する |
 | 秘密 | `rd_secure_wipe` | ポインタ、長さ | `explicit_bzero`（glibc）で 0 を書き、最適化で消されないようにする |
-| 秘密 | `rd_is_hex_string` | 文字列、最小長・最大長 | 偶数長の 16 進文字列かを判定する（CAK 32〜64 文字、CKN 2〜64 文字） |
+| 秘密 | `rd_is_hex_string` | 文字列、最小長・最大長 | 偶数長の 16 進文字列かを判定する（事前共有 CAK/CKN の検査に使っていた。いまは呼び出し元がない） |
 | テンプレート | `rd_render_template_file` | テンプレートのパス、`struct rd_template_var` 配列 | `@NAME@`（英大文字・数字・`_`）を値に置換した文字列を返す。未定義の名前はエラーで、途中結果は消去する。形式に合わない `@` はそのまま出す |
 | テンプレート | `rd_create_memfd_file` | 名前、内容 | `memfd_create(MFD_CLOEXEC)` に内容を書いて先頭に戻し、fd を返す。パスには `/proc/self/fd/N` が入る |
 | その他 | `rd_make_private_directories` | パス | `mkdir -p` 相当。作るディレクトリのモードは 0700 |
@@ -192,9 +195,9 @@ flowchart TB
 | 端末・ポート | `対象=<ID>/<アクセス NIC の MAC>` | `対象=<ポートの NIC>/<端末 MAC>` | `user=<EAP Identity>`、`calling=<端末 MAC（ハイフン区切り、大文字）>`、`nas=<ポートの NIC>` |
 | 処理段階 | 接続、EAP、EAP-TLS サーバー証明書検証、EAP-TLS、ポート認可（端末側）、MKA、MKA/SA、切断 | 802.1X、802.1X 認証、RADIUS 要求、ポート認可、MKA、MKA/SA、データ転送 | 認可（証明書の CN）、認証・認可、RADIUS 稼働 |
 | 結果 | 開始、成功、失敗、タイムアウト、TLSアラート送信/受信、Authorized、送受信SA有効、対向確認済み・SA待ち、対向喪失、対向未確認、停止 など | 成功、失敗、再送（応答待ち）、応答なし、EAPOL-Logoff受信、認可、解除、送受信SA有効、未成立、許可、遮断、許可できない | 許可、拒否、受理、待受開始、停止 |
-| 理由 | 端末が取得できた理由（証明書検証のエラー、TLS アラート）。取れない場合は観測した事実（「TLS 交換の後に EAP-Failure を受信」、EAP 開始・失敗の回数、wpa_state、ICV 不一致の件数） | 契機（認証成功、Logoff、リンクの断、hostapd による削除）、転送の 5 条件、RADIUS の要求・応答・再送の件数 | `Module-Failure-Message` の先頭、CN の認可の理由、証明書の CN・発行者・有効期限・シリアル |
+| 理由 | 端末が取得できた理由（証明書検証のエラー、TLS アラート）。取れない場合は観測した事実（「TLS 交換の後に EAP-Failure を受信」、EAP 開始・失敗の回数、wpa_state、ICV 不一致の件数） | 契機（認証成功、Logoff、リンクの断、hostapd による削除）、転送の 6 条件、RADIUS の要求・応答・再送の件数 | `Module-Failure-Message` の先頭、CN の認可の理由、証明書の CN・発行者・有効期限・シリアル |
 
-例（**端末間 MACsec の版**の QEMU 4 台の T06 R1 の準備で、端末 A が接続したとき。行の一部を省いた。いまの版では、ポート認可の結果は `認可`、端末の `key_server` は `no` になり、Switch に `段階=MKA/SA` と `段階=データ転送` の行が加わる）:
+例（**端末間 MACsec の版**の QEMU 4 台の T06 R1 の準備で、端末 A が接続したとき。行の一部を省いた。いまの版では、ポート認可の結果は `認可`、端末の `key_server` は `no` になり、Switch に `段階=MKA/SA` と `段階=データ転送` の行が加わる。`段階=MKA` の理由は「EAP セッション xxxxxxxx の MSK から CAK/CKN を導出」になる）:
 
 ```
 2026-12-12T05:46:54.946562 [supplicant A] 事象 段階=接続 対象=A/52:54:00:a0:00:01 結果=開始 理由=EAP-TLS を開始（Identity=A、期待するサーバー名=radius.rd-lab.test、期限 30 秒）
@@ -204,7 +207,7 @@ flowchart TB
 2026-12-12T05:46:56.978143 [switch] 事象 段階=ポート認可 対象=ens4/52:54:00:a0:00:01 結果=認可（開） 理由=契機=802.1X 認証成功（RADIUS Access-Accept）
 2026-12-12T05:46:56.978164 [switch] 事象 段階=802.1X 認証 対象=ens4/52:54:00:a0:00:01 結果=成功 理由=RADIUS Access-Accept。要求 6 件、応答 6 件、再送 0 件
 2026-12-12T05:46:56.978462 [supplicant A] 事象 段階=EAP-TLS 対象=A/52:54:00:a0:00:01 結果=成功 理由=EAP-Success を受信（サーバー証明書の検証=成功）
-2026-12-12T05:46:56.983683 [supplicant A] 事象 段階=MKA 対象=A/52:54:00:a0:00:01 結果=開始 理由=自端末の最終 EAP 成功の後に KaY を起動（事前共有 CAK/CKN。値は出力しない）
+2026-12-12T05:46:56.983683 [supplicant A] 事象 段階=MKA 対象=A/52:54:00:a0:00:01 結果=開始 理由=自端末の最終 EAP 成功の後に、EAP セッション 7d42d6df の MSK から CAK/CKN を導出
 2026-12-12T05:47:04.404929 [supplicant A] 事象 段階=MKA/SA 対象=A/52:54:00:a0:00:01 結果=送受信SA有効 理由=live=1 potential=0 key_server=yes tx_sa=1 rx_sa=1（前: live=1 tx_sa=0 rx_sa=0）
 ```
 
@@ -225,6 +228,11 @@ flowchart TB
 | `kay` | macsec_linux ドライバの KaY 用インターフェース。KaY 停止時は NULL |
 | `eap_success_seen` | 現在の EAP 交換で EAP-Success イベントを受けたか |
 | `connect_time` | 接続開始の時刻（認証タイムアウトの起点） |
+| `is_automatic_retry` | MKA の失効による自動の再認証中。認証の期限が来ても止めずに続ける |
+| `has_new_eap_session` | 成功した EAP セッションで、まだ KaY を起動していない |
+| `has_reauth_failed` | KaY の動作中に再認証が失敗した |
+| `session_id` | KaY の鍵を導出した EAP セッションの Session-Id（鍵の名前。秘密ではない） |
+| `mka_ready_time`、`has_established_mka` | SA を最後に確認した時刻と、この KaY で SA が成立したか |
 | `state` | 直近に表示した状態の文字列 |
 
 | 設定キー（`src/supplicant/etc/terminal-{a,b}.conf.example`） | 既定値 | 用途 |
@@ -246,7 +254,13 @@ flowchart TB
 | `main` | 設定読み込み → `rd_log_start_dual` → `access_if` の存在確認（`if_nametoindex`。なければ `access_if ... not found` で終了）→ wpa_supplicant の初期化 → メッセージコールバックと標準入力の登録 → 200 ms 周期の `on_periodic_tick` を登録 → メニュー表示 → イベントループ → 後始末 | `wpa_supplicant_init`、`wpa_msg_register_cb`、`eloop_register_read_sock`、`eloop_register_timeout`、`wpa_supplicant_run`、`wpa_supplicant_deinit` |
 | `add_wpa_interface` | テンプレートを展開し、memfd 経由で wpa_supplicant にインターフェースを追加する。展開した文字列は消去し、fd は追加後に閉じる | `rd_render_template_file`、`rd_create_memfd_file`、`wpa_supplicant_add_iface` |
 | `connect_access_port` | 認証用インターフェース（driver `wired`、`auth.conf`）を追加し、EAPOL-Start の再送を設定する | `bring_interface_up`（`SIOCSIFFLAGS`）、`eapol_sm_configure` |
-| `start_kay` | `mka.cak`、`mka.ckn` を読んで検査し、KaY 用インターフェース（driver `macsec_linux`、`kay.conf`）を追加する。CAK のバッファは消去する | `rd_read_secret_file`、`rd_is_hex_string`、`wpa_supplicant_add_iface`（内部で `ieee802_1x_create_preshared_mka`） |
+| `start_kay` | KaY 用インターフェース（driver `macsec_linux`、`kay.conf`）を追加する。参加者はまだ作らない | `wpa_supplicant_add_iface`（内部で `ieee802_1x_alloc_kay_sm`） |
+| `create_mka_actor` | EAP Session-Id の形式を確かめ、MSK から CAK/CKN を導出させて、KaY の参加者を作る（4.3） | `eapol_sm_get_session_id`、`ieee802_1x_notify_create_actor` |
+| `stop_kay` | KaY 用インターフェースを外す。OSS が鍵を消去し、SA と MACsec IF を撤去する | `wpa_supplicant_remove_iface` |
+| `check_authentication_progress` | 最終 EAP 成功なら KaY を起動する（動いていれば作り直す）。期限切れなら止める | — |
+| `check_mka_session` | 参加者を作り、暗号スイートの違い、MKA の失効、未成立（12 秒）、再認証の失敗を見つけて、切断または再認証する | — |
+| `restart_authentication` | 接続を捨て、Logoff を送らずに認証からやり直す | — |
+| `is_macsec_ready` | 送受信 SA があり、KaY とカーネルの暗号スイートがどちらも GCM-AES-256 かを判定する | `rd_macsec_uses_required_cipher` |
 | `disconnect_access_port(mode)` | `mode` が `DISCONNECT_LOGOFF` なら EAPOL-Logoff を送る。KaY、認証の順にインターフェースを外す | `eapol_sm_notify_logoff`、`wpa_supplicant_remove_iface` |
 | `on_wpa_message` | 認証用インターフェースのイベントだけを見る。`CTRL-EVENT-EAP-STARTED` で成功フラグを下ろし、`-SUCCESS` で立て、`-FAILURE` で下ろす | `wpa_msg_register_cb` のコールバック |
 | `on_periodic_tick` | 最終 EAP 成功の判定と KaY の起動、認証タイムアウト、MACsec IF のアドレス付与、状態の更新を行い、200 ms 後に自身を再登録する | `os_get_reltime`、`os_reltime_expired` |
@@ -279,6 +293,7 @@ sequenceDiagram
         M->>M: is_port_authorized()?
     end
     M->>W: start_kay: add_wpa_interface("macsec_linux", kay.conf を memfd で)
+    M->>W: create_mka_actor: ieee802_1x_notify_create_actor（MSK → CAK/CKN）
     W->>K: MACsec IF（macsec0）と SC/SA を作成
     M->>K: ensure_macsec_interface_address
     W-->>M: collect_mka_status: 送信 SA・受信 SA が有効
@@ -289,10 +304,11 @@ sequenceDiagram
   1. `eap_success_seen` が真。
   2. `wpa_state == WPA_COMPLETED`。`auth.conf` の `eapol_flags=0` の有線 802.1X では、COMPLETED にはサプリカントポートの Authorized と同時に入る。
   3. `eapol_sm_failed` が偽。
-- **KaY の起動**（`on_periodic_tick`）: 認証用インターフェースがあり、KaY がまだなく、`is_port_authorized()` が真のときに1回だけ `start_kay` を呼ぶ。Switch の KaY の状態も、もう一方の端末の状態も見ない。Switch の KaY は認可の後に始まるので、先に始まった側は MKPDU を送りながら待つ。
-- **MKA の動作**: KaY 用インターフェースを追加すると、wpa_supplicant が `kay.conf` の `mka_cak`/`mka_ckn` から `ieee802_1x_create_preshared_mka` で MKA の参加者を作る。MKA の相手は Switch の、自分のポートの KaY。鍵サーバーの選出（端末の優先度は 255 なので Switch になる）、SAK の生成と配布、SA の設定は OSS に任せる。ポリシー: `macsec_policy=1`、`macsec_integ_only=0`（暗号化あり）、`macsec_replay_protect=1`、`macsec_replay_window=0`。カーネルの受信検証は strict。暗号スイートは指定しない（`macsec_csindex` 未指定。wpa_supplicant 2.12 の既定 0 = `src/pae/ieee802_1x_kay.c` の `cipher_suite_tbl[0]` = GCM-AES-128、ICV 16 バイト）。暗号化・受信検証・リプレイ判定はカーネルの MACsec（offload なし）が行い、その結果は `ip -s macsec show` の受信統計に出る: 完全性検証の失敗は `InPktsNotValid`、リプレイ判定は `InPktsLate`（復号の前に PN で判定）、受理は `InPktsOK`。rd-supplicant も rd-switch もこれらの統計を読まず、事象ログにも出さない（試験スクリプトが直接読む）。
-- **SAK の世代交代**: Switch の KaY（鍵サーバー）が区間ごとに行う（5.7）。以下の OSS の動作は、端末と Switch で同じソース（hostap 2.12 の `src/pae`）による。既定のままで、rd_lab は契機を足していない。鍵サーバーは、SAK Use を作るたびに自分の送信 SA の次の PN（カーネルから `secy_get_transmit_next_pn` で読む）と受信の最小 PN、相手の SAK Use の LPN を `pn_exhaustion`（0xC0000000）と比べ、超えていれば新しい SAK を作って配る（ログ `KaY: My OLPN exhaustion` / `My LLPN exhaustion` / `Peer LPN exhaustion`）。ほかの契機は鍵サーバーの選出・参加者の変化と暗号スイートの変更で、`ieee802_1x_kay_new_sak()` は 2.12 に呼び出し元がない。直前の配布から `MKA_LIFE_TIME`（6 秒）たつまでは作らない（`Life time has not elapsed since prior SAK distributed`）。新しい SAK は次の AN（0 → 1 → 2 → 3 → 0）に入り、両端は新しい受信 SA を入れて送信の使用中 AN を切り替え、旧 SA を `MKA_SAK_RETIRE_TIME`（3 秒）の後に消す（端末間 MACsec の版の T11 では 0.2 秒の分解能で、新旧の SA が重なる期間と約 3 秒後の退役を観測した。0.2 秒より細かい順序は確かめていない）。MACsec IF と MKA の参加者（MI）は作り直さない。rd-supplicant は送受信 SA の数の変化を事象 `段階=MKA/SA`（`tx_sa=1 → 2 → 1`）として出すが、AN・PN・鍵識別子は出さない。T11 はそれらを `ip macsec show` の SA の行で観測する。そこに出る `key` は鍵識別子 KI（鍵サーバーの MI 12 バイト＋鍵番号 KN 4 バイト）で、SAK の値ではない。端末の「4) 再接続」は、KaY と MACsec IF を撤去して EAP-TLS からやり直すので、MKA の参加者と MACsec IF（ifindex）が作り直され、接続中の世代交代とは区別できる。CAK/CKN の切り替えは T11 の対象外。
-- **送受信 SA の成立**: `collect_mka_status` で、有効な送信 SA と受信 SA がどちらも 1 以上なら `sa-ready` とする。Switch との区間だけの状態で、もう一方の端末とは関係しない。
+- **KaY の起動**（`check_authentication_progress`）: 新しい EAP セッションが成功し、`is_port_authorized()` が真のときに `start_kay` を呼ぶ。動作中に再認証が成功したときも、古い KaY を鍵ごと捨ててから呼ぶ。Switch の KaY の状態も、もう一方の端末の状態も見ない。先に始まった側は MKPDU を送りながら待つ。
+- **参加者の作成**（`create_mka_actor`）: `start_kay` の次の周期で呼ぶ。wpa_supplicant は追加したインターフェースの準備の中で KaY を作り直すので、同じ周期で作ると参加者が消える。`ieee802_1x_notify_create_actor` は 1 つのインターフェースから EAPOL（MSK、Session-Id）と KaY の両方を読むため、呼び出しの間だけ、認証用インターフェースの `kay` に KaY 用インターフェースの KaY を入れ、直後に NULL へ戻す。CAK/CKN の導出は OSS が行い、値は `main.c` に渡らない。失敗しても事前共有鍵などには切り替えない。
+- **MKA の動作**: MKA の相手は Switch の、自分のポートの KaY。EAP から導出した鍵では、Authenticator である Switch が鍵サーバーになる。SAK の生成と配布、SA の設定は OSS に任せる。ポリシー: `macsec_policy=1`、`macsec_integ_only=0`（暗号化あり）、`macsec_replay_protect=1`、`macsec_replay_window=0`。カーネルの受信検証は strict。暗号スイートは `macsec_csindex=1`（`src/pae/ieee802_1x_kay.c` の `cipher_suite_tbl[1]` = GCM-AES-256、SAK 32 バイト、ICV 16 バイト）。鍵サーバーが別の暗号スイートを指定すると、端末の KaY は設定に関係なく従うので、`check_mka_session` と `is_macsec_ready` が実際の状態を確かめ、GCM-AES-256 でなければ切断する。暗号化・受信検証・リプレイ判定はカーネルの MACsec（offload なし）が行い、その結果は `ip -s macsec show` の受信統計に出る: 完全性検証の失敗は `InPktsNotValid`、リプレイ判定は `InPktsLate`（復号の前に PN で判定）、受理は `InPktsOK`。rd-supplicant も rd-switch もこれらの統計を読まず、事象ログにも出さない（試験スクリプトが直接読む）。
+- **SAK の世代交代**: Switch の KaY（鍵サーバー）が区間ごとに行う（5.7）。以下の OSS の動作は、端末と Switch で同じソース（hostap 2.12 の `src/pae`）による。既定のままで、rd_lab は契機を足していない。鍵サーバーは、SAK Use を作るたびに自分の送信 SA の次の PN（カーネルから `secy_get_transmit_next_pn` で読む）と受信の最小 PN、相手の SAK Use の LPN を `pn_exhaustion`（0xC0000000）と比べ、超えていれば新しい SAK を作って配る（ログ `KaY: My OLPN exhaustion` / `My LLPN exhaustion` / `Peer LPN exhaustion`）。ほかの契機は鍵サーバーの選出・参加者の変化と暗号スイートの変更で、`ieee802_1x_kay_new_sak()` は 2.12 に呼び出し元がない。直前の配布から `MKA_LIFE_TIME`（6 秒）たつまでは作らない（`Life time has not elapsed since prior SAK distributed`）。新しい SAK は次の AN（0 → 1 → 2 → 3 → 0）に入り、両端は新しい受信 SA を入れて送信の使用中 AN を切り替え、旧 SA を `MKA_SAK_RETIRE_TIME`（3 秒）の後に消す（端末間 MACsec の版の T11 では 0.2 秒の分解能で、新旧の SA が重なる期間と約 3 秒後の退役を観測した。0.2 秒より細かい順序は確かめていない）。MACsec IF と MKA の参加者（MI）は作り直さない。rd-supplicant は送受信 SA の数の変化を事象 `段階=MKA/SA`（`tx_sa=1 → 2 → 1`）として出すが、AN・PN・鍵識別子は出さない。T11 はそれらを `ip macsec show` の SA の行で観測する。そこに出る `key` は鍵識別子 KI（鍵サーバーの MI 12 バイト＋鍵番号 KN 4 バイト）で、SAK の値ではない。端末の「4) 再接続」は、KaY と MACsec IF を撤去して EAP-TLS からやり直すので、MKA の参加者と MACsec IF（ifindex）が作り直され、接続中の世代交代とは区別できる。CAK/CKN は、SAK の世代交代では変わらない。変わるのは、新しい EAP セッションで KaY を作り直したときだけ。
+- **送受信 SA の成立**: `collect_mka_status` で、有効な送信 SA と受信 SA がどちらも 1 以上で、暗号スイートが GCM-AES-256（`is_macsec_ready`）なら `sa-ready` とする。Switch との区間だけの状態で、もう一方の端末とは関係しない。
 
 ### 4.4 切断・再接続・終了
 
@@ -303,6 +319,8 @@ sequenceDiagram
 | 0) 終了 | `disconnect_access_port(DISCONNECT_STOP)` → `eloop_terminate` | 送らない |
 | SIGINT / SIGTERM | `wpa_supplicant_run` が終わった後、`main` が `disconnect_access_port(DISCONNECT_STOP)` → `wpa_supplicant_deinit` → `rd_log_close` | 送らない |
 | 認証タイムアウト | `on_periodic_tick` が `disconnect_access_port(DISCONNECT_STOP)` | 送らない |
+| MKA の失効・未成立、再認証の失敗 | `restart_authentication`: `disconnect_access_port(DISCONNECT_STOP)` の後に `connect_access_port()`。成立するか、利用者が切断するまで繰り返す | 送らない |
+| 暗号スイートが GCM-AES-256 でない | `check_mka_session` が `disconnect_access_port(DISCONNECT_STOP)`。自動ではやり直さない | 送らない |
 | 標準入力の EOF | `on_stdin_readable` が読み取りを外し、ログを出して動き続ける | — |
 
 Logoff の直後は、Authenticator が前のセッションを片付けている途中のことがある。hostapd は Logoff の数秒後に端末の情報を消すので、その間に届いた最初の EAPOL-Start は捨てられることがある。このため `connect_access_port` は、`eapol_sm_configure(sm, -1, -1, eapol_start_period, auth_timeout / eapol_start_period + 1)` で、`auth_timeout` 内に EAPOL-Start を再送させる。
@@ -313,7 +331,9 @@ Logoff の直後は、Authenticator が前のセッションを片付けてい�
 | --- | --- |
 | `auth_timeout` 秒以内に最終 EAP 成功がない | `on_periodic_tick`: `EAP did not succeed within N s; KaY not started` を出して `disconnect_access_port(DISCONNECT_STOP)` |
 | EAP-Failure | `on_wpa_message`: 成功フラグを下ろしてログを出す。再試行は wpa_supplicant に任せ、上限は `auth_timeout` |
-| CAK/CKN ファイルが不正（権限、空、16 進でない、長さ） | `start_kay`: `KaY not started: invalid CAK file` などを出し、KaY を起動しない（状態は `authenticated-waiting-mka` のまま） |
+| EAP セッションから CAK/CKN を導出できない | `create_mka_actor`: `KaY not started: no usable EAP keying material` を出す。12 秒後に認証からやり直す |
+| 送受信 SA が 12 秒成立しない（`MKA_SESSION_TIMEOUT_S`） | `check_mka_session`: 事象ログ `段階=MKA 結果=タイムアウト` に対向と ICV 不一致の数を出し、認証からやり直す |
+| 成立していた MKA の対向を失った | `check_mka_session`: `re-authenticating: MKA の失効` を出し、認証からやり直す |
 | テンプレートの未定義プレースホルダ、memfd の失敗、インターフェース追加の失敗 | `add_wpa_interface` が NULL を返す。`connect: failed to start EAP-TLS interface` または `KaY failed to start` を出す |
 | 必須設定の欠落 | `rd_config_get_required` が `exit(2)` |
 
@@ -323,7 +343,7 @@ Logoff の直後は、Authenticator が前のセッションを片付けてい�
 status: state=<disconnected|authenticating|authenticated-waiting-mka|sa-ready>
   auth: wpa_state=<..> eap_success_event=<yes|no> eapol_failed=<yes|no> method=<..> port=<Authorized|Unauthorized>
   kay: running principal=<yes|no> live_peers=<n> key_server=<yes|no> tx_sa_on=<n> rx_sa_on=<n>
-  kay policy: protect=<on|off> encrypt=<on|off> validate=<disabled|checked|strict> replay=<on|off> window=<n>
+  kay policy: cipher=<GCM-AES-256|not-ready> protect=<on|off> encrypt=<on|off> validate=<disabled|checked|strict> replay=<on|off> window=<n>
   macsec_if=<IF名|none>
 ```
 
@@ -343,8 +363,7 @@ status: state=<disconnected|authenticating|authenticated-waiting-mka|sa-ready>
 | `nas_addr` | 必須 | `radius_if` に OS で付けた NAS のアドレス。`own_ip_addr` と `radius_client_addr`（RADIUS の送信元） |
 | `radius_addr`、`radius_port` | 必須、1812 | RADIUS サーバー |
 | `secret_file` | 必須 | RADIUS 共有秘密のファイル |
-| `mka_bundle` | 必須 | 区間ごとの CAK/CKN（`a/mka.cak`、`a/mka.ckn`、`b/mka.cak`、`b/mka.ckn`）を置いたディレクトリ |
-| `mka_priority` | 16（0〜254） | Switch の KaY の Key Server 優先度。端末は 255 なので、Switch が Key Server になる |
+| `mka_priority` | 16（0〜254） | MKPDU に載せる Key Server 優先度。EAP から導出した鍵では、値に関係なく Switch が Key Server になる |
 | `lease` | 10（最小 3） | 転送の許可のリース秒数 |
 | `template_dir` | `<prefix>/templates` | `hostapd.conf`、`kay.conf`、`port.nft` の場所 |
 | `log_dir` | `<prefix>/var/log`（例の設定では `/var/log/rd_lab`） | ログの出力先 |
@@ -360,8 +379,10 @@ MACsec 仮想 NIC の名前は `macsec-a`、`macsec-b` に固定する。
 | `ifname`、`macsec_ifname`、`label` | アクセス NIC、対応する仮想 NIC、`a`/`b`（秘密のディレクトリ名とカウンタ名） |
 | `auth_iface` | 認証用の hostapd インターフェース。常に動く |
 | `kay_iface` | KaY 用の hostapd インターフェース。認可の間だけ動き、それ以外は NULL |
-| `authorized_stations` | 認可済みの端末数。0 → 1 で認可、1 → 0 で解除とする |
-| `conditions` | 転送を許す 5 つの条件（下の表） |
+| `station_addr`、`has_unused_stations` | ポートを使っている端末の MAC と、ほかに認証を通った（使わせない）端末がいるか |
+| `session_id` | KaY の鍵を導出した EAP セッションの Session-Id |
+| `session_start_time`、`has_established_mka`、`kay_start_failed` | セッションの経過を判断するための値 |
+| `conditions` | 転送を許す 6 つの条件（下の表） |
 | `is_forwarding` | nftables の `forward_ports` に入れてある |
 | `carrier_changes` | 直近に読んだリンクの変化回数 |
 
@@ -370,28 +391,28 @@ MACsec 仮想 NIC の名前は `macsec-a`、`macsec-b` に固定する。
 | 種類 | テンプレート | ドライバ | 担当 | 動く期間 |
 | --- | --- | --- | --- | --- |
 | 認証用 | `hostapd.conf` | `wired` | 802.1X Authenticator、RADIUS クライアント（NAS） | 起動から停止まで |
-| KaY 用 | `kay.conf` | `macsec_linux` | 事前共有 CAK/CKN の MKA、カーネルへの SA の設定 | 認可から認可解除まで |
+| KaY 用 | `kay.conf` | `macsec_linux` | MSK から導出した CAK/CKN の MKA、カーネルへの SA の設定 | EAP セッションごと。認可から、認可解除または再認証の成功まで |
 
 - 2 つに分けた理由: 認証用に `macsec_linux` を使うと、EAPOL を受けるたびに端末の登録と MKA の作成が結び付き、認可の前に MKA が始まる。分けると「認可してから MKA」の順序を rd-switch が決められる。
-- KaY 用は `ieee8021x` を使わず、`max_num_sta=0` で端末の登録をさせない。hostapd は端末の接続を契機に MKA を作るので、`start_kay` が上流の公開関数 `ieee802_1x_create_preshared_mka_hapd` を直接呼ぶ。
+- KaY 用は `ieee8021x` を使わず、`max_num_sta=0` で端末の登録をさせない。`start_kay` が上流の公開関数 `ieee802_1x_alloc_kay_sm_hapd` と `ieee802_1x_notify_create_actor_hapd` を呼び、**認証用インターフェースの端末（`sta`）を、KaY 用インターフェースの KaY に結び付ける**。MSK の取り出しと CAK/CKN の導出は OSS の中で終わる。1 つのインターフェースにまとめないのは、hostapd が新しい MAC を見るたびに KaY を作り直し、ほかの機器がフレームを 1 つ送るだけで動作中の MKA が消えるため。
 
-転送を許す条件（`struct forwarding_conditions`）。**5 つを別々に管理し、全部そろったときだけ転送する**（`is_forwarding_permitted`）。
+転送を許す条件（`struct forwarding_conditions`）。**6 つを別々に管理し、全部そろったときだけ転送する**（`is_forwarding_permitted`）。
 
 | 条件 | 意味 | 読み方 |
 | --- | --- | --- |
-| `eap_authenticated` | 端末の EAP 認証が成功している | `sta->eapol_sm->auth_pae_state == AUTH_PAE_AUTHENTICATED`（`is_station_authenticated`） |
+| `eap_authenticated` | 端末の EAP 認証が成功し、そのセッションの鍵で KaY を始めた | `start_session`（鍵素材が使えなければ不成立のまま） |
 | `station_authorized` | hostapd がポートを認可している | `sta_authorized_cb`（`on_station_authorized`） |
 | `mka_established` | 主参加者がいて、Live Peer が 1 以上で、KaY が MACsec の使用を決めている | `rd_mka_status_collect`（0.2 秒ごと） |
 | `sa_enabled` | 使用中の送信 SA と受信 SA が両方ある | 同上 |
 | `link_up` | アクセス NIC のリンクがある | sysfs の `carrier`、`carrier_changes`（0.2 秒ごと） |
+| `has_required_cipher` | KaY とカーネルの仮想 NIC の両方が GCM-AES-256。ログでは `aes256=` | `rd_mka_status_collect` と `rd_macsec_uses_required_cipher`（netlink。0.2 秒ごと） |
 
 ### 5.3 初期化の順序（`main`）
 
-0. **設定・NIC・鍵の確認**（`check_network_topology`、`check_mka_keys`）。次のどれかを満たさなければ、nft にもブリッジにも触れずに終了コード 1 で終わる。
+0. **設定・NIC の確認**（`check_network_topology`）。次のどれかを満たさなければ、nft にもブリッジにも触れずに終了コード 1 で終わる。
    - `port_a`・`port_b`・`radius_if` が存在し（`if_nametoindex`）、互いに異なり、ブリッジ名とも異なること。
    - `rd_interface_has_ipv4(radius_if, nas_addr)` が真であること。
    - `rd_route_source_address(radius_addr)` が `nas_addr` と一致すること。
-   - 両区間の CAK/CKN が読め、形式が正しく、A と B で CAK も CKN も異なること（同じなら `ports A and B must use different CAK and CKN`。値は出さない）。
 1. **転送を止める**（`load_packet_filter`）: `build_ruleset` が `port.nft` に NIC 名を差し込み、`run_nft_command`（`nft_run_cmd_from_buffer`）で、テーブル `netdev rd_lab` と `bridge rd_lab` を 1 回のバッチで作り直す。`forward_ports` は空で、NIC の入口と `forward` の policy は drop。仮想 NIC をブリッジに入れる前に、この状態にする。
 2. **ブリッジと仮想 NIC**（`setup_bridge`）:
    - `create_bridge`: `SIOCBRADDBR` で作り、`group_fwd_mask=0`（リンクローカルのグループ宛てを転送しない）、`stp_state=0`、IPv6 無効にする。
@@ -402,12 +423,12 @@ MACsec 仮想 NIC の名前は `macsec-a`、`macsec-b` に固定する。
 
 ### 5.4 MACsec 仮想 NIC（`src/switch/macsec_link.c`）
 
-`rd_macsec_link_create` が libnl で `macsec-a`・`macsec-b` を作る。hostapd の `macsec_linux` ドライバは、親 NIC と SCI が同じ仮想 NIC がすでにあれば、作らずにそれを使う（ログ `link already exists, using it`）。これを使って、名前とブリッジへの登録を rd-switch が決め、SA の設定は hostapd に任せる。
+`rd_macsec_link_create` が libnl で `macsec-a`・`macsec-b` を作る。hostapd の `macsec_linux` ドライバは、親 NIC、SCI、暗号スイートが同じ仮想 NIC がすでにあれば、作らずにそれを使う（ログ `link already exists, using it`）。これを使って、名前とブリッジへの登録を rd-switch が決め、SA の設定は hostapd に任せる。
 
 | 項目 | 値 |
 | --- | --- |
 | SCI | アクセス NIC の MAC ＋ ポート 1（KaY と同じ値） |
-| 暗号スイート | GCM-AES-128（カーネルの既定）、ICV 16 バイト |
+| 暗号スイート | GCM-AES-256、ICV 16 バイト。作った後は変えられない。`kay.conf` の `macsec_csindex` と違えば、ドライバが見つけられず KaY は起動しない |
 | 送信 | `protect on`、`encrypt on` |
 | 受信 | `validate strict`、リプレイ保護あり、窓 0 |
 | オフロード | なし（指定しない） |
@@ -439,10 +460,11 @@ sequenceDiagram
     participant M as src/switch/main.c
     participant Y as hostapd（KaY 用）
     participant K as カーネル（MACsec・nft）
-    T->>H: EAP（RADIUS 中継）→ Access-Accept
+    T->>H: EAP（RADIUS 中継）→ Access-Accept（MSK、EAP-Key-Name）
     H->>M: on_station_authorized(1)
+    M->>H: read_session_keying: Session-Id の形式、MSK の有無と長さ
+    M->>Y: start_kay: hostapd_init（kay.conf）→ notify_create_actor_hapd（MSK → CAK/CKN）
     Note over M: eap=yes authorized=yes。転送はまだ遮断
-    M->>Y: start_kay: hostapd_init（kay.conf）→ create_preshared_mka
     T->>Y: MKPDU
     Y->>T: MKPDU（Key Server として SAK を配布）
     Y->>K: macsec-a に送受信 SA を設定
@@ -450,7 +472,7 @@ sequenceDiagram
         M->>Y: rd_mka_status_collect
         M->>K: carrier・carrier_changes を読む
     end
-    Note over M: 5 条件がそろった
+    Note over M: 6 条件がそろった
     M->>K: add element forward_ports { "macsec-a" timeout <lease>s }
     loop lease/3 秒ごと
         M->>K: delete + add（1 バッチでリース更新）
@@ -463,10 +485,13 @@ sequenceDiagram
 
 | 関数 | 処理 |
 | --- | --- |
-| `on_station_authorized` | 認可: 条件を記録し、監視をすぐに予約する。**転送は許さない**。解除: その場で転送を止め、KaY の停止を予約する |
-| `monitor_port` | 1. リンク断を調べ、端末がいれば認可を取り消す。2. 認可がなければ KaY を止め、認可があり KaY がなければ始める。3. MKA・SA の状態を条件に写す。4. `update_forwarding` |
+| `on_station_authorized` | 認可: 端末の MAC と条件を記録し、監視をすぐに予約する。**転送は許さない**。すでに別の端末が使っていれば、引き継がせない。解除: その場で転送を止め、KaY の停止を予約する |
+| `monitor_port` | 1. リンク断を調べ、端末がいれば認可を取り消す。2. `synchronize_kay_with_session`。3. MKA・SA・暗号スイートの状態を条件に写す。4. `update_forwarding`。5. `end_failed_session` |
+| `synchronize_kay_with_session` | KaY を、認可した端末の今の EAP セッションに合わせる。Session-Id が変わっていれば（再認証の成功）、転送を止め、古い KaY を鍵ごと捨てて作り直す。再認証の途中は、結果が出るまで古い KaY を使う |
+| `read_session_keying` | Session-Id が 65 バイトで先頭が 0x0D、MSK が 64 バイトであることを確かめる。鍵の値は読まない |
+| `end_failed_session` | MKA が失効した、または 12 秒成立しないときに、認可を取り消す |
 | `update_forwarding` | 条件の全体を見て、転送を許す・止める唯一の関数。変わったときだけログと事象ログを出す |
-| `start_kay` | CAK/CKN を読み、`kay.conf` を memfd で渡して KaY を始める。失敗したら、次の認可まで再試行せず、遮断のままにする |
+| `start_session`、`start_kay` | 鍵素材を確かめ、`kay.conf` を memfd で渡して KaY を始める。失敗したら、このセッションでは再試行せず、遮断のままにする |
 | `detect_link_loss` | `carrier` が 0、または `carrier_changes` が前回と違えば「断があった」とする。0.2 秒より短い断も分かる |
 | `revoke_authorization` | 転送を止め、`hostapd_free_stas` で端末の認証状態を消す。再び通信するには再認証が要る |
 | `on_lease_refresh` | 許しているポートのリースを更新する。失敗したら、そのポートを止める |
@@ -474,14 +499,16 @@ sequenceDiagram
 
 - KaY の開始・停止を `on_station_authorized` の中で行わず、eloop に戻ってから行う（`schedule_monitor_now`）。hostapd のコールバックの途中で hostapd のインターフェースを作成・削除しないため。
 - MKA と SA の変化を hostapd は通知しないので、0.2 秒ごとに読む。MKA の対向喪失で転送が止まるまでは、MKA の 6 秒に、最大 0.2 秒が加わる。
-- MKA だけが切れたときは、認可を残し、KaY も動かし続ける。MKPDU が戻れば、再認証なしで転送に戻る。
+- MKA が切れたときは、認可も取り消す。EAP から導出した鍵では、OSS の KaY は対向を失うと約 6 秒で参加者を消し、応答がなければ 5 回（約 10 秒）で送信をやめる（`MAX_RETRY_CNT`）。同じ鍵では復帰しないので、端末に新しい EAP セッションを始めさせる。
+- 「再認証」は 3 つの場合に起こる: 端末のやり直し、認可の取り消しの後、端末と同じ MAC の EAPOL-Start。hostapd からの定期的な再認証は使わない（`eap_reauth_period=0`）。
 - `rd-switch` が異常終了・停止すると、リースの更新が止まり、各要素は `lease` 秒後に消える（fail-closed）。それまでは、カーネルに残った SA で通信が続く。
 
 ### 5.7 SAK の配布と更新
 
 - SAK は、ポートごとの KaY が別々に作る。区間 A と B の SAK は独立で、片方の更新は、もう一方の SA と通信に影響しない。
-- Key Server は Switch（優先度 16、端末 255）。更新の契機は hostapd の KaY の既定のまま（どちらかの PN が `0xC0000000` を超える、参加者の変化）で、rd-switch は契機を足していない。直前の配布から 6 秒たつまでは作らない。
+- Key Server は Switch（EAP から導出した鍵では Authenticator が担う）。更新の契機は hostapd の KaY の既定のまま（どちらかの PN が `0xC0000000` を超える、参加者の変化）で、rd-switch は契機を足していない。直前の配布から 6 秒たつまでは作らない。
 - 旧 SA は、切り替えの約 3 秒後に消える（OSS の動作）。
+- SAK は 256 bit。KEK（128 bit）で包んで配る。SAK の更新では CAK/CKN は変わらない。
 
 ### 5.8 終了と資源の解放
 
@@ -517,7 +544,7 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 - `sites-enabled/rd_lab`:
   - `authorize` は `eap` の `ok`/`updated` で戻り、それ以外は Reject にする。
   - `check-eap-tls` は、`TLS-Client-Cert-Common-Name == User-Name` で、かつ `User-Name` が `A` または `B` のときだけ Accept にする。
-  - `post-auth` は `linelog` で判定を1行残す。
+  - `post-auth` は、Switch が EAP-Key-Name を要求していれば EAP Session-Id を返し（RFC 7268 2.2）、`linelog` で判定を1行残す。MSK は `rlm_eap_tls` が MS-MPPE-Recv-Key・Send-Key に入れる。EMSK は内部の属性で、パケットに載らない。
 
 ### 6.2 起動手順（`main`）
 
@@ -548,16 +575,18 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 | 秘密 | 発行時の置き場所 → 配布先 | 読む役割 | OSS への渡し方 | メモリ上の後始末 |
 | --- | --- | --- | --- | --- |
 | 端末の秘密鍵 `client.key` | `secrets/<a|b>/` → 端末 A/B の `bundle`（例 `/etc/rd_lab/secrets/a`） | supplicant | `auth.conf` の `private_key` にパスだけを書く。鍵は OpenSSL が読む | OSS が保持 |
-| CAK `mka.cak`、CKN `mka.ckn`（区間ごとに別の値） | `secrets/<a|b>/` → 端末 A/B の `bundle`。`secrets/switch/<a|b>/`（同じ値の写し）→ Linux Switch の `mka_bundle` | supplicant、switch | `kay.conf` を展開し、memfd（`/proc/self/fd/N`）で渡す | 展開した文字列と CAK のバッファを `rd_secure_wipe`。memfd は解析後に閉じる。switch は、KaY が複製した後に hostapd の設定に残る CAK も消す |
+| MSK（EAP セッションごと） | ファイルなし。端末は TLS から、Switch は Access-Accept から得る | supplicant、switch | OSS の中だけ | 再認証の開始、切断、認可の取り消しで、OSS が解放する |
+| CAK・CKN・KEK・ICK・SAK（区間とセッションごと） | ファイルなし。MSK から導出、または MKA で配る | supplicant、switch | OSS の KaY の中だけ | KaY の停止で OSS が消去する。消去が最適化で消えないように、2.1 のフラグでビルドする |
 | RADIUS 共有秘密 `radius.secret` | `secrets/switch/` → Linux Switch の `secret_file`（構成 A では商用 Switch に手で設定）。`secrets/radius/` → RADIUS の `bundle` | switch、radius | switch: `hostapd.conf` を展開して memfd で渡す。radius: 環境変数 `RD_RADIUS_SECRET` | switch: 展開した文字列と秘密のバッファを `rd_secure_wipe`。radius: 秘密のバッファを `rd_secure_wipe`、解析後に `unsetenv` |
 | RADIUS サーバーの秘密鍵 `radius.key` | `secrets/radius/` → RADIUS の `bundle` | radius | `mods-enabled/eap` の `private_key_file` にパスを書く | OSS が保持 |
 | CA の秘密鍵 | `secrets/issuer/`（配布しない） | どの実行ファイルも読まない | — | 発行用ホストに残す |
 
-- 発行: `scripts/pki.sh init` は、EC P-256 の鍵、有効期間 `PKI_DAYS`（既定 90 日）、RADIUS 共有秘密（128 bit の hex）、CAK（256 bit）、CKN（128 bit）を作る。CAK/CKN は区間 A・B で別々に作る。`umask 077` と `chmod -R go-rwx` で保護し、値は表示しない。
+- 発行: `scripts/pki.sh init` は、EC P-256 の鍵、有効期間 `PKI_DAYS`（既定 90 日）、RADIUS 共有秘密（128 bit の hex）を作る。MKA の鍵は作らない。`umask 077` と `chmod -R go-rwx` で保護し、値は表示しない。
 - 配布: 秘密は配布物（tar）に入れない。秘密バンドルは役割ごとに別にコピーする（README 2 章）。設定例（`etc/*.conf.example`）には秘密のパスだけを書く。`mkdist.sh` は配布物の中身を固定のファイル一覧から作り、`secrets/` を参照しない。
 - 読み込み: `rd_read_secret_file` は、group/world の権限があるファイルを拒否する。
 - ログ: wpa_supplicant と hostapd のログ水準は `MSG_INFO` に固定し、`-K` 相当の鍵の出力はしない。FreeRADIUS は `rad_debug_lvl = 0` にする。
-- 検査: `tests/check-secrets.sh` が、証跡ファイルと git の全履歴に、共有秘密、CAK、秘密鍵の base64 行がないことを調べる。
+- 検査: `tests/check-secrets.sh` が、証跡ファイルと git の全履歴に、共有秘密と秘密鍵の base64 行がないことを調べる。ラボ試験の keys 組は、別に導出した MSK・CAK・KEK・ICK・SAK の値もないことを調べる。
+- メモリー: 終わったセッションの MSK・CAK・KEK・ICK・SAK が、端末と Switch のプロセスの書き込み可能な領域に残らないことを、名前空間で確かめた（P2-12）。使用中のセッションの鍵は残っている。`rd-radius` は調べていない。
 - 制限: 環境変数の文字列とプロセスのヒープは、`unsetenv` の後もすぐには上書きされない。ディスクに書かないことと、ログに出さないことまでを保証の範囲とする。
 
 ## 8. タイムアウトと待ち時間
@@ -570,6 +599,7 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 | Switch のリース | `lease`（10 秒、最小 3）、更新は `lease/3` 秒ごと | `src/switch/main.c: allow_forwarding_with_lease`、`refresh_forwarding_lease`、`on_lease_refresh` |
 | Switch の監視 | 200 ms（認証・認可・MKA・SA・リンク） | `src/switch/main.c: on_monitor_ports` |
 | MKPDU の間隔、対向喪失 | 2 秒、6 秒 | OSS（`src/pae/ieee802_1x_kay.h` の `MKA_HELLO_TIME`、`MKA_LIFE_TIME`） |
+| MKA が成立しないときに、セッションをやめるまで | 12 秒 | `src/supplicant/main.c`、`src/switch/main.c` の `MKA_SESSION_TIMEOUT_S`（自作の値。OSS が約 10 秒で送信をやめるため） |
 | hostapd の再認証 | なし（`eap_reauth_period=0`） | `src/switch/templates/hostapd.conf` |
 | RADIUS の要求処理上限 | `max_request_time = 30` | `src/radius/raddb/radiusd.conf` |
 | EAP セッションの保持 | `timer_expire = 60` | `src/radius/raddb/mods-enabled/eap` |
@@ -577,9 +607,9 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 
 ## 9. 試験の実施方法
 
-正式な試験の手順は[試験実施手順書](testing/netns-test-procedure.md)に書く（実機は 3.12 の読み替え）。この章は、ビルド後の予備確認に使う `tests/netns-lab.sh` の仕組みを扱う。確認の ID は SM-01〜SM-15 で、[実装指示](switch-terminated-macsec-instructions.md)の 5 章の 15 項目に、その順で対応する。
+正式な試験の手順は[試験実施手順書](testing/netns-test-procedure.md)に書く（実機は 3.12 の読み替え）。この章は、ビルド後の予備確認に使う `tests/netns-lab.sh` の仕組みを扱う。確認の ID のうち SM-01〜15 は[実装指示](switch-terminated-macsec-instructions.md)の 5 章に、P2-01〜12 と P3-01〜04 は [Phase 2・3 の指示](phase2-phase3-instructions.md)の合格条件に対応する。
 
-1. 確認を 3 つの組（`basic`、`attack`、`fault`）に分け、並行に実行する。`--group` で 1 組だけも実行できる。組ごとに名前空間 `rd-<組>-a`、`-b`、`-sw`、`-r` と veth、秘密、ログを分けるので、互いに影響しない。
+1. 確認を 7 つの組（`basic`、`attack`、`fault`、`keys`、`keying`、`session`、`cipher`）に分け、並行に実行する。`--group` で 1 組だけも実行できる。組ごとに名前空間 `rd-<組>-a`、`-b`、`-sw`、`-r` と veth、秘密、ログを分けるので、互いに影響しない。
 2. 秘密は組ごとに `scripts/pki.sh` で作り、終了時に削除する。
 3. 配布物のディレクトリ `RD_DIST`（既定 `build/dist`）から、`rd-radius`、`rd-switch`、`rd-supplicant` を `ip netns exec` で直接起動する。設定は配布物の `etc/*.conf.example` を使い、NIC 名、アドレス、秘密、ログ先を `KEY=VALUE` で上書きする。
 4. 端末は、FIFO を標準入力にした `rd-supplicant` に、メニュー番号を書き込んで操作する。
@@ -593,6 +623,9 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 | `blocked_both` | 両方のアクセス NIC に、MACsec、MKA、平文の試験フレームを入れる。Switch の入力カウンタが増え、転送出力と相手端末の受信がないときだけ合格とする。入力が 0 なら観測不足 |
 | `drop_check` | 改変・再送したフレームを Switch の物理 NIC に入れる。該当するカーネル MACsec の統計が増え、MACsec 仮想 NIC にフレームが現れないときに合格とする |
 | `rekey` | 送信 PN を閾値の先へ進め、対象のリンクの鍵識別子だけが変わることと、その間の ping の損失を調べる |
+| `bad_keying` | RADIUS の応答を書き換えた raddb（試験用の写し）で認証させ、認可されても転送が許されないことを調べる |
+| `watch_mismatch` | 暗号スイートの不一致のとき、約 15 秒の間、転送の許可も `sa-ready` もないことを調べる |
+| `eap_mka_keys.py` | RADIUS の応答から CAK/CKN・SAK を製品とは別の計算で求め、MKPDU の CKN・ICV と照合する。プロセスのメモリーも走査する。鍵の値は表示しない |
 
 実機では、配布物の `tools/send-frames.py`（端末）で試験フレームを注入し、`tools/switch-observe.sh`（Linux Switch）で `forward_ports` とカウンタの差分を読む。`tests/qemu4/` のスクリプトは端末間 MACsec の版（`baseline-v0.2.3` まで）の構成専用で、この版には使えない。
 
@@ -610,14 +643,20 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 | SM-06 | 両ケーブル上の暗号化 | `kay.conf` のポリシー、カーネル MACsec |
 | SM-07 | Switch の MACsec 仮想 NIC での復号 | カーネル MACsec、5.4 |
 | SM-08 | 両側未認可での遮断 | 起動時の遮断（5.3）、nftables のルール（5.5） |
-| SM-09 | 片側だけ認可、認可済みで MKA 未成立のときの遮断 | 転送の 5 条件（5.6） |
+| SM-09 | 片側だけ認可、認可済みで MKA 未成立のときの遮断 | 転送の 6 条件（5.6） |
 | SM-10 | 許可中の平文・タグ付き・偽フレームの遮断 | 物理 NIC の ingress の規則（5.5） |
 | SM-11 | リンク断、瞬断、端末の異常終了 | リンクの監視、認可の取り消し、MKA の失効（5.6） |
 | SM-12 | リンクごとの SAK 更新 | 5.7 |
-| SM-13 | 再送・改変・未知の SCI・他リンクのフレームの破棄 | カーネル MACsec、リンクごとの CAK（5.1） |
+| SM-13 | 再送・改変・未知の SCI・他リンクのフレームの破棄 | カーネル MACsec、リンクごとの鍵（5.6） |
 | SM-14 | 正常終了と SIGKILL の後の遮断 | 終了処理（5.8）、転送のリース（5.6） |
 | SM-15 | 再起動後の復旧 | 残った仮想 NIC の作り直し（5.3、5.4） |
-| 追加 | メニュー操作、両ポートで同じ CAK の拒否、秘密の混入 | 4.4、5.1、7 章 |
+| P2-01〜04 | 事前共有鍵なしの成立、同じセッションからの導出、RADIUS の属性、導出の計算 | 4.3、5.6、6.1 |
+| P2-05、P2-09 | 鍵素材の不備と認証失敗での遮断 | `read_session_keying`（5.6） |
+| P2-06〜08、P2-10 | 再認証・再接続・MKA の失効での鍵の作り直し | `synchronize_kay_with_session`、`end_failed_session`、`check_mka_session` |
+| P2-11 | 使用中のポートの 2 台目の端末 | `on_station_authorized` |
+| P2-12 | 終わったセッションの鍵の消去 | 2.1、7 章 |
+| P3-01〜04 | GCM-AES-256 と、暗号スイートの不一致での遮断 | 4.3、5.2、5.4 |
+| 追加 | メニュー操作、秘密の混入 | 4.4、7 章 |
 
 32 項目の試験仕様との対応は[追跡表](testing/traceability.md)に書く。
 
@@ -625,7 +664,8 @@ raddb（`src/radius/raddb/`。配布物では `<prefix>/raddb/`）は静的フ�
 
 | 対象 | 状態 | 内容 |
 | --- | --- | --- |
-| スイッチ終端の版: ビルドと netns 予備確認（VM） | 実施 | 下の「スイッチ終端の版の確認」 |
+| いまの版（MSK から導出する鍵、GCM-AES-256）: ビルドと netns 予備確認（VM） | 実施 | 31 項目すべて合格。[Phase 1〜3 の実施結果](phase2-phase3-results.md) |
+| 事前共有鍵のスイッチ終端の版: ビルドと netns 予備確認（VM） | 過去の記録 | 下の「スイッチ終端の版の確認」。鍵の方式と暗号スイートが違う |
 | スイッチ終端の版: 32 項目の試験仕様 | 未実施 | 全項目 NOT_RUN。予備確認の結果は転記しない |
 | スイッチ終端の版: 構成 B（Linux 4 台、物理 NIC とケーブル）、QEMU 4 台 | 未実施 | 物理 NIC のドライバ、リンクの上げ下げ、性能は確認していない |
 | 構成 A（商用 Switch） | 未実施 | 機種未選定。アクセスポートごとに MKA/MACsec を終端できる機種が必要 |

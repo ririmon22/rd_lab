@@ -5,6 +5,7 @@
 | 対象ブランチ | `main`（`6dc48db`）。調査時点の作業ツリーに未コミットの変更はない |
 | 調査日 | 2026-12-17 |
 | 目的 | MKA（IEEE 802.1X の鍵合意）と MACsec（IEEE 802.1AE）について、規格・OSS の実装・rd_lab の利用状態を区別して整理し、rd_lab の責務と、追加すべき試験項目を定める |
+| いまの構成との関係 | 本文は、端末間 MACsec（事前共有 CAK、GCM-AES-128）だった `main` の調査記録として残す。いまのブランチ（端末と Switch の間の MACsec、MSK から導出する鍵、GCM-AES-256）との違いは [0.5 節](#05-いまの構成との違いphase-3-完了時点)にまとめた。食い違うところは 0.5 節が正しい |
 | 作業範囲 | 調査と文書化だけ。C ソース、ビルド構成、試験スクリプトは変えていない。試験は定義しただけで、実行していない |
 | 関連文書 | [基本設計書](basic-design.md)、[詳細設計書](detailed-design.md)、[検査結果](test-results.md)、[システム試験設計書](testing/test-design.md)、[システム試験仕様書](testing/test-specification.md)、[トレーサビリティ表](testing/traceability.md) |
 | 試験 ID | 8 章と 9.1 節の「試験項目」は、いまの 32 件（[試験仕様書](testing/test-specification.md)）。本文の T01〜T11 は、旧体系の試験とその結果を指す（[対応](test-spec.md)） |
@@ -64,6 +65,49 @@
 | 認証用インターフェース | ドライバ `wired`、`templates/auth.conf`。`macsec_policy` を書いていないので、このインターフェースには KaY がない。EAP 成功時の `ieee802_1x_notify_create_actor`（`wpa_supplicant/wpas_glue.c:323`）は、`wpa_s->kay` が NULL なので何もしない（`wpas_kay.c:313`） |
 | MACsec の設定（`kay.conf`） | `macsec_policy=1`、`macsec_integ_only=0`（暗号化あり）、`macsec_replay_protect=1`、`macsec_replay_window=0`、`eapol_version=3`。`macsec_csindex`、`mka_priority`、`macsec_port`、`macsec_offload`、`macsec_icv_indicator` は指定なし（既定値: 0、255、1、0、0） |
 | rd_lab が自分で行う MACsec の操作 | MACsec IF に IP アドレスを付けて UP にする（`ensure_macsec_interface_address`、`src/supplicant/main.c:316`）。KaY の内部状態を読んで状態表示と事象ログに出す（`collect_mka_sa_summary`、読み取りだけ）。切断時に KaY のインターフェースを削除する。**SA・SC・鍵・PN をカーネルに直接設定する処理はない** |
+
+### 0.5 いまの構成との違い（Phase 3 完了時点）
+
+`feature/switch-terminated-macsec` の `622b4a2` の構成。端末は wpa_supplicant 2.12、Switch は hostapd 2.12 の KaY を使う（同じ `src/pae/` の実装）。
+
+| 項目 | 本文（`main`） | いまの構成 | 本文の関係する節 |
+| --- | --- | --- | --- |
+| MACsec の終端 | 端末 A と端末 B | 端末と Switch。区間 A と B は独立 | 0.4、1.7、4.3 |
+| Switch の役割 | MKA と MACsec を中継する | 両方を終端する。復号したデータを、条件のそろった仮想 NIC の間だけで転送する | 1.7 |
+| CAK/CKN | 事前共有。32 バイトと 16 バイト | EAP-TLS の MSK と Session-Id から導出。各 16 バイト | 2.3、2.4、FN-19、FN-20 |
+| 参加者を作る関数 | `ieee802_1x_create_preshared_mka` | 端末 `ieee802_1x_notify_create_actor`、Switch `ieee802_1x_notify_create_actor_hapd` | 2.3 |
+| Key Server | 優先度と MAC で選ぶ | Switch。EAP から導出した鍵では、Authenticator が必ず担う | 2.5、F-16 |
+| 参加者の寿命 | 相手がいなくても残る | 対向を失うと約 6 秒で消える。応答がなければ送信は 5 回まで。端末は新しい認証からやり直す | 2.4、4.1、F-17 |
+| 暗号スイート | GCM-AES-128、SAK 16 バイト | GCM-AES-256（`macsec_csindex=1`）、SAK 32 バイト | 0.4、2.6、7.1、F-14 |
+| Distributed SAK の本体 | 28 バイト（ID なし） | 暗号スイートの ID 8 バイトと、包んだ SAK 40 バイトを含む | 2.6、3.1 |
+| KEK・ICK | 32 バイト | 16 バイト（CAK と同じ長さ） | 2.1 |
+
+認証から SA までの処理の流れ:
+
+| 段階 | 端末 | Switch | 根拠 |
+| --- | --- | --- | --- |
+| 1. 認証と MSK | EAP-TLS 1.3。TLS の exporter から MSK 64 バイトを得る | EAP を中継する | RFC 9190 2.3 |
+| 2. MSK の受け渡し | — | Access-Accept の MS-MPPE-Recv-Key・Send-Key を hostapd が復号する | RFC 2548、RFC 7268 |
+| 3. Session-Id | 自分の TLS から作る（65 バイト、先頭 0x0D） | EAP-Key-Name を要求して受け取る | RFC 9190 2.3、RFC 7268 2.2 |
+| 4. 開始の判断 | `check_authentication_progress` → `start_kay` → `create_mka_actor` | `on_station_authorized` → `synchronize_kay_with_session` → `start_session` → `start_kay` | rd_lab |
+| 5. CAK・CKN | `ieee802_1x_cak_aes_cmac`、`ieee802_1x_ckn_aes_cmac`（2.3 節の式） | 同じ関数 | OSS。IEEE 802.1X の本文は未照合 |
+| 6. KEK・ICK | `ieee802_1x_kek_aes_cmac`、`ieee802_1x_ick_aes_cmac` | 同じ関数 | OSS（同上） |
+| 7. MKA | 対向を確かめ、SAK を受け取って展開する | `ieee802_1x_kay_generate_new_sak` で 256 bit の SAK を作り、KEK で包んで配る | OSS（同上） |
+| 8. SA の設定 | `driver_macsec_linux.c` → netlink → `macsec0` | 同じドライバ → `macsec-a`・`macsec-b` | OSS、カーネル |
+| 9. 使ってよいかの判断 | `is_macsec_ready`（SA と暗号スイート） | `is_forwarding_permitted`（6 条件） | rd_lab |
+
+担当の分け方:
+
+| 担当 | すること |
+| --- | --- |
+| FreeRADIUS | 証明書の検証、MSK と Session-Id の生成、応答への格納 |
+| wpa_supplicant、hostapd | EAP、CAK から SAK までの鍵の導出と消去、MKA、カーネルへの SA の設定 |
+| Linux カーネル | GCM-AES-256 による暗号化・復号、完全性とリプレイの検査 |
+| rd_lab | どのセッションの鍵で KaY を動かすか、いつ捨てるか、転送を許すか。**鍵の値は読まない** |
+
+`eap_mka_keys.py`（試験用）で、段階 5〜7 の計算を製品とは別に行い、回線上の MKPDU の CKN・ICV・SAK の長さと一致することを確かめた（[P2-04、P3-02](phase2-phase3-results.md)）。CAK・KEK・ICK は 128 bit なので、SAK が 256 bit でも全体の強度は 256 bit とは言えない。
+
+本文の発見事項のうち、F-01（鍵が EAP と結び付いていない）は解消した。F-17（送信が 5 回まで）はこの構成に当てはまるので、12 秒で認証からやり直す処理を入れた。F-03（Key Server が「MACsec 不要」と助言すると平文を許す）は、鍵を持つのが Switch だけになり、Switch は物理 NIC の入口で平文を捨てるが、端末自身の動作は試験していない。
 
 ---
 

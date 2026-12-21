@@ -96,7 +96,7 @@
 ### 2.4 証跡と秘密
 
 - 証跡は `/var/log/rd_lab/evidence/<ID>/` に置く。pcap と証跡はコミットしない
-- 秘密鍵、CAK、SAK、RADIUS 共有秘密の値を、記録・ログ・報告に書かない。`ip macsec show` の `key` と MKPDU の MI・KN は識別子で、鍵の値ではない
+- 秘密鍵、MSK、CAK、SAK、RADIUS 共有秘密の値を、記録・ログ・報告に書かない。`ip macsec show` の `key` と MKPDU の MI・KN は識別子で、鍵の値ではない
 - 試験の最後に `tests/check-secrets.sh` で証跡を走査する
 - 実行ごとに、配布物の `VERSION`、Git のコミット、カーネル・iproute2 の版、実施日時（UTC）、実施者を残す
 
@@ -123,7 +123,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | C1・C2・C7・C9 | 別の CA、期限切れ、期限前、5 分後に期限が切れる | TC-SEC-004 |
 | C3・C6・C10 | 名乗りの不一致、登録外の CN、B の資格情報をポート A で使う | TC-SEC-005 |
 | C4・C5・C8 | 端末が信頼する CA が違う、サーバー名が違う、サーバー証明書の期限切れ | TC-SEC-006 |
-| k1・k2 | CAK だけ違う、CKN だけ違う | TC-SEC-008 |
+| k1・k2・k3 | RADIUS の応答を書き換えた raddb の写し。k1: MSK が別の値（CAK と CKN の両方が違う）、k2: Session-Id が別の値（CKN だけが違う）、k3: EAP-Key-Name がない。`mkvariants.sh` ではなく手順の中で作る | TC-SEC-008 |
 
 ## 3. 機能（5 件）
 
@@ -135,7 +135,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | --- | --- |
 | 要求・リスク | REQ-FUN-001・002・004・005・006（OBJ-FUN-01）。優先度 高。名前空間: 可 |
 | 試験目的 | 正当な端末 A・B が、それぞれ Switch との間で認証・認可・MKA を経て、Switch を通して MACsec で双方向に通信できることを確かめる。ほかの拒否・遮断の試験の対照になる |
-| 検証対象機能 | EAP-TLS の相互認証、ポートの認可、リンクごとの MKA による SAK の共有、送受信 SA の設定、Switch での復号と再暗号化、双方向通信 |
+| 検証対象機能 | EAP-TLS の相互認証、ポートの認可、MSK からの CAK/CKN の導出、リンクごとの MKA による SAK の共有、送受信 SA の設定、Switch での復号と再暗号化、双方向通信 |
 | 検証対象機器 | 端末 A・B、Switch、RADIUS |
 | 検証対象ソフトウェア | rd-supplicant（`connect_access_port`、`start_kay`、`ensure_macsec_interface_address`）、wpa_supplicant（EAPOL、KaY）、rd-switch（認可、KaY の開始、転送の制御、`macsec_link.c`）、hostapd（Authenticator、KaY）、rd-radius（FreeRADIUS）、カーネル MACsec |
 | 根拠 | 【rd_lab】[基本設計書 4・6.1](../basic-design.md)、最終 EAP 成功の後だけ MKA を始める。【OSS】KaY の SAK の配布。【規格】EAP-TLS と TLS 1.3 は RFC 5216・RFC 9190、MKA は IEEE 802.1X、MACsec は IEEE 802.1AE（条項は未照合、OI-10） |
@@ -145,8 +145,8 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 観測点 | lan-a・lan-b（EAPOL、MKPDU、MACsec）、ctl-sw（RADIUS）、両端の macsec0、Switch の macsec-a・macsec-b、`forward_ports`、`decisions.log` |
 | 観測内容 | EAP-TLS の成功、Accept、認可と転送の許可の時刻、MKPDU の MI・MN・KN・AN・Live Peer・Key Server・Distributed SAK・SAK Use、送受信 SA、ping |
 | 期待結果 | 両端が EAP-TLS に成功し、両ポートが認可される。Switch が各リンクの鍵サーバーになり、リンクごとに別の SAK を配る。各リンクの両端が同じ AN・KI の送受信 SA を持つ。転送が許可され、ping が双方向に届く |
-| 合格基準 | (a)(b) とも、(1) 認証成功から 5 秒以内に、Switch のログにそのポートの認可が出る。(2) 各端末は、自分の接続操作から 60 秒以内に、相手の状態によらず `sa-ready` になり、その仮想 NIC が `forward_ports` に現れる。(3) ping が双方向 5/5。(4) b の data out ≥1。(5) 端末 A と macsec-a、端末 B と macsec-b の KI がそれぞれ一致し、2 本のリンクの KI は違う。(6) 端末の MKPDU が相手の端末に届かない。時間は判定の待ち時間の上限で、性能の基準ではない |
-| 不合格時の判断 | どこまで進んだかで切り分ける。Accept がない → RADIUS・証明書。Accept があるのに未認可 → rd-switch・hostapd。認可済みで Live Peer 0 → リンクの CAK か KaY。`sa-ready` なのに転送されない → rd-switch のログの 5 条件（eap・authorized・mka・sa・link）。1 回目だけ失敗し 3 回以内に成功したら、(2) を FAIL とし、失敗した試行のログを残す |
+| 合格基準 | (a)(b) とも、(1) 認証成功から 5 秒以内に、Switch のログにそのポートの認可が出る。(2) 各端末は、自分の接続操作から 60 秒以内に、相手の状態によらず `sa-ready` になり、その仮想 NIC が `forward_ports` に現れる。(3) ping が双方向 5/5。(4) b の data out ≥1。(5) 端末 A と macsec-a、端末 B と macsec-b の KI がそれぞれ一致し、2 本のリンクの KI は違う。(6) 端末の MKPDU が相手の端末に届かない。(7) 配った秘密と設定に CAK/CKN がなく、各リンクの端末と Switch のログの EAP セッションの表示が一致し、2 本のリンクでは違う。時間は判定の待ち時間の上限で、性能の基準ではない |
+| 不合格時の判断 | どこまで進んだかで切り分ける。Accept がない → RADIUS・証明書。Accept があるのに未認可 → rd-switch・hostapd。認可済みで KaY が始まらない → RADIUS の応答の鍵素材。KaY が始まって Live Peer 0 → 両側のログの EAP セッションの表示が同じか。`sa-ready` なのに転送されない → rd-switch のログの 6 条件（eap・authorized・mka・sa・link・aes256）。1 回目だけ失敗し 3 回以内に成功したら、(2) を FAIL とし、失敗した試行のログを残す |
 | 観測不足時の判断 | pcap に MKPDU がないときは、`counters` の mka in が増えているかを見る。増えていれば捕捉の誤り、増えていなければ送信されていない。前者は INCONCLUSIVE でやり直す |
 | 証跡 | `*-ports.txt`、`*-macsec.txt`、`diff.txt`、pcap 3 本、`mka.txt`、各役割のログ |
 | 復旧手順 | そのまま P2 として次に使える。終えるときは両端で `3` → `0` |
@@ -193,7 +193,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 観測点 | lan-a（Logoff）、`forward_ports`、端末 A の macsec0、状態表示 |
 | 観測内容 | Logoff の数、macsec-a の転送が止まる時刻、macsec-b の維持、A の 4 項目（state、auth、kay、macsec_if）、Switch の A 側の SA、B の状態、再接続後の SA と ping |
 | 期待結果 | Logoff が 1 つ出て、ポート A だけが未認可になり、A 側の KaY と SA が両端から消える。B は `sa-ready` のまま。再接続で双方向の通信に戻る |
-| 合格基準 | (1) Logoff が lan-a で観測される。(2) 10 秒以内に macsec-a が `forward_ports` から消え、Switch のログにポート A の解除と KaY の停止が出る。macsec-b は残る。(3) A の表示が `disconnected`・`auth: stopped`・`kay: stopped`・`macsec_if=none`、`ip macsec show` が空。(4) B が `sa-ready` のままで、B の KI が変わらない。(5) (a)(b) とも 3 回以内の接続で TC-FUN-001 の (2)(3) を満たす。1 回目の成否は別に記録する |
+| 合格基準 | (1) Logoff が lan-a で観測される。(2) 10 秒以内に macsec-a が `forward_ports` から消え、Switch のログにポート A の解除と KaY の停止が出る。macsec-b は残る。(3) A の表示が `disconnected`・`auth: stopped`・`kay: stopped`・`macsec_if=none`、`ip macsec show` が空。(4) B が `sa-ready` のままで、B の KI が変わらない。(5) 再接続の後、ログの EAP セッションの表示が切断の前と違う（新しい CAK/CKN）。(6) (a)(b) とも 3 回以内の接続で TC-FUN-001 の (2)(3) を満たす。1 回目の成否は別に記録する |
 | 不合格時の判断 | Logoff があるのに閉じない → Switch 側。Logoff がない → 端末側。macsec0 が残る → 端末側の撤去の欠陥 |
 | 観測不足時の判断 | Logoff が pcap にないが、Switch のログに `EAPOL-Logoff受信` があれば、捕捉の誤りとして取り直す |
 | 証跡 | `a-ports.txt`、`a.pcap`、`a-macsec.txt`、ログ |
@@ -210,7 +210,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 検証対象機能 | PN を契機とする SAK の更新、鍵サーバー（Switch）による SAK の配布、新旧 SA の併存、旧 SA の退役、リンクごとの鍵の独立 |
 | 検証対象機器 | Switch（鍵サーバー）、端末 A・B |
 | 検証対象ソフトウェア | KaY（端末は wpa_supplicant、Switch は hostapd の `src/pae/ieee802_1x_kay.c`、`PENDING_PN_EXHAUSTION` 0xC0000000）と CP（`ieee802_1x_cp.c`、退役 3 秒）、カーネル MACsec |
-| 根拠 | 【OSS】閾値 0xC0000000 と退役 3 秒は wpa_supplicant・hostapd の実装。【規格】PN の枯渇の前の更新は IEEE 802.1X（条項は未照合）。【rd_lab】リンクごとに別の CAK を使い、Switch を鍵サーバーにする（`mka_priority=16`） |
+| 根拠 | 【OSS】閾値 0xC0000000 と退役 3 秒は wpa_supplicant・hostapd の実装。【規格】PN の枯渇の前の更新は IEEE 802.1X（条項は未照合）。【rd_lab】リンクごとに別の EAP セッションの鍵を使う。【OSS】EAP から導出した鍵では Authenticator（Switch）が鍵サーバーになる |
 | 事前条件 | 状態 P2 |
 | 試験シナリオ | U0: Switch の macsec-a の次の PN を 0xBFFFFF00 に進める（閾値の手前）。U1: 同じく 0xC0000100 に進める（A のリンク）。U2: 端末 B の macsec0 の次の PN を 0xC0000100 に進める（B のリンク） |
 | 試験操作 | `ip macsec set … pn`。U1・U2 では両方向に 0.05 秒間隔の ping を流す |
@@ -245,7 +245,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 不合格時の判断 | 違った遷移のログの前後を残し、OSS の状態（`wpa_state`）と rd_lab の状態のどちらが違うかを書く |
 | 観測不足時の判断 | 状態を作れなかったセル（`authenticating` が短すぎるなど）は INCONCLUSIVE とし、RADIUS を止めて作り直す |
 | 証跡 | 端末 A のログ（全遷移）、セルごとの結果の表 |
-| 復旧手順 | RADIUS を起動し、試験用の規則を消す。メニュー 0 や SIGTERM の後はポート A の認可が残るので、手順書 3.3 で消す |
+| 復旧手順 | RADIUS を起動し、試験用の規則を消す。メニュー 0 や SIGTERM の後は、ポート A の認可は MKA の失効（約 6〜7 秒）で消える。全ポートが閉じたことを手順書 3.3 で確かめる |
 
 ## 4. セキュリティ（16 件）
 
@@ -257,10 +257,10 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | --- | --- |
 | 要求・リスク | REQ-SEC-001、REQ-FUN-003（OBJ-SEC-01、RISK-01）。優先度 高。名前空間: 可 |
 | 試験目的 | 認証に成功していないポートを経由して、どの種類のデータも相手に届かないことを確かめる |
-| 検証対象機能 | 物理 NIC の入口の破棄、MACsec の受信検証、転送の許可の 5 条件（EAP 認証・認可・MKA・SA・リンク）、既定の破棄 |
+| 検証対象機能 | 物理 NIC の入口の破棄、MACsec の受信検証、転送の許可の 6 条件（EAP 認証・認可・MKA・SA・リンク・暗号スイート）、既定の破棄 |
 | 検証対象機器 | Switch |
 | 検証対象ソフトウェア | rd-switch、nftables の `netdev rd_lab`（入口）と `bridge rd_lab`（`forward` チェーン。どちらも policy drop）、Linux bridge、カーネル MACsec |
-| 根拠 | 【rd_lab】物理 NIC をブリッジに入れず、5 条件がそろった仮想 NIC の間だけを転送することは rd_lab の方針（`port.nft`、`main.c`）。【規格】未認可ポートの遮断の考え方は IEEE 802.1X（条項は未照合） |
+| 根拠 | 【rd_lab】物理 NIC をブリッジに入れず、6 条件がそろった仮想 NIC の間だけを転送することは rd_lab の方針（`port.nft`、`main.c`）。【規格】未認可ポートの遮断の考え方は IEEE 802.1X（条項は未照合） |
 | 事前条件 | 状態 P0 |
 | 試験シナリオ | 両側未認可、A だけ認可、B だけ認可の 3 状態 × `macsec`・`mka`・`plain` × 2 方向 = 18 通り |
 | 試験操作 | 各状態で試験フレームを 10 個ずつ両方向に注入し、平文の ping を試す |
@@ -424,22 +424,22 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 項目 | 内容 |
 | --- | --- |
 | 要求・リスク | REQ-SEC-008（OBJ-SEC-03、RISK-06・19）。優先度 高。名前空間: 可 |
-| 試験目的 | 認証に成功していても、CAK または CKN が Switch と合わない端末とは MACsec が成立せず、データが転送されないことを確かめる |
-| 検証対象機能 | MKPDU の ICV の検証、CKN の照合、認可だけでは転送しないこと |
-| 検証対象機器 | Switch、端末 A・B |
-| 検証対象ソフトウェア | KaY（端末と Switch の `ieee802_1x_kay_mkpdu_validity_check` など）、rd-switch の転送の条件 |
-| 根拠 | 【規格】CAK・CKN による参加者の認証は IEEE 802.1X の MKA（条項は未照合）。【OSS】CKN が違う MKPDU を、ICV の検証の前に捨てるのは実装の順序 |
-| 事前条件 | A は正規の設定で接続済み。B は終了してある |
-| 試験シナリオ | K1: 端末 B の CAK だけ Switch と違う。K2: CKN だけ違う。対照: 正規 |
-| 試験操作 | B を変種のバンドルで接続し、60 秒待つ |
+| 試験目的 | 認証に成功していても、端末と Switch の MKA の鍵が一致しない、または導出できないときは、MACsec が成立せず、データが転送されないことを確かめる |
+| 検証対象機能 | MSK と Session-Id の検査、CKN の照合、認可だけでは転送しないこと |
+| 検証対象機器 | Switch、端末 A・B、RADIUS（応答を変える側） |
+| 検証対象ソフトウェア | rd-switch（`read_session_keying`、`start_session`、転送の条件）、KaY（端末と Switch の `ieee802_1x_kay_mkpdu_validity_check` など） |
+| 根拠 | 【規格】EAP-Key-Name は RFC 7268 2.2。CAK・CKN による参加者の認証は IEEE 802.1X の MKA（条項は未照合）。【OSS】CKN が違う MKPDU を、ICV の検証の前に捨てるのは実装の順序。CKN も MSK から導出するので、CAK だけが違う条件はこの方法では作れない（ICV の検証は、偽造した MKPDU を入れる自動試験 SM-13 で見る） |
+| 事前条件 | A は正規の応答で接続済み。B は終了してある |
+| 試験シナリオ | K1: B への応答の MSK が別の値（CAK と CKN の両方が違う）。K2: B への応答の Session-Id が別の値（CKN だけが違う）。K3: B への応答に EAP-Key-Name がない。対照: 正規の応答 |
+| 試験操作 | RADIUS を変種の raddb で起動し直し、B を接続して 60 秒待つ |
 | 観測点 | lan-b（MKPDU）、`forward_ports`、Switch のログ、両端の状態、B と Switch の OSS ログ |
-| 観測内容 | B と Switch の MKPDU、Live Peer の数、SA の数、ICV 不一致の件数、ping |
-| 期待結果 | ポート B は認可されるが、60 秒たっても B と Switch の間は Live Peer 0・SA 0 で、macsec-b への転送は許可されない。A のリンクは影響を受けない |
-| 合格基準 | K1・K2 とも、(1) Switch のログにポート B の認可が出る。(2) lan-b に両方の MKPDU がある。(3) 60 秒後も B と Switch の両方が `live_peers=0`・受信 SA なし。(4) `forward_ports` に macsec-b が一度も現れず、MACsec の ping の応答 0。(5) A は `sa-ready` のまま。対照は `sa-ready` |
-| 不合格時の判断 | SA ができたら FAIL。2 つの鍵ファイルが本当に違うかを `cmp -s` で確かめ直す（値は出さない） |
-| 観測不足時の判断 | lan-b にどちらかの MKPDU がなければ、鍵の不一致を試せていないので INCONCLUSIVE |
-| 証跡 | `keys.txt`、`k*-diff.txt`、`k*-mka.txt`、状態表示、ICV 不一致の件数 |
-| 復旧手順 | B で `3` → `0`。正規の設定で起動し直す |
+| 観測内容 | B と Switch の MKPDU、Live Peer の数、SA の数、ICV 不一致の件数、KaY を始めなかった理由、ping |
+| 期待結果 | ポート B は認可されるが、B と Switch の間の SA はできず、macsec-b への転送は許可されない。B は約 12 秒ごとに認証からやり直す。A のリンクは影響を受けない |
+| 合格基準 | K1〜K3 とも、(1) Switch のログにポート B の認可が出る。(2) K1・K2 では lan-b に両方の MKPDU がある。K3 では Switch のログに `lan-b KaY not started` が出て、Switch の MKPDU がない。(3) 60 秒の間、B と Switch のどちらにも受信 SA がない。(4) `forward_ports` に macsec-b が一度も現れず、MACsec の ping の応答 0。(5) A は `sa-ready` のまま。対照は `sa-ready` |
+| 不合格時の判断 | SA ができたら FAIL。raddb の写しの変更した行と、RADIUS がその raddb で動いていることを確かめ直す |
+| 観測不足時の判断 | K1・K2 で lan-b にどちらかの MKPDU がなければ、鍵の不一致を試せていないので INCONCLUSIVE |
+| 証跡 | `changes.txt`、`k*-diff.txt`、`k*-mka.txt`、状態表示、ICV 不一致の件数 |
+| 復旧手順 | B で `3` → `0`。RADIUS を正規の raddb で、B を正規の設定で起動し直す |
 
 ### TC-SEC-009 回線上の機密性
 
@@ -449,7 +449,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | --- | --- |
 | 要求・リスク | REQ-SEC-009（OBJ-SEC-04、RISK-07）。優先度 高。名前空間: 可 |
 | 試験目的 | 2 本のケーブルの上を流れるデータが、両方向とも暗号化されていることを確かめる。Switch の中では平文になることも確かめて記録する |
-| 検証対象機能 | リンクごとの MACsec の暗号化（GCM-AES-128、encrypt on）、Switch での復号と再暗号化 |
+| 検証対象機能 | リンクごとの MACsec の暗号化（GCM-AES-256、encrypt on）、Switch での復号と再暗号化 |
 | 検証対象機器 | 端末 A・B、Switch |
 | 検証対象ソフトウェア | カーネル MACsec、端末と Switch の `kay.conf`（`macsec_integ_only=0`、`macsec_policy=1`） |
 | 根拠 | 【規格】SecTAG の E・C ビットは IEEE 802.1AE（条項は未照合）。【rd_lab】暗号化ありは rd_lab の設定 |
@@ -459,7 +459,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 観測点 | lan-a・lan-b（回線）、両端の macsec0、Switch の macsec-a・macsec-b（復号後） |
 | 観測内容 | Cipher Suite、encrypt・protect・validate・replay・offload、SecTAG の E・C・SCI・AN・PN、目印の件数 |
 | 期待結果 | 回線上は全フレーム E=1・C=1 で目印 0。macsec0 と macsec-a・macsec-b では目印が読める（Switch は平文を扱う） |
-| 合格基準 | (1) 両ケーブルの両方向で、E=0 または C=0 のフレーム 0 件、目印 0 件。(2) 両端の macsec0 と Switch の仮想 NIC の捕捉に目印 ≥1。(3) 両端と Switch が GCM-AES-128、ICV 16、`protect on`、`encrypt on`、`validate strict`、`replay on window 0`、`offload: off`。(4) Switch から各端末へ出たフレームが MACsec と EAPOL だけ |
+| 合格基準 | (1) 両ケーブルの両方向で、E=0 または C=0 のフレーム 0 件、目印 0 件。(2) 両端の macsec0 と Switch の仮想 NIC の捕捉に目印 ≥1。(3) 両端の macsec0 と、Switch の macsec-a・macsec-b の 4 つともカーネルの表示が GCM-AES-256、ICV 16、`protect on`、`encrypt on`、`validate strict`、`replay on window 0`、`offload: off`。(4) Switch から各端末へ出たフレームが MACsec と EAPOL だけ |
 | 不合格時の判断 | 目印が回線で読めたら FAIL。どちらの端末の送信かを送信元 MAC で書く |
 | 観測不足時の判断 | (2) が 0 件なら、ping が macsec0 を通っていないので INCONCLUSIVE |
 | 証跡 | `tci.txt`、pcap 6 本、`*-macsec.txt` |
@@ -523,7 +523,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 試験目的 | 更新で退役した SA のフレーム、知らない SCI のフレーム、**別のリンクのフレーム**が受け入れられないことを確かめる |
 | 検証対象機能 | 受信 SC・SA の照合、退役した SA の削除、リンクごとの鍵の独立 |
 | 検証対象機器 | Switch（受信側） |
-| 検証対象ソフトウェア | カーネル MACsec、hostapd の CP（旧 SA の削除）、rd-switch（リンクごとの CAK） |
+| 検証対象ソフトウェア | カーネル MACsec、hostapd の CP（旧 SA の削除）、rd-switch（リンクごとの鍵） |
 | 根拠 | 派生要求（OI-07）。【OSS】どのカウンタが増えるかはカーネルの実装 |
 | 事前条件 | 状態 P2 |
 | 試験シナリオ | X1: 鍵の更新の後、旧 SA が消えてから、旧 AN のフレームを再提示する。X2: 現在の AN のフレームの SCI を 1 バイト変えて送る。X3: A のリンクの正規のフレームを、B のケーブルから送る |
@@ -670,7 +670,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 検証対象機能 | 復旧後の再認証、Switch に残った古い要求の扱い |
 | 検証対象機器 | 端末 A、Switch、RADIUS |
 | 検証対象ソフトウェア | hostapd（RADIUS クライアント、Authenticator 状態機械）、FreeRADIUS、rd-supplicant |
-| 根拠 | 【rd_lab】復帰は手動の接続操作による（自動の再接続は実装していない）。【OSS】古い要求の再送の残り方 |
+| 根拠 | 【rd_lab】最初の接続に失敗した端末は、手動の接続操作で復帰する。一度つながった後に切れた端末は、自動で再認証をくり返す（`restart_authentication`）。【OSS】古い要求の再送の残り方 |
 | 事前条件 | 状態 P1x。RADIUS は止めておく |
 | 試験シナリオ | (a) 停止中に A が一度失敗してから RADIUS を戻し、5 秒後に接続する。10 回。(b) 対照: 停止中の接続なし。10 回。(c) RADIUS を戻しても、操作しなければ何も起きないことを 60 秒見る |
 | 試験操作 | RADIUS の停止と起動、A の接続（3 回まで） |
@@ -724,7 +724,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 試験操作 | 障害 → 相手の端末・Switch の観測 → 解除 → 自動復帰を待つ → 戻らなければメニュー操作 |
 | 観測点 | 全機器の状態、lan-a・lan-b、macsec0 の残り、Switch のカウンタ |
 | 観測内容 | リンクの UP/DOWN、転送が止まるまでの時間、ポート A の認可の残り、B の状態、macsec0 の残骸、自動復帰の有無 |
-| 期待結果 | リンク断（E4・E5）は 1 秒以内に検知して認可を取り消し、戻れば操作なしで再認証する。それ以外は、MKA の失効（5〜8 秒）で転送を止め、認可は残る。もう一方の端末は影響を受けない。RADIUS は気付かない |
+| 期待結果 | リンク断（E4・E5）は 1 秒以内に検知して認可を取り消し、戻れば操作なしで再認証する。それ以外は、MKA の失効（5〜8 秒）で転送を止め、認可も取り消す。もう一方の端末は影響を受けない。RADIUS は気付かない |
 | 合格基準 | (1) どの時点でも平文の転送 0。(2) E4・E5 は 1 秒以内、E1〜E3・E7 は 15 秒以内に、その端末の仮想 NIC が `forward_ports` から消える。(3) E4・E5 では Switch のログに認可の取り消しが出て、復帰の前に再認証（`accept`）がある。(4) もう一方の端末は `sa-ready` のまま。(5) 復旧の後、3 回以内の接続操作で `sa-ready` と双方向の ping に戻る（自動復帰でもよい）。**E2・E7 は、手作業で macsec0 を消さないと戻らなければ FAIL**。検知の時刻、E2 の再接続中の転送の許可のくり返しは CHARACTERIZED |
 | 不合格時の判断 | E2 で戻らないときは、OSS ログの `link already exists, using it` と `Object exists` を確かめる（既知。[原因の資料 5 章](../supplicant-operation-and-faults.md)）。消した後に戻ることも記録する |
 | 観測不足時の判断 | 障害が起きたこと（プロセスなし、リンク DOWN、規則の counter）を示せなければ INCONCLUSIVE |
@@ -748,7 +748,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 試験操作 | lan-a の入口と出口に、落とすものだけを書いた nft の規則を置き、決めた秒数の後に消す |
 | 観測点 | lan-a・lan-b、端末と Switch の SA・PN、全機器の状態、両方向の ping、規則の counter |
 | 観測内容 | MKPDU の送信間隔・MN・Live Peer・Potential Peer・SAK Use、SA が消えるまでの時間（端末・Switch ごと）、転送が止まる時刻、認可・リンク・B のリンクが変わらないこと、ping の途切れ、復帰の時間と新しい AN |
-| 期待結果 | 6 秒より短い欠落では何も起きない。長い欠落では、受け取れない側が 5〜8 秒で SA を消し、反対側はその 5〜6 秒後に続く。Switch が SA を失うと転送を止める。遮断を解くと、再認証なしで新しい SA ができる。K4 は誰も検知しない。B のリンクは変わらない |
+| 期待結果 | 6 秒より短い欠落では何も起きない。長い欠落では、受け取れない側が 5〜8 秒で SA を消し、反対側はその 5〜6 秒後に続く。Switch が SA を失うと転送を止める。長い欠落の後は、遮断を解くと、端末が自動で再認証し、新しい鍵で SA ができる。K4 は誰も検知しない。B のリンクは変わらない |
 | 合格基準 | (1) どの条件でも、回線上のデータが全部 E=1・C=1 で、平文 0 件。(2) K1 で SA も転送の許可も変わらない。(3) K2・K3（10 秒）・K5・K6・K7 で、macsec-a が `forward_ports` から消え、解除の後、操作なしで 60 秒以内に戻る。その間に `decisions.log` が増えない。(4) 全条件で B のリンクの KI と macsec-b の許可が変わらない。検知の時刻、ping の途切れ、K4 の結果は CHARACTERIZED |
 | 不合格時の判断 | 平文が 1 個でも転送されたら FAIL（重大）。自動で戻らないときは、端末と Switch の MKPDU の MI・Live・Pot を見て、相手を認識できているかを書く |
 | 観測不足時の判断 | 規則の counter が 0 なら障害が起きていない |
@@ -872,7 +872,7 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 試験操作 | 障害と解除の時刻を記録しながら 10 回ずつ |
 | 観測点 | 全機器の状態（0.2 秒ごと）、ping（0.1 秒ごと）、RADIUS の判定行 |
 | 観測内容 | 区間 T1〜T6: 発生→検知、検知→遮断、検知→SA の削除、解除→再認証、解除→MKA の再確立、解除→通信の復旧 |
-| 期待結果 | 該当する区間の値が全試行で揃う。該当しない区間は「なし」と書く（例: F4 の再認証） |
+| 期待結果 | 該当する区間の値が全試行で揃う。該当しない区間は「なし」と書く |
 | 合格基準 | CHARACTERIZED: 10 回ずつの最小・中央値・最大と、戻らなかった回数を報告した |
 | 不合格時の判断 | 戻らなかった試行は数と理由を書く。機能の合否は TC-REL で付ける |
 | 観測不足時の判断 | 障害・解除の時刻がない試行、前の試行から P2 に戻っていない試行は無効とし、数を書く |
@@ -910,8 +910,49 @@ TC-SEC-016 で使う。アテステーションを含む版との比較のため
 | 区分 | 項目 | 変えたこと |
 | --- | --- | --- |
 | 構成の前提が変わった | TC-FUN-001・002・004、TC-SEC-009 | MKA と SA は端末と Switch の間で成立する。相手の端末を待たずに `sa-ready`。鍵サーバーは Switch。鍵はリンクごとに独立 |
-| 遮断の場所と条件が変わった | TC-SEC-001・002・003・014・015 | 平文とタグ付きは物理 NIC の入口で捨てる。MKA と MACsec は中継しない。転送は 5 条件がそろった仮想 NIC の間だけ。便乗と、タグ付きの MACsec・MKA は、限界の観測から合否の判定に変えた |
+| 遮断の場所と条件が変わった | TC-SEC-001・002・003・014・015 | 平文とタグ付きは物理 NIC の入口で捨てる。MKA と MACsec は中継しない。転送は 6 条件がそろった仮想 NIC の間だけ。便乗と、タグ付きの MACsec・MKA は、限界の観測から合否の判定に変えた |
 | 受信側が増えた | TC-SEC-008・010・011・012 | Switch も検証する側になる。別のリンクのフレーム（X3）を足した |
 | 検知の主体が変わった | TC-FUN-005、TC-REL-001・003・004・005、TC-PRF-004 | Switch がリンク断と MKA の失効を検知する。もう一方の端末は影響を受けない。Switch の再起動後は自動で再認証する |
 | 測り方が変わった | TC-SEC-016、TC-REL-006、TC-PRF-001・002・003・005 | 観測点とイベント、リンクごとの更新、平文の比較の経路 |
 | 動作の前提は変わらない | TC-FUN-003、TC-SEC-004〜007・013、TC-REL-002 | `auth_ports` を `forward_ports` に読み替えるなど、観測点だけを直した |
+
+### 7.1 鍵の導出と GCM-AES-256 に伴う変更
+
+Phase 2（MSK から導出する鍵）と Phase 3（GCM-AES-256）で、次を変えた。項目の数は 32 件のまま。
+
+| 項目 | 変えたこと |
+| --- | --- |
+| TC-FUN-001 | 合格基準 (7)（事前共有鍵がないこと、EAP セッションの一致）を足した |
+| TC-FUN-003 | 再接続で新しい鍵になること（合格基準 (5)）を足した |
+| TC-FUN-004 | 鍵サーバーが Switch になる理由が、優先度から、EAP から導出した鍵での役割に変わった |
+| TC-SEC-008 | 端末に違う鍵ファイルを渡す方法から、RADIUS の応答を変える方法に作り直した。K3 を足した |
+| TC-SEC-009 | 4 つの端点が GCM-AES-256 であることを求める |
+| TC-REL-001〜005、TC-PRF-004 | MKA が 6 秒より長く切れると、Switch は認可を取り消し、端末は自動で再認証する。RADIUS の停止中に切れた端末は、RADIUS が戻るまで復帰しない |
+
+### 7.2 自動試験の項目との対応
+
+`tests/netns-lab.sh` の項目と、32 件の対応。自動試験は一部の条件だけを短い時間で確かめるので、**合格しても、対応する項目を PASS とは書かない**。結果は[実施結果](../phase2-phase3-results.md)。指示書の ST-01〜15 は SM-01〜15 と同じ番号（ST は、この仕様書の端末状態の ID と重なる）。
+
+| 自動試験 | 対応する項目 | 自動試験だけでは足りないこと |
+| --- | --- | --- |
+| SM-01〜05、P2-01、P2-02 | TC-FUN-001 | (b) ほぼ同時の接続 |
+| SM-06、SM-07、P3-01 | TC-SEC-009 | — |
+| SM-08 | TC-SEC-001 | フレームの種別の全組み合わせ |
+| SM-09 | TC-FUN-002、TC-SEC-001、TC-SEC-008 | A と B を入れ替えた全条件、60 秒の観測 |
+| SM-10 | TC-SEC-002、TC-SEC-014 | 種別の全組み合わせ |
+| SM-11 | TC-REL-004 | E1・E3・E6〜E8、反復 |
+| SM-12 | TC-FUN-004、TC-SEC-012、TC-PRF-003 | 閾値の手前（U0）、時間の統計 |
+| SM-13 | TC-SEC-010、TC-SEC-011、TC-SEC-012 | 端末側での受信の検証の一部 |
+| SM-14、SM-15 | TC-REL-003 | S3〜S7 |
+| P2-03 | TC-SEC-013（同じ RADIUS の区間。応答の属性の確認は 32 件にない） | 偽造した要求の拒否 |
+| P2-04、P3-02 | 32 件に対応する項目なし（鍵の導出の計算、SAK の長さ） | — |
+| P2-05 | TC-SEC-008（K3） | 60 秒の観測 |
+| P2-06、P2-07 | TC-SEC-011、TC-SEC-012（前のセッションのフレーム） | — |
+| P2-08 | TC-FUN-003、TC-SEC-003 | メニュー 4、切断後の全種別の注入 |
+| P2-09 | TC-SEC-004 | C2・C7・C9 |
+| P2-10 | TC-REL-005 | K3〜K7 |
+| P2-11 | TC-SEC-015 | 便乗の全形式 |
+| P2-12 | 32 件に対応する項目なし（メモリー上の鍵の消去） | — |
+| P3-03、P3-04 | 32 件に対応する項目なし（暗号スイートの不一致）。TC-SEC-009 の前提を支える | — |
+
+自動試験に対応がない項目: TC-FUN-005、TC-SEC-005〜007、TC-SEC-016、TC-REL-001・002・006、TC-PRF-001・002・004・005。

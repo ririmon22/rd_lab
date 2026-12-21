@@ -2,8 +2,8 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | 2.0（2026-12-19）。対象は TC-PRF-001〜005 の 5 件で変わらない。主な環境を名前空間にし、測定を `tests/netns/` の道具に合わせた |
-| 評価対象 | main ブランチの実装（製品コードは `513e7b6` 時点） |
+| 版 | 3.0（2026-12-21）。端末と Switch の間の MACsec、MSK から導出する鍵、GCM-AES-256 の構成に合わせ、イベントと区間を見直した。対象は TC-PRF-001〜005 の 5 件で変わらない |
+| 評価対象 | `feature/switch-terminated-macsec` の実装（製品コードは `622b4a2`） |
 | 関連文書 | [試験設計書](test-design.md)（G-06、OBJ-PRF-01〜05）、[試験仕様書](test-specification.md)（目的と判定）、[手順書 7 章](netns-test-procedure.md#7-性能tc-prf)（コマンド） |
 | 状態 | 計画。測定はしていない。この文書の数値はすべて計画上の条件で、測定結果ではない |
 
@@ -13,7 +13,7 @@
 
 | 区分 | 対象 | 優先度 |
 | --- | --- | --- |
-| 開通時間と区間の内訳 | EAP-TLS 認証時間、RADIUS の処理時間、Switch の認可反映、鍵素材（SAK）の配布、MKA の確立、MACsec の設定（SA の有効化）、最初のデータの到達、総時間と各区間の割合 | 高（TC-PRF-001） |
+| 開通時間と区間の内訳 | EAP-TLS 認証時間、RADIUS の処理時間、Switch の認可反映、CAK/CKN の導出と KaY の開始、SAK の配布、転送の許可、MKA の確立、MACsec の設定（SA の有効化）、最初のデータの到達、総時間と各区間の割合 | 高（TC-PRF-001） |
 | 認可の反映・解除と再接続 | 認可の反映、Logoff から認可解除まで、再接続の開通時間 | 中（TC-PRF-002） |
 | 鍵更新 | SAK の更新にかかる時間、更新中の通信の継続、通信断の時間、損失、更新の前後の遅延 | 高（TC-PRF-003） |
 | 障害からの復旧 | RADIUS・Switch の再起動、リンク断、MKA の欠落の後に通信が戻るまで | 中（TC-PRF-004） |
@@ -52,7 +52,7 @@
 
 ### 3.1 イベント
 
-開通の区間（TC-PRF-001・002）。接続のシナリオ O1（端末 B は認可済みで KaY が対向を待っている。端末 A が接続する）でのイベント。時計の列は、そのイベントを取る機体。
+開通の区間（TC-PRF-001・002）。接続のシナリオ O1（端末 B は Switch との SA が有効で、転送を許されている。端末 A が接続する）でのイベント。時計の列は、そのイベントを取る機体。
 
 | ID | イベント | 時計 | 取り方 |
 | --- | --- | --- | --- |
@@ -60,15 +60,17 @@
 | E01 | EAPOL-Start（A → Switch） | SW | ポート A の受信の捕捉で、送信元 A・EAPOL packet type 1 の最初のフレーム |
 | E02 | 最初の Access-Request | SW | RADIUS 側の NIC の送信の捕捉で、Calling-Station-Id が A の最初の Access-Request |
 | E03 | Access-Accept | SW | 同じ NIC の受信の捕捉で、E02 の一連の要求に対する Access-Accept |
-| E04 | ポート A の認可 | SW | Switch の事象ログ `段階=ポート認可 結果=認可（開）`。補助として `auth_ports` を 0.05 秒ごとに記録 |
+| E04 | ポート A の認可 | SW | Switch の事象ログ `段階=ポート認可 結果=認可`。転送はまだ始まらない |
+| E04k | Switch の KaY の開始 | SW | Switch の事象ログ `段階=MKA 対象=<ポート A> 結果=開始`（CAK/CKN の導出を含む） |
 | E05w | EAP-Success（回線上） | SW | ポート A の送信の捕捉で、A 宛ての EAP-Success |
 | E05 | 端末 A の最終 EAP 成功 | A | 端末 A の事象ログ `段階=EAP-TLS 結果=成功` |
-| E06 | KaY の起動 | A | 端末 A の事象ログ `段階=MKA 結果=開始` |
+| E06 | KaY の起動 | A | 端末 A の事象ログ `段階=MKA 結果=開始`（CAK/CKN の導出を含む） |
 | E07 | A の最初の MKPDU | SW | ポート A の受信の捕捉で、送信元 A・EAPOL packet type 5 の最初のフレーム |
-| E08 | SAK の配布 | SW | 鍵サーバーが送った、Distributed SAK のパラメータを含む最初の MKPDU（ポート A またはポート B の捕捉。`tshark` で MKA のパラメータの種類を判定） |
+| E08 | SAK の配布 | SW | Switch（Key Server）が送った、Distributed SAK のパラメータを含む最初の MKPDU（ポート A の捕捉だけ。区間 B の配布は含めない。`tshark` で MKA のパラメータの種類を判定） |
 | E09 | 端末 A の送受信 SA の有効化 | A | 端末 A の事象ログ `段階=MKA/SA 結果=送受信SA有効`（200 ms の分解能）と、`ip macsec show` の記録で送信 SA・受信 SA がそろった最初の時刻 |
+| E09s | ポート A の転送の許可 | SW | Switch の事象ログ `段階=データ転送 結果=許可`。補助として `forward_ports` を 0.05 秒ごとに記録 |
 | E10 | A の最初の MACsec フレーム | SW | ポート A の受信の捕捉で、送信元 A・EtherType 0x88E5 の最初のフレーム |
-| E11 | B の最初の MACsec フレーム（A 宛て） | SW | ポート B の受信の捕捉で、送信元 B・0x88E5 の最初のフレーム |
+| E11 | A のデータが B のケーブルへ出た最初のフレーム | SW | ポート B の送信の捕捉で、`macsec-b` の SCI を持つ 0x88E5 の最初のフレーム（Switch が復号し、区間 B の鍵で暗号化し直したもの） |
 | E12 | 最初のデータの応答 | A | 端末 A のプローブ（下）の最初の応答の受信時刻 |
 
 プローブ: `cycle.py` が、`sa-ready` の表示の後に、端末 A から MACsec IF 経由で B へ ping を送る。ARP は解決させる（実際の最初の通信に含まれるため）。E01・E05w・E07・E10・E11 は `wire_times.py` が捕捉から取る。名前空間では「A」「SW」の時計は同じ。
@@ -86,12 +88,14 @@
 | S-MKA | MKA の確立 | E09 − E06 | A | MKA 確立時間 |
 | S-SAKD | 鍵素材の配布 | E08 − E07 | SW | 鍵素材の配布時間 |
 | S-SA | MACsec の設定（SA の有効化から送信まで） | E10 − E08 | SW | MACsec 設定時間（回線上の代わりの指標。SAK の配布から A が最初に保護フレームを送るまで。カーネルへの SA の設定と、送るデータの発生を含む） |
+| S-FWD | 転送の許可 | E09s − E04 | SW | 認可から、MKA と SA を経て転送を許すまで |
+| S-RELAY | Switch での復号と再暗号化 | E11 − E10 | SW | 最初のフレームの中継時間。ARP の処理を含みうるので、定常の値としては扱わない |
 | S-FIRST | 最初のデータの到達 | E12 − E09 | A | — |
 | S-TOTAL | 総時間 | E12 − E00 | A | 認証開始から暗号化通信開始までの総時間 |
 
 - 割合: 端末 A の時計の区間 S-AUTH、S-KAY、S-MKA、S-FIRST は重ならずに並び、合計が S-TOTAL になる（E00 < E05 < E06 < E09 < E12 を各試行で確かめ、成り立たない試行は無効として報告する）。各区間の S-TOTAL に占める割合は、試行ごとに計算してから中央値をとる（中央値の比ではない）。
-- Switch の時計の区間（S-AUTH-W、S-RAD、S-SAKD、S-SA）は、同じ Switch の時計の区間に対する割合（例: S-RAD / S-AUTH-W）だけを計算する。端末の時計の区間と足し合わせない。
-- MKA の確立には、MKPDU の送信間隔（hello 2 秒）と鍵サーバーの選出の待ちが含まれる。時間の分布が hello の間隔に量子化されうることを、分布の図で確かめて考察に書く。
+- Switch の時計の区間（S-AUTH-W、S-RAD、S-SAKD、S-SA、S-FWD、S-RELAY）は、同じ Switch の時計の区間に対する割合（例: S-RAD / S-AUTH-W）だけを計算する。端末の時計の区間と足し合わせない。
+- MKA の確立には、MKPDU の送信間隔（hello 2 秒）と、端末の 0.2 秒ごとの周期処理の待ちが含まれる。時間の分布が hello の間隔に量子化されうることを、分布の図で確かめて考察に書く。
 - S-SA は、SA の設定そのものの時間ではなく、その上限の見積もりである（データがないと送信されない）。
 
 ### 3.3 障害の検知・遮断・復旧の区間（TC-PRF-004、TC-REL-001〜005）
@@ -100,16 +104,17 @@
 
 | ID | 区間 | 終わりの事象 | 取り方 |
 | --- | --- | --- | --- |
-| T1 | 異常の発生 → 検知 | 機器ごとに違う。端末: `state` が `sa-ready` でなくなる。Switch: 再送のログ（RADIUS）。カーネル: リンクの DOWN | `state_watch.py`、各役割のログ |
-| T2 | 検知 → 通信の遮断 | 最後の ping の応答、または `auth_ports` から消える | ping、`state_watch.py`。**負の値は、検知より先に止まったこと**を示す |
+| T1 | 異常の発生 → 検知 | 機器ごとに違う。端末: `state` が `sa-ready` でなくなる。Switch: リンク断・MKA の失効のログ、再送のログ（RADIUS） | `state_watch.py`、各役割のログ |
+| T2 | 検知 → 通信の遮断 | 最後の ping の応答、または `forward_ports` から消える | ping、`state_watch.py`。**負の値は、検知より先に止まったこと**を示す |
 | T3 | 検知 → SA の無効化・削除 | `ip macsec show` から送受信 SA が消える | `state_watch.py` |
-| T4 | 障害の解除 → 再認証の完了 | `decisions.log` の accept、ポートが開く | `state_watch.py` |
-| T5 | 障害の解除 → MKA の再確立 | 両端が `sa-ready`、新しい SA | `state_watch.py` |
+| T4 | 障害の解除 → 再認証の完了 | `decisions.log` の accept。RADIUS の停止以外の障害では、端末が自動で再認証する | `state_watch.py` |
+| T5 | 障害の解除 → MKA の再確立 | 障害のあった区間の端末が `sa-ready`、新しい SA、転送の許可 | `state_watch.py` |
 | T6 | 障害の解除 → MACsec 通信の復旧 | 最初の ping の応答 | ping |
 
-- 起きなかった区間は「なし」と書き、0 秒や欠測と区別する（例: MKPDU の欠落では T4 がない）。検知の機構がない障害（データだけの欠落）では、T1 も「なし」で、それが結果である
+- 起きなかった区間は「なし」と書き、0 秒や欠測と区別する（例: 6 秒より短い欠落では T4 がない）。検知の機構がない障害（データだけの欠落）では、T1 も「なし」で、それが結果である
 - 分解能: 状態 0.2 秒、ping 0.1 秒。KaY のタイマーが 2 秒ごとなので、T1 と T5 には最大 2 秒のばらつきがある
-- T4 が利用者の操作を待つ障害（Switch の再起動、RADIUS の復旧）では、解除から操作までを 5 秒に固定し、操作からの時間も書く
+- 自動の再認証が途中で失敗すると、次は 30 秒の期限の後になる（予行で復帰まで約 39 秒の例がある）。分布が 2 つの山に分かれうるので、中央値だけで書かず、再認証の回数も記録する
+- 手動の操作で復帰させる条件では、解除から操作までを 5 秒に固定し、操作からの時間も書く
 
 ## 4. 項目ごとの測定条件
 
@@ -118,12 +123,12 @@
 | 項目 | 条件 | 指標 | 回数 | 比較と注意 |
 | --- | --- | --- | --- | --- |
 | [TC-PRF-001](test-specification.md#tc-prf-001-開通時間と区間の内訳)（[手順](netns-test-procedure.md#tc-prf-001-開通時間と区間の内訳)） | O1: B が接続済みで待ち、A が接続。O3: 両端が 1 秒以内に続けて接続。背景の負荷なし | 3.2 の全区間と割合 | 各 30 回。慣らし 1 回は別。中央値の 95% 信頼区間の半幅が 10% を超えたら 100 回 | O1 と O3 を 10 回ずつ交互に。試行の間は 10 秒以上（Life Time より長く） |
-| [TC-PRF-002](test-specification.md#tc-prf-002-認可の反映解除と再接続)（[手順](netns-test-procedure.md#tc-prf-002-認可の反映解除と再接続)） | D1: 切断。D2: 再接続 | D-TERM（操作 → `disconnect complete`）、D-LOGOFF（回線上の Logoff → `解除（閉）`）、D-CLOSE（Logoff → `auth_ports` から消える）、D-LEAK（Logoff の後に B へ出た A の最後のフレーム。0 以下なら漏れなし）、R-TOTAL（D2 の S-TOTAL） | 各 30 回 | R-TOTAL を O1 の S-TOTAL と比べる。D-CLOSE の分解能は 0.05 秒 |
-| [TC-PRF-003](test-specification.md#tc-prf-003-鍵更新の時間と通信断)（[手順](netns-test-procedure.md#tc-prf-003-鍵更新の時間と通信断)） | U1: 鍵サーバーの PN。U2: 反対側の PN。対照: 更新なし。両方向に 10 ミリ秒間隔の ping | K-DIST（契機 → 新しい SAK の配布）、K-SWITCH（配布 → 新しい AN の最初のフレーム。方向ごと）、K-RETIRE（切り替え → 旧 SA の消失）、K-GAP（応答の最大間隔）、K-LOSS（欠落 / 送信）、K-RTT（前後 10 秒の中央値） | 各 20 回（AN が 5 巡） | 更新の前後を、同じ試行の中で比べる。両方向の ping には更新と無関係の欠落があるので、対照と比べる |
-| [TC-PRF-004](test-specification.md#tc-prf-004-障害からの復旧時間)（[手順](netns-test-procedure.md#tc-prf-004-障害からの復旧時間)） | F1: RADIUS の復旧。F2: Switch の異常終了と再起動。F3: リンク断 30 秒。F4: MKPDU の欠落 10 秒 | 3.3 の T1〜T6 | 各 10 回。P95 は出さない | 障害ごとに別に報告する。F1 の起点は、復旧の 5 秒後の接続操作 |
-| [TC-PRF-005](test-specification.md#tc-prf-005-macsec-の有無による通信性能)（[手順](netns-test-procedure.md#tc-prf-005-macsec-の有無による通信性能)） | 評価: macsec0 経由。基準: access0 の平文（Switch に、平文を許す規則を試験の間だけ足す）。TCP の片方向・逆方向・双方向、UDP のデータ長 18・82・210・466・978・1234・1472（MACsec は最大 1440） | 受信側の goodput、損失率、RTT の中央値とジッタ、低下率 | 各 10 回 | 基準と評価を交互に。iperf3 が同じ機体で動くので、生成の能力が上限になりうる。RFC 2544 への準拠は主張しない |
+| [TC-PRF-002](test-specification.md#tc-prf-002-認可の反映解除と再接続)（[手順](netns-test-procedure.md#tc-prf-002-認可の反映解除と再接続)） | D1: 切断。D2: 再接続 | D-TERM（操作 → `disconnect complete`）、D-LOGOFF（回線上の Logoff → `段階=ポート認可 結果=解除`）、D-CLOSE（Logoff → `forward_ports` から消える）、D-LEAK（Logoff の後に B へ出た A の最後のフレーム。0 以下なら漏れなし）、R-TOTAL（D2 の S-TOTAL） | 各 30 回 | R-TOTAL を O1 の S-TOTAL と比べる。D-CLOSE の分解能は 0.05 秒 |
+| [TC-PRF-003](test-specification.md#tc-prf-003-鍵更新の時間と通信断)（[手順](netns-test-procedure.md#tc-prf-003-鍵更新の時間と通信断)） | 区間 A と B を別々に測る。U1: Switch の送信 PN。U2: 端末の送信 PN。対照: 更新なし。両方向に 10 ミリ秒間隔の ping | K-DIST（契機 → 新しい SAK の配布）、K-SWITCH（配布 → 新しい AN の最初のフレーム。方向ごと）、K-RETIRE（切り替え → 旧 SA の消失）、K-GAP（応答の最大間隔）、K-LOSS（欠落 / 送信）、K-RTT（前後 10 秒の中央値） | 各 20 回（AN が 5 巡） | 更新の前後を、同じ試行の中で比べる。両方向の ping には更新と無関係の欠落があるので、対照と比べる |
+| [TC-PRF-004](test-specification.md#tc-prf-004-障害からの復旧時間)（[手順](netns-test-procedure.md#tc-prf-004-障害からの復旧時間)） | F1: RADIUS の復旧。F2: Switch の異常終了と再起動。F3: リンク断 30 秒。F4: MKPDU の欠落 10 秒（どちらも再認証になる） | 3.3 の T1〜T6 | 各 10 回。P95 は出さない | 障害ごとに別に報告する。F1 の起点は、復旧の 5 秒後の接続操作 |
+| [TC-PRF-005](test-specification.md#tc-prf-005-macsec-の有無による通信性能)（[手順](netns-test-procedure.md#tc-prf-005-macsec-の有無による通信性能)） | 評価: macsec0 経由。基準: 平文だけの別の veth とブリッジ（製品の Switch の規則はゆるめない）。TCP の片方向・逆方向・双方向、UDP のデータ長 18・82・210・466・978・1234・1472（MACsec は最大 1440） | 受信側の goodput、損失率、RTT の中央値とジッタ、低下率 | 各 10 回 | 基準と評価を交互に。iperf3 が同じ機体で動くので、生成の能力が上限になりうる。RFC 2544 への準拠は主張しない |
 
-PRF-005 の平文を許す規則は、安全条件を緩める操作である。隔離した環境でだけ行い、消したことと、平文がまた止まることを確かめるまで、測定を終わりにしない。
+PRF-005 の平文の経路は、製品の Switch と別に作る。物理 NIC の入口の規則には触れない。終わったら経路を消す。GCM-AES-128 との比較はしない（製品が GCM-AES-128 での通信を許さないため）。差には、2 つの区間の暗号化・復号と、Switch の規則の処理が両方入るので、暗号だけの負荷とは書かない。
 
 ## 5. 統計処理
 

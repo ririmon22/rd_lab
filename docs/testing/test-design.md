@@ -2,10 +2,10 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | 2.0（2026-12-19）。旧体系の 52 件を 32 件に再構成し、障害検知の調査と障害検知マトリクスを加えた |
-| 評価対象 | main ブランチの実装。製品コード（`src/`、テンプレート、raddb）は `513e7b6` 時点のもの。アテステーション追加ブランチ（`feature/tpm-attestation`）の内容は含めない |
+| 版 | 3.0（2026-12-21）。端末と Switch の間の MACsec、EAP-TLS の MSK から導出する鍵、GCM-AES-256 の構成に合わせて、境界・要求・リスク・障害検知を見直した。32 件の ID は変えていない（2.0 は端末間 MACsec の構成） |
+| 評価対象 | `feature/switch-terminated-macsec` の実装（製品コードは `622b4a2`）。`main`（端末間 MACsec）と `feature/tpm-attestation` の内容は含めない |
 | 準拠する規約 | [AI_TEST_DESIGN_GUIDELINES.md](../../AI_TEST_DESIGN_GUIDELINES.md)（試験の設計と評価）、[AI_CODING_GUIDELINES.md](../../AI_CODING_GUIDELINES.md)（試験コードを作るとき） |
-| 段階 | 試験の分析と設計。試験の結果はここに書かない。10 章の時間は、手順の予行での実測（判定ではない） |
+| 段階 | 試験の分析と設計。試験の結果はここに書かない。10 章の時間は、名前空間での実測（各 1 回。判定ではない） |
 | 関連文書 | [試験仕様書](test-specification.md)（32 件）、[試験実施手順書](netns-test-procedure.md)、[性能試験計画書](performance-plan.md)、[トレーサビリティ表](traceability.md)、[基本設計書](../basic-design.md)、[詳細設計書](../detailed-design.md)、[過去の検査結果](../test-results.md)（旧体系） |
 
 この文書は、利用目的と要求から、保証したい特性、リスク、評価の観点を導き、試験のモデルと技法を決める。障害を誰が・どうやって検知するかは [10 章](#10-異常検知の仕組みと障害検知マトリクス)、実装の制限は [11 章](#11-現行実装の制限事項と追加設計候補)、名前空間と実機の違いは [12 章](#12-名前空間と実機の違い)にある。
@@ -17,7 +17,7 @@
 | 端末 A/B | `rd-supplicant` を動かす Linux PC |
 | Switch | 802.1X の Authenticator。構成 A では商用 Switch、構成 B では `rd-switch` を動かす Linux PC |
 | RADIUS | `rd-radius` を動かす Linux PC |
-| 開通 | 端末が接続を始めてから、MACsec で保護したデータが相手に届き、応答が戻るまで |
+| 開通 | 端末が接続を始めてから、MACsec で保護したデータが、Switch での復号と再暗号化を経て相手に届き、応答が戻るまで |
 | 保護対象データ | 端末 A/B 間の、認証用 EAPOL 以外のフレーム（MKA、MACsec、平文） |
 
 試験の判定は規約 12.3 のラベルを使う。
@@ -43,15 +43,15 @@
 | 利用者 | (1) 検証者: 標準 OSS と Switch を組み合わせた構成が、アクセス制御とリンク保護の要件を満たすかを評価する技術者。(2) 運用者: 端末を接続・切断し、状態とログを確認する |
 | 利用場面 | 閉じた試験 LAN に、端末 A、端末 B、Switch、RADIUS を物理ケーブルでつなぐ（[基本設計書 3 章](../basic-design.md#3-システム構成と物理配線)）。端末は自分の証明書で認証され、認可されたポートどうしの間だけで MACsec によるデータ通信を行う |
 | 期待するサービス | 正当な端末どうしの、機密性・完全性・リプレイ耐性を持つ L2 通信。それ以外の端末やフレームを Switch で止めること |
-| 設計上の目的（[基本設計書 1 章](../basic-design.md#1-目的)） | 1. 未認可ポートの一般通信を止められるか。2. 認可後に、端末 A/B 間を MACsec で保護できるか。3. 切断時に、Switch が何を止めるか |
+| 設計上の目的（[基本設計書 1 章](../basic-design.md#1-目的)） | 1. 未認可ポートの一般通信を止められるか。2. 認可後に、端末と Switch の間の各区間を MACsec で保護できるか。3. 切断時に、Switch が何を止めるか |
 
 ### 1.2 利用シナリオ
 
 | ID | シナリオ | 主な構成要素 |
 | --- | --- | --- |
 | UC-01 | 端末が接続し、認証・認可され、相手と MACsec で通信する | 全要素 |
-| UC-02 | 正当でない機器（証明書がない・不正・他端末になりすます・CAK を持たない）がポートにつながる | 端末、Switch、RADIUS |
-| UC-03 | 接続中に鍵（SAK）が更新される | 端末 A/B（KaY）、カーネル MACsec |
+| UC-02 | 正当でない機器（証明書がない・不正・他端末になりすます・その接続の鍵を持たない）がポートにつながる | 端末、Switch、RADIUS |
+| UC-03 | 接続中に鍵（SAK）が更新される。再認証で CAK/CKN が作り直される | 端末と Switch の KaY、カーネル MACsec |
 | UC-04 | 端末が切断し、後で再接続する | 端末、Switch |
 | UC-05 | 構成要素が停止・再起動する、回線が切れる | 全要素 |
 | UC-06 | 運用者が状態とログで、接続の成否と理由を追う | 全要素のログ |
@@ -66,15 +66,15 @@ flowchart LR
         A["端末A<br/>rd-supplicant<br/>(wpa_supplicant 2.12 組み込み)<br/>カーネル MACsec"]
         B["端末B<br/>同左"]
     end
-    subgraph T1["信頼（アクセス制御について）: Switch"]
-        S["rd-switch<br/>(hostapd 2.12 組み込み)<br/>Linux bridge + nftables"]
+    subgraph T1["信頼（アクセス制御と、データの平文の扱い）: Switch"]
+        S["rd-switch<br/>(hostapd 2.12 組み込み。KaY を含む)<br/>カーネル MACsec + bridge + nftables"]
     end
     subgraph T2["信頼: RADIUS 回線（ケーブル3、閉回線）"]
         R["rd-radius<br/>(FreeRADIUS 3.2.11 組み込み)"]
     end
     A ---|"EAPOL / MKA / MACsec"| S
     B ---|"EAPOL / MKA / MACsec"| S
-    S ---|"RADIUS UDP 1812"| R
+    S ---|"RADIUS UDP 1812（MSK を運ぶ）"| R
 ```
 
 | 区分 | 内容 |
@@ -82,8 +82,8 @@ flowchart LR
 | 評価対象（SUT） | `rd-supplicant`、`rd-switch`、`rd-radius` の配布物と、その設定テンプレート（`auth.conf`、`kay.conf`、`hostapd.conf`、`port.nft`、raddb）。組み込み OSS（wpa_supplicant 2.12、hostapd 2.12、FreeRADIUS 3.2.11）と Linux カーネルの MACsec は、SUT の一部として外から評価する（OSS の内部は評価しない） |
 | 外部依存 | Linux カーネル（MACsec、bridge、nftables）、OpenSSL（OS の共有ライブラリ）、iproute2、時刻同期（chrony） |
 | インターフェース | 端末のメニュー（標準入力）、設定ファイルと起動引数、秘密バンドル、ログ、`switch-observe.sh`、ネットワーク（EAPOL、MKA、MACsec、RADIUS） |
-| 信頼境界 | (1) アクセス回線は信頼しない（盗聴・改変・再送・接続機器の差し替えがありうる）。(2) Switch は、アクセス制御（どのポートの何を転送するか）については信頼するが、データの機密性と完全性については信頼しない（PC 終端 MACsec のため Switch はデータを読めず、改変しても受信端末で検出されるべき）。(3) RADIUS 回線と RADIUS 本体は信頼する（試験用の閉回線。[基本設計書 9 章](../basic-design.md#9-基準構成で守れる範囲と残る限界)）。(4) 端末内部（OS、root 権限）は信頼する（端末のソフトウェア状態は評価されないことを限界として観測する） |
-| 対象外 | 管理用ネットワークなど Switch を通らない経路、端末内で復号した後のデータ、TEAP、アテステーション、VLAN/ACL の動的割り当て、Switch での MACsec 終端、RADIUS アカウンティング、証明書失効（CRL・OCSP は未設定）、CPU・メモリなどの資源効率（今回の性能評価の対象外。利用者の指示による） |
+| 信頼境界 | (1) アクセス回線は信頼しない（盗聴・改変・再送・接続機器の差し替えがありうる）。(2) **Switch は信頼する**。Switch は復号したデータと両区間の鍵を持つので、Switch の中での盗聴・改変を端末は検出できない。(3) RADIUS 回線と RADIUS 本体は信頼する。Access-Accept は MSK を運ぶ（試験用の閉回線。[基本設計書 9 章](../basic-design.md#9-基準構成で守れる範囲と残る限界)）。(4) 端末内部（OS、root 権限）は信頼する（端末のソフトウェア状態は評価されないことを限界として観測する） |
+| 対象外 | 管理用ネットワークなど Switch を通らない経路、端末内で復号した後のデータ、TEAP、アテステーション、VLAN/ACL の動的割り当て、端末間（エンドツーエンド）の MACsec、RADIUS アカウンティング、証明書失効（CRL・OCSP は未設定）、CPU・メモリなどの資源効率（今回の性能評価の対象外。利用者の指示による） |
 
 ### 2.2 試験環境の区別
 
@@ -100,9 +100,9 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 
 | ID | 保証したいこと | 対応する利用シナリオ |
 | --- | --- | --- |
-| G-01 | 正当な端末（信頼する CA の有効な証明書を持ち、認可規則に合い、共通の CAK を持つ）どうしが、Switch を通して MACsec で保護された双方向通信を確立できる | UC-01 |
+| G-01 | 正当な端末（信頼する CA の有効な証明書を持ち、認可規則に合う）どうしが、それぞれ Switch との間を MACsec で保護し、Switch を通して双方向に通信できる。鍵の事前の配布は要らない | UC-01 |
 | G-02 | 正当でない端末や、認証が終わっていないポートのデータは、Switch を越えて相手端末に届かない。認可後も平文の迂回はできない | UC-02 |
-| G-03 | A/B 間のデータは、回線上や Switch の中で読まれず、改変・再送されても受信端末が受け入れない。鍵は接続中に更新でき、更新の間も保護と通信が続く | UC-01、UC-03 |
+| G-03 | A/B 間のデータは、2 本のアクセス回線の上で読まれず、改変・再送されても受信側（Switch または端末）が受け入れない。Switch の中では平文になる。鍵は接続中に更新でき、更新の間も保護と通信が続く | UC-01、UC-03 |
 | G-04 | 切断・停止・障害のときに、認可されていない通信が開かない（fail-closed）。障害が解消すれば、定められた手順で復帰できる | UC-04、UC-05 |
 | G-05 | 接続の成否と理由を、秘密の値を出さずに、時刻と端末で追跡できる | UC-06 |
 | G-06 | 開通と鍵更新にかかる時間と通信断を、区間ごとに定量的に把握できる（性能の目標値は未定。特性評価） | UC-01、UC-03、UC-05 |
@@ -119,9 +119,9 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 | REQ-FUN-002 | Switch は、EAP を RADIUS へ中継し、Access-Accept を受けたポートだけを認可する。もう一方のポートの状態は変えず、相手端末の認証を待たない | BD 4・6.3・7 | 実装済み |
 | REQ-FUN-003 | Switch は、未認可のポートでも、そのポートの端末との間の認証用 EAPOL（MKA 以外の EAPOL。BD は packet type 0/1/2 を挙げる）を受け付ける。認証用 EAPOL を相手端末へは転送しない | BD 4、`port.nft`（`eapol_local`） | 実装済み |
 | REQ-FUN-004 | 端末は、自分の最終 EAP 成功を確認した後にだけ MKA を始める。認証の失敗・タイムアウトでは MKA を始めない | BD 5.1・7 | 実装済み |
-| REQ-FUN-005 | 両ポートが認可され、両端が同じ CAK/CKN を持つとき、MKA で SAK を共有し、両端に送信 SA と受信 SA を作る（試験上の上限: 60 秒） | BD 4・6.1、TS 判定の規則 | 実装済み |
-| REQ-FUN-006 | 両端の SA が有効なとき、MACsec IF 経由のデータが双方向に届く | BD 1・6.1 | 実装済み |
-| REQ-FUN-007 | 接続中に、MKA の鍵サーバーが PN 枯渇を契機に新しい SAK を配り、両端が新しい SA に切り替え、旧 SA を退役させる。その間、MACsec IF と認証は作り直さない | BD 9、DD 4.3、TS T11（OSS の既定動作） | 実装済み（OSS） |
+| REQ-FUN-005 | 端末の認証と認可が成功したとき、端末と Switch は、その EAP セッションの MSK と Session-Id から CAK/CKN を導出し、MKA で SAK を共有して、両側に送信 SA と受信 SA を作る。もう一方の端末を待たない（試験上の上限: 60 秒） | BD 4・4.1・6.1 | 実装済み |
+| REQ-FUN-006 | 両ポートで 6 つの条件（EAP 認証・認可・MKA・送受信 SA・リンク・暗号スイート）がそろったとき、Switch は復号したデータを転送し、MACsec IF 経由のデータが双方向に届く | BD 1・6.1、DD 5.2 | 実装済み |
+| REQ-FUN-007 | 接続中に、Switch（鍵サーバー）が、その区間の PN の枯渇を契機に新しい SAK を配り、端末と Switch が新しい SA に切り替え、旧 SA を退役させる。その間、CAK/CKN、MACsec IF、認証は作り直さない。もう一方の区間に影響しない | BD 9、DD 4.3、TS T11（OSS の既定動作） | 実装済み（OSS） |
 | REQ-FUN-008 | 端末は、切断操作を受けると EAPOL-Logoff を送り、KaY、MACsec IF、SA を撤去して `disconnected` になる | BD 5.1・6.3 | 実装済み |
 | REQ-FUN-009 | Switch は、EAPOL-Logoff を受けると、そのポートだけの認可を外す（試験上の上限: 10 秒）。もう一方のポートの認可は保つ | BD 6.3、TS 判定の規則 | 実装済み |
 | REQ-FUN-010 | 切断した端末は、接続操作（再認証）で認可と MACsec 通信に戻る | BD 6.1・6.3 | 実装済み |
@@ -132,21 +132,21 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 
 | ID | 要求 | 出典 | 実装 |
 | --- | --- | --- | --- |
-| REQ-SEC-001 | Switch は、少なくとも一方が未認可のポートの間で、保護対象データ（MKA、MACsec、平文）を転送しない。例外は REQ-FUN-003 の認証用 EAPOL（端末と Switch の間だけ） | BD 4・6.1 | 実装済み |
-| REQ-SEC-002 | Switch は、両ポートが認可された後も、A/B 間の平文データを転送しない（MACsec の迂回を許さない） | BD 4・6.1 | 実装済み |
-| REQ-SEC-003 | 切断で認可を外したポートを経由する MACsec と平文を、Switch は転送しない | BD 6.3 | 実装済み |
+| REQ-SEC-001 | Switch は、両ポートで 6 つの条件がそろうまで、端末間の保護対象データを転送しない。条件が崩れたら止める。MKA と MACsec のフレームは、いつでも相手端末へ転送しない。例外は REQ-FUN-003 の認証用 EAPOL（端末と Switch の間だけ） | BD 4・6.1 | 実装済み |
+| REQ-SEC-002 | Switch は、両ポートが転送を許された後も、アクセス回線から来た平文を受け付けない（MACsec の迂回を許さない） | BD 4・6.1 | 実装済み |
+| REQ-SEC-003 | 切断で認可を外したポートを経由するデータを、Switch は転送しない。その接続の鍵は捨てる | BD 6.3 | 実装済み |
 | REQ-SEC-004 | RADIUS は、信頼する CA への連鎖を検証できない端末証明書、有効期間外の端末証明書を拒否し、Switch はそのポートを認可しない | BD 7、TS T04 | 実装済み |
 | REQ-SEC-005 | RADIUS は、証明書の CN が登録された端末（A、B）でない、または CN が EAP Identity と一致しない端末を拒否する（なりすましの防止。rd_lab の認可規則） | BD 7、`sites-enabled/rd_lab` | 実装済み |
 | REQ-SEC-006 | 端末は、RADIUS のサーバー証明書の連鎖・有効期間・サーバー名（`radius_server_name`）を検証し、失敗したら認証を中止する | BD 7・9、`auth.conf` | 実装済み |
 | REQ-SEC-007 | EAP-TLS は TLS 1.3 だけで確立する。TLS 1.2 以下しか使えない相手とは確立しない | BD 2、`auth.conf`、`mods-enabled/eap` | 実装済み（設定） |
-| REQ-SEC-008 | 同じ CAK/CKN を持たない相手とは、両ポートが認可されていても SA を作らず、MACsec のデータを受け入れない | BD 9、TS T05 | 実装済み |
-| REQ-SEC-009 | A/B 間の MACsec データフレームは、GCM-AES-128 で暗号化して送る（SecTAG の E=1・C=1。回線上でペイロードが読めない） | BD 4・9、`kay.conf` | 実装済み |
-| REQ-SEC-010 | 受信端末は、改変された MACsec データフレームを破棄し、上位層に渡さない（`validate strict`） | BD 9、`kay.conf` | 実装済み |
-| REQ-SEC-011 | 受信端末は、受け入れ済みの MACsec データフレームの再提示を破棄する（リプレイ保護、window 0） | BD 9、`kay.conf` | 実装済み |
-| REQ-SEC-012 | 受信端末は、退役した SA、または自分が持たない SC・SA で保護されたフレームを受け入れない | 派生（REQ-FUN-007 と REQ-SEC-011 から。OI-07） | 実装済み（OSS・カーネル） |
+| REQ-SEC-008 | 認可されていても、鍵素材（MSK、Session-Id）がない・不正な端末や、CAK/CKN が一致しない端末とは SA を作らず、データを転送しない。事前共有鍵などに切り替えない | BD 7・9 | 実装済み |
+| REQ-SEC-009 | 端末と Switch の間の MACsec データフレームは、GCM-AES-256 で暗号化して送る（SecTAG の E=1・C=1。回線上でペイロードが読めない）。GCM-AES-128 では通信しない | BD 4・9、`kay.conf` | 実装済み |
+| REQ-SEC-010 | 受信側（Switch と端末）は、改変された MACsec データフレームを破棄し、上位層に渡さない（`validate strict`） | BD 9、`kay.conf` | 実装済み |
+| REQ-SEC-011 | 受信側（Switch と端末）は、受け入れ済みの MACsec データフレームの再提示を破棄する（リプレイ保護、window 0） | BD 9、`kay.conf` | 実装済み |
+| REQ-SEC-012 | 受信側（Switch と端末）は、退役した SA、前の EAP セッションの SA、または自分が持たない SC・SA で保護されたフレームを受け入れない | 派生（REQ-FUN-007 と REQ-SEC-011 から。OI-07） | 実装済み（OSS・カーネル） |
 | REQ-SEC-013 | RADIUS は、登録した NAS のアドレスからの要求だけを処理し、Message-Authenticator のない要求と、共有秘密が一致しない要求を受け入れない | BD 4、`clients.conf`（`require_message_authenticator = yes`） | 実装済み（設定） |
-| REQ-SEC-014 | 異常時に通信を開かない: Switch は起動時に全ポートを閉じ、正常終了時に全ポートを閉じ、異常終了時はリース（既定 10 秒）満了で閉じる。RADIUS に届かないときに代わりの認可をしない | BD 7・10 | 実装済み |
-| REQ-SEC-015（この体系では評価しない） | 秘密（端末とサーバーの秘密鍵、CAK、CKN、SAK、RADIUS 共有秘密）の値を、ログ、パケット捕捉の記録、配布物、Git に出さない。group/world から読める秘密ファイルは読み込みを拒否する | BD 5.4、DD 7 | 実装済み |
+| REQ-SEC-014 | 異常時に通信を開かない: Switch は起動時に全ポートを閉じ、正常終了時に全ポートを閉じ、異常終了時はリース（既定 10 秒）満了で閉じる。リンク断と MKA の失効では、転送を止めて認可を取り消す。RADIUS に届かないときに代わりの認可をしない | BD 7・10 | 実装済み |
+| REQ-SEC-015（この体系では評価しない） | 秘密（端末とサーバーの秘密鍵、MSK、CAK、KEK、ICK、SAK、RADIUS 共有秘密）の値を、ログ、パケット捕捉の記録、配布物、Git に出さない。group/world から読める秘密ファイルは読み込みを拒否する | BD 5.4、DD 7 | 実装済み |
 | REQ-SEC-016（この体系では評価しない） | 認証・認可・切断・SA の変化を、時刻と端末（アクセス NIC の MAC）で 3 役割のログから突き合わせられるように記録し、拒否・失敗の理由（取得できる範囲）を残す | BD 5.3、DD 3.3 | 実装済み |
 
 ### 4.3 信頼性要求
@@ -157,13 +157,13 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 | REQ-REL-002 | RADIUS が応答しない間も、認可済みのポートと確立済みの MACsec 通信は、再認証を行わない設定（`eap_reauth_period=0`）では続く | BD 7、`hostapd.conf` | 実装済み |
 | REQ-REL-003 | RADIUS が戻った後、端末は接続操作（1 台 3 回までの再試行を含む）で認可と MACsec 通信に戻る。初回の接続で戻るべきかは未確定（OI-04） | TS 初回接続とリトライ込みの復帰 | 実装済み（初回接続の失敗が既知） |
 
-端末の異常終了、Switch の再起動、アクセス回線のリンク断、MKA の対向喪失、鍵更新の失敗のあとの復旧動作は、設計書に要求として定められていない（BD 6.3 は「観測として記録する」とする）。この設計では新しい要求を作らず、観測の評価目的（8 章の OBJ-REL-04〜06）として扱い、そのときのセキュリティ状態だけを REQ-SEC-001・REQ-SEC-014 で判定する（15 章 OI-05、OI-06）。
+端末の異常終了、Switch の再起動、アクセス回線のリンク断、MKA の対向喪失、鍵更新の失敗のあとの復旧動作は、設計書に動作の説明はあるが、復旧時間などの要求としては定められていない。この設計では新しい要求を作らず、観測の評価目的（8 章の OBJ-REL-04〜06）として扱い、そのときのセキュリティ状態だけを REQ-SEC-001・REQ-SEC-014 で判定する（15 章 OI-05、OI-06）。
 
 ### 4.4 互換性・配備の要求（この体系では評価しない）
 
 | ID | 要求 | 出典 | 実装 |
 | --- | --- | --- | --- |
-| REQ-CMP-001 | 構成 A で、商用 Switch が[基本設計書 10 章](../basic-design.md#10-商用-switch-の選定時に確認する項目)の確認項目（個別認可、MKA と MACsec の透過、RADIUS への到達性、観測手段）を同じ設定で同時に満たし、G-01〜G-04 が成り立つ | BD 10 | 対象機未定 |
+| REQ-CMP-001 | 構成 A で、商用 Switch が[基本設計書 10 章](../basic-design.md#10-商用-switch-の選定時に確認する項目)の確認項目（個別認可、MSK から鍵を導出する MKA、GCM-AES-256 の MACsec の終端、RADIUS への到達性、観測手段）を同じ設定で同時に満たし、G-01〜G-04 が成り立つ | BD 10 | 対象機未定 |
 | REQ-CMP-002 | 配布物は、ビルド機と同じ CPU アーキテクチャと OS 版（Ubuntu 24.04）の物理 Linux PC に展開して、`MANIFEST.sha256` の照合を通り、ソースの取得やビルドなしで動く | BD 2・9 | 実装済み |
 
 ### 4.5 性能要求
@@ -176,20 +176,21 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 
 | 規格 | 版 | 本システムでの使い方 | 実装・設定で確認したこと |
 | --- | --- | --- | --- |
-| IEEE 802.1X（ポートアクセス制御、EAPOL、MKA） | 既存文書は IEEE 802.1X-2020 を参照。組み込み OSS がどの版の要求に合わせているかは未確認 | Switch のポート単位の認可（hostapd の wired ドライバ）、端末の Supplicant、端末間の MKA（事前共有 CAK/CKN） | 認証用の EAPOL は `eapol_version=2`（`auth.conf`、`hostapd.conf`）。MKA は `eapol_version=3`（`kay.conf`）。MKPDU は宛先 01:80:C2:00:00:03、EAPOL packet type 5（BD 4）。Switch の hostapd は `use_pae_group_addr=1`。再認証なし（`eap_reauth_period=0`）。CAK は EAP の結果から導かず事前共有 |
-| IEEE 802.1AE（MACsec） | 既存文書は IEEE 802.1AE-2018 を参照。カーネルの準拠範囲は未確認 | 端末 A/B の Linux カーネル MACsec | 暗号スイートは GCM-AES-128（`macsec_csindex` 未指定、ICV 16 バイト。T08 で `ip macsec show` を確認）。XPN は使わない。`macsec_policy=1`、`macsec_integ_only=0`、`macsec_replay_protect=1`、`macsec_replay_window=0`、受信検証 strict |
+| IEEE 802.1X（ポートアクセス制御、EAPOL、MKA） | 既存文書は IEEE 802.1X-2020 を参照。組み込み OSS がどの版の要求に合わせているかは未確認 | Switch のポート単位の認可（hostapd の wired ドライバ）、端末の Supplicant、端末と Switch の間の MKA（EAP の MSK から導出する CAK/CKN） | 認証用の EAPOL は `eapol_version=2`（`auth.conf`、`hostapd.conf`）。MKA は `eapol_version=3`（`kay.conf`）。MKPDU は宛先 01:80:C2:00:00:03、EAPOL packet type 5（BD 4）。Switch の hostapd は `use_pae_group_addr=1`。再認証なし（`eap_reauth_period=0`）。CAK/CKN（各 128 bit）は、OSS が MSK と Session-Id から導出する |
+| IEEE 802.1AE（MACsec） | 既存文書は IEEE 802.1AE-2018 を参照。カーネルの準拠範囲は未確認 | 端末 A/B と Switch の Linux カーネル MACsec | 暗号スイートは GCM-AES-256（`macsec_csindex=1`、ICV 16 バイト。4 つの端点の `ip macsec show` で確認）。XPN は使わない。`macsec_policy=1`、`macsec_integ_only=0`、`macsec_replay_protect=1`、`macsec_replay_window=0`、受信検証 strict |
 | IEEE 802.1AR（DevID） | — | 採用していない | 端末証明書はラボ CA が発行する EC P-256 の証明書で、IDevID/LDevID としての要件（TPM などによる鍵保護、製造者の発行など）は満たす設計ではない（BD 9）。N/A |
 | EAP（RFC 3748） | RFC 3748 | Supplicant・Authenticator（pass-through）・サーバー | EAP-Request/Response、Success/Failure |
 | EAP-TLS（RFC 5216）と TLS 1.3 での EAP-TLS（RFC 9190） | RFC 5216、RFC 9190 | 端末と RADIUS の相互認証 | `tls_min_version`・`tls_max_version` = 1.3（RADIUS）、端末は TLS 1.0〜1.2 を無効化。セッションチケット・セッションキャッシュは無効（再開なし） |
 | TLS 1.3（RFC 8446） | RFC 8446 | EAP-TLS の中の TLS | 暗号スイートは OpenSSL の既定（固定していない。OI-15） |
 | 証明書（RFC 5280） | RFC 5280 | 端末・サーバー証明書の検証 | 連鎖と有効期間の検証は OpenSSL による。失効確認（CRL・OCSP）は設定していない |
+| EAP-Key-Name（RFC 7268 2.2）、EAP の鍵の扱い（RFC 5247） | RFC 7268、RFC 5247 | RADIUS から Switch への EAP Session-Id の受け渡し | hostapd が空の EAP-Key-Name で要求し、FreeRADIUS が Access-Accept に 65 バイトの Session-Id を入れる。EMSK は送らない |
 | RADIUS（RFC 2865）、RADIUS の EAP 対応（RFC 3579）、802.1X での RADIUS 利用（RFC 3580） | RFC 2865、RFC 3579、RFC 3580 | Switch（NAS）と RADIUS の間 | UDP 1812。`require_message_authenticator = yes`。Session-Timeout を返さない。アカウンティングなし。RADIUS/TLS は使わない |
 
 ### 5.2 規格要求の扱い
 
 - この設計では、規格の条項番号を要求の根拠として書かない。旧テスト仕様書には、IEEE 802.1X-2020、IEEE 802.1AE-2018、RFC の条項番号が書かれていたが、規格本文との照合の記録がない。IEEE の規格は本文を入手して照合していない。これらは「根拠未確認」として扱い、照合を未解決事項（OI-10）にする。
 - 規格への適合は主張しない。試験は、規格が定める性質の一部（例: 受信検証が strict のときに完全性検証に失敗したフレームを捨てる）を、この構成で観測するものである。
-- 規格の要求と rd_lab 独自の方針を区別する。rd_lab 独自のもの: CN による認可規則（REQ-SEC-005）、平文の全面遮断（REQ-SEC-002）、両ポート認可を MKA・MACsec 転送の条件にすること（REQ-SEC-001）、最終 EAP 成功後にだけ MKA を始めること（REQ-FUN-004）、リースによる fail-closed（REQ-SEC-014）。
+- 規格の要求と rd_lab 独自の方針を区別する。rd_lab 独自のもの: CN による認可規則（REQ-SEC-005）、平文の全面遮断（REQ-SEC-002）、転送の 6 条件（REQ-SEC-001）、GCM-AES-256 だけを許すこと（REQ-SEC-009）、最終 EAP 成功後にだけ MKA を始めること（REQ-FUN-004）、リースによる fail-closed（REQ-SEC-014）。
 - 相互運用性: 自作の構成どうし（同じ OSS 版の端末どうし）で成功しても、一般の 802.1X・MKA 実装との互換性は主張しない。
 
 ## 6. 保護資産・脅威・リスク
@@ -199,7 +200,7 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 | 区分 | 前提 |
 | --- | --- |
 | 攻撃者の能力 | アクセス回線（ケーブル1・2）または Switch のアクセスポートに物理的に接続できる。回線上のフレームを読み、改変し、再送し、任意のフレームを注入できる。自分で用意した機器・証明書・CA を使える |
-| 攻撃者が持たないもの | ラボ CA の秘密鍵、正規の端末の秘密鍵、CAK、RADIUS 共有秘密。持つ場合（漏洩、端末の乗っ取り）は限界として観測する |
+| 攻撃者が持たないもの | ラボ CA の秘密鍵、正規の端末の秘密鍵、接続ごとの MSK・CAK、RADIUS 共有秘密。持つ場合（漏洩、端末の乗っ取り）は限界として観測する |
 | 信頼するもの | Switch の制御（設定と `rd-switch`）、RADIUS とケーブル3、端末の OS と root 権限、ビルド機と発行用ホスト |
 | 対象外の攻撃 | 物理的な破壊、サービス妨害（EAPOL や RADIUS の大量送信）、サイドチャネル、管理用ネットワーク経由の攻撃、OSS・カーネル・OpenSSL の脆弱性そのもの（既知の脆弱性への対応は保守の範囲） |
 
@@ -210,7 +211,7 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 | AST-01 | 端末 A/B 間の保護対象データ | 機密性、完全性、鮮度 |
 | AST-02 | アクセス VLAN（A/B 間の L2）への接続権 = ポートの認可状態 | 認可の正しさ |
 | AST-03 | 端末の秘密鍵と証明書 | 機密性（鍵）、真正性 |
-| AST-04 | CAK/CKN | 機密性 |
+| AST-04 | MSK、CAK、KEK、ICK（接続ごと。メモリー上だけ） | 機密性、使い終わった後の消去 |
 | AST-05 | SAK（MKA が配る鍵） | 機密性、更新 |
 | AST-06 | RADIUS 共有秘密、RADIUS サーバーの秘密鍵、CA の秘密鍵 | 機密性 |
 | AST-07 | 判定ログ（事象ログ、`decisions.log`） | 完全性、追跡可能性、秘密を含まないこと |
@@ -226,8 +227,8 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 | THR-04 | 偽の認証サーバー（中間者）に端末が接続する | AST-03、02 | アクセス回線 |
 | THR-05 | 古い TLS 版に落として認証する | AST-02、03 | アクセス回線 |
 | THR-06 | CAK を持たない機器が MKA に参加し、鍵を得る、またはデータを受け入れさせる | AST-01、05 | アクセス回線 |
-| THR-07 | 回線上で A/B 間のデータを盗聴する | AST-01 | アクセス回線、Switch の中継点 |
-| THR-08 | 回線上または Switch の中継点でデータを改変する | AST-01 | 同上 |
+| THR-07 | 回線上で A/B 間のデータを盗聴する | AST-01 | アクセス回線 |
+| THR-08 | 回線上でデータを改変する | AST-01 | 同上 |
 | THR-09 | 受け入れられたフレームを再送する | AST-01 | 同上 |
 | THR-10 | 退役した SA の鍵や存在しない SA を使ったフレームを受け入れさせる | AST-01、05 | 同上 |
 | THR-11 | 平文で送って MACsec を迂回する | AST-01、02 | アクセス回線 |
@@ -238,10 +239,12 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 | THR-16 | RADIUS の要求・応答を偽造・改変する（共有秘密なし、Message-Authenticator なし） | AST-02 | RADIUS 回線（信頼する境界だが、設定で防ぐ） |
 | THR-17 | 秘密の値がログ・証跡・配布物・Git に漏れる、または他の利用者が秘密ファイルを読む | AST-03〜06 | 端末・Switch・RADIUS の内部 |
 | THR-18 | 正規の資格情報を持つ端末が乗っ取られ、改変されたソフトウェアや弱い MACsec 設定で接続する | AST-01、02 | 端末内部 |
-| THR-19 | CAK が漏れ、別の機器が MKA に参加する | AST-01、05 | 端末内部 |
+| THR-19 | 接続中の CAK が、端末・Switch のメモリーや RADIUS 回線から漏れ、別の機器が MKA に参加する | AST-01、05 | 端末・Switch の内部、RADIUS 回線 |
 | THR-20 | 失効すべき証明書で接続する | AST-02 | — |
 | THR-21 | 接続・拒否の記録がなく、事後に誰がいつ何をしたかを追えない | AST-07 | 全体 |
 | THR-22 | 鍵更新や障害の後に通信が途絶え、復帰しない | AST-08 | 全体 |
+| THR-23 | Switch が乗っ取られ、復号したデータを盗聴・改変する、または認可を無視して転送する | AST-01、02、04、05 | Switch の内部 |
+| THR-24 | 弱い暗号スイート（GCM-AES-128）での接続に下げられる | AST-01 | 端末と Switch の設定 |
 
 ### 6.4 リスク評価
 
@@ -249,57 +252,59 @@ ENV-N・ENV-Q の結果を、ENV-L・ENV-C の結果として書かない。ENV-
 
 | ID | 脅威 | I | L | 積 | 優先度 | 対策の状態 |
 | --- | --- | --- | --- | --- | --- | --- |
-| RISK-01 | THR-01 未認証機器のデータ転送 | 5 | 5 | 25 | 高 | 対策あり（Switch の forward） |
+| RISK-01 | THR-01 未認証機器のデータ転送 | 5 | 5 | 25 | 高 | 対策あり（転送の 6 条件、入口での破棄） |
 | RISK-02 | THR-02 不正な証明書 | 5 | 4 | 20 | 高 | 対策あり（RADIUS の検証） |
 | RISK-03 | THR-03 なりすまし | 5 | 3 | 15 | 高 | 対策あり（認可規則） |
 | RISK-04 | THR-04 偽サーバー | 4 | 3 | 12 | 中 | 対策あり（端末のサーバー検証） |
 | RISK-05 | THR-05 TLS 版の引き下げ | 4 | 2 | 8 | 中 | 対策あり（設定） |
-| RISK-06 | THR-06 CAK なしでの MKA 参加 | 5 | 4 | 20 | 高 | 対策あり（MKPDU の ICV） |
-| RISK-07 | THR-07 盗聴 | 5 | 5 | 25 | 高 | 対策あり（GCM-AES-128） |
+| RISK-06 | THR-06 CAK なしでの MKA 参加 | 5 | 4 | 20 | 高 | 対策あり（接続ごとの鍵、MKPDU の ICV） |
+| RISK-07 | THR-07 盗聴 | 5 | 5 | 25 | 高 | 対策あり（GCM-AES-256） |
 | RISK-08 | THR-08 改変 | 5 | 4 | 20 | 高 | 対策あり（strict 検証） |
 | RISK-09 | THR-09 再送 | 4 | 4 | 16 | 高 | 対策あり（リプレイ保護） |
 | RISK-10 | THR-10 退役・未知の SA | 4 | 2 | 8 | 中 | OSS・カーネルの機能 |
 | RISK-11 | THR-11 平文迂回 | 5 | 5 | 25 | 高 | 対策あり（平文の全面遮断） |
-| RISK-12 | THR-12 タグ・別種別での迂回 | 5 | 3 | 15 | 高 | 対策あり（forward の既定 drop）と推定 |
-| RISK-13 | THR-13 認可済みポートへの便乗 | 4 | 3 | 12 | 中 | 部分的（ポート単位の認可のため、MACsec・MKA は転送される。CAK がなければ受信端末が捨てる）。限界の観測 |
-| RISK-14 | THR-14 切断後の残留 | 4 | 4 | 16 | 高 | 対策あり（Logoff で解除） |
+| RISK-12 | THR-12 タグ・別種別での迂回 | 5 | 3 | 15 | 高 | 対策あり（物理 NIC の入口の既定 drop） |
+| RISK-13 | THR-13 認可済みポートへの便乗 | 4 | 3 | 12 | 中 | 対策あり（MACsec を通らないフレームは入口で捨てる。使えるのは先に認可された 1 台だけ）。使用中の端末の通信が途切れることは残る |
+| RISK-14 | THR-14 切断後の残留 | 4 | 4 | 16 | 高 | 対策あり（Logoff、リンク断、MKA の失効で解除） |
 | RISK-15 | THR-15 障害時の fail-open | 5 | 3 | 15 | 高 | 対策あり（起動時閉、リース、代替認可なし） |
 | RISK-16 | THR-16 RADIUS の偽造 | 4 | 2 | 8 | 中 | 対策あり（設定） |
 | RISK-17 | THR-17 秘密の漏洩 | 5 | 3 | 15 | 高 | 対策あり（権限検査、ログ水準、秘密の走査）。正式な試験なし |
 | RISK-18 | THR-18 乗っ取られた正規端末 | 5 | 2 | 10 | 中（限界） | 対策なし（アテステーションは対象外）。限界の観測 |
-| RISK-19 | THR-19 CAK の漏洩 | 5 | 2 | 10 | 中（限界） | 対策なし（事前共有 CAK）。限界 |
+| RISK-19 | THR-19 接続中の CAK の漏洩 | 5 | 1 | 5 | 低（限界） | 長期の事前共有鍵がなくなり、漏れても 1 つの接続に限られる。終わった接続の鍵は消去する。RADIUS 回線の盗聴と共有秘密の漏洩が重なる場合は対策なし |
 | RISK-20 | THR-20 失効した証明書 | 4 | 2 | 8 | 中（限界） | 対策なし（CRL・OCSP なし）。限界 |
 | RISK-21 | THR-21 追跡不能 | 3 | 3 | 9 | 中 | 対策あり（事象ログ）。正式な試験なし |
 | RISK-22 | THR-22 鍵更新・障害後の不通 | 3 | 3 | 9 | 中 | 一部（OSS の動作）。復旧の要求は未定 |
+| RISK-23 | THR-23 Switch の乗っ取り | 5 | 2 | 10 | 中（限界） | 対策なし（スイッチ終端の構成に固有の限界）。試験なし |
+| RISK-24 | THR-24 暗号スイートの引き下げ | 4 | 2 | 8 | 中 | 対策あり（設定と、カーネルの状態の確認）。正式な項目は TC-SEC-009 だけ。不一致の条件は自動試験 P3-03・P3-04 で確認 |
 
-RISK-18〜20 は、対策がないことが分かっている限界である。点数にかかわらず、限界が記録した条件で実際に起きることを観測し、残留リスクとして記録する。
+RISK-18〜20 と RISK-23 は、対策がないことが分かっている限界である。点数にかかわらず、限界が記録した条件で実際に起きることを観測し、残留リスクとして記録する。
 
 ## 7. セキュリティ要求と脅威の対応表
 
 | 資産 | 脅威 | 境界 | セキュリティ要求 | 対策機構 | 試験 | 証拠 |
 | --- | --- | --- | --- | --- | --- | --- |
-| AST-01、02 | THR-01 | アクセス回線 | REQ-SEC-001、REQ-FUN-003 | `port.nft` の forward（既定 drop、両ポート認可で MKA・MACsec だけ許可）、`eapol_local` | TC-SEC-001 | Switch の入出力カウンタ差分、ポート別捕捉、受信端末の捕捉（マーカー 0 件） |
+| AST-01、02 | THR-01 | アクセス回線 | REQ-SEC-001、REQ-FUN-003 | `port.nft`（入口の既定 drop、`forward_ports` の仮想 NIC の間だけ転送）、`is_forwarding_permitted` の 6 条件 | TC-SEC-001 | Switch の入出力カウンタ差分、ポート別捕捉、受信端末の捕捉（マーカー 0 件） |
 | AST-02 | THR-02 | アクセス回線 | REQ-SEC-004 | FreeRADIUS の EAP-TLS（OpenSSL の連鎖・期限検証） | TC-SEC-004 | `decisions.log` の reject 理由、ポートの認可の時系列、端末の事象ログ |
 | AST-02 | THR-03 | アクセス回線 | REQ-SEC-005 | `check-eap-tls` の認可規則 | TC-SEC-005 | `authz` 行（拒否と理由）、ポートの認可の時系列 |
 | AST-03、02 | THR-04 | アクセス回線 | REQ-SEC-006 | wpa_supplicant の `ca_cert`、`domain_match` | TC-SEC-006 | 端末の事象ログ（証明書検証の失敗、送信した TLS アラート）、RADIUS の reject 理由 |
 | AST-02、03 | THR-05 | アクセス回線 | REQ-SEC-007 | `tls_min_version`/`tls_max_version`、`phase1` の TLS 無効化 | TC-SEC-007 | ハンドシェイクの捕捉（バージョン）、reject 理由 |
-| AST-01、05 | THR-06 | アクセス回線 | REQ-SEC-008 | MKPDU の ICV、CKN の照合 | TC-SEC-008 | 両端の live peer 数と SA 数、OSS ログの ICV 不一致件数、Switch の MKA 転送数 |
-| AST-01 | THR-07 | アクセス回線、中継点 | REQ-SEC-009 | MACsec GCM-AES-128、`macsec_integ_only=0` | TC-SEC-009 | `ip macsec show`、出力側捕捉の SecTAG（E・C）、マーカーの件数 |
+| AST-01、05 | THR-06 | アクセス回線 | REQ-SEC-008 | `read_session_keying`、MKPDU の ICV、CKN の照合 | TC-SEC-008 | 端末と Switch の live peer 数と SA 数、OSS ログの ICV 不一致件数、`forward_ports` の時系列 |
+| AST-01 | THR-07、THR-24 | アクセス回線 | REQ-SEC-009 | MACsec GCM-AES-256、`rd_macsec_uses_required_cipher`、`macsec_integ_only=0` | TC-SEC-009 | `ip macsec show`、出力側捕捉の SecTAG（E・C）、マーカーの件数 |
 | AST-01 | THR-08 | 同上 | REQ-SEC-010 | `validate strict` | TC-SEC-010 | 3 地点の捕捉のバイト比較、`InPktsNotValid`、`IcmpInEchos` |
 | AST-01 | THR-09 | 同上 | REQ-SEC-011 | `replay on window 0` | TC-SEC-011 | `InPktsLate`、上位層の受信数 |
 | AST-01、05 | THR-10 | 同上 | REQ-SEC-012 | SA の退役、SCI・AN の照合 | TC-SEC-012 | `InPktsNotUsingSA`・`InPktsUnusedSA`・`InPktsUnknownSCI` など、上位層の受信数 |
-| AST-01、02 | THR-11 | アクセス回線 | REQ-SEC-002 | forward で平文を常に遮断 | TC-SEC-002 | 平文の入力 ≥1・出力 0、平文 ping の不達 |
-| AST-02 | THR-12 | アクセス回線 | REQ-SEC-001、002 | forward の既定 drop（EtherType の一致による許可だけ） | TC-SEC-014 | 種別ごとの入力・出力、受信端末の捕捉 |
-| AST-02、01 | THR-13 | アクセス回線 | REQ-SEC-002、008（限界の観測） | ポート単位の認可（ifname）、MKA の ICV | TC-SEC-015 | 便乗機器のフレームの転送数、受信端末の破棄の統計 |
-| AST-02 | THR-14 | Switch | REQ-SEC-003、REQ-FUN-009 | `sta_authorized_cb` → `close_port` | TC-SEC-003 | 認可解除の時刻、注入フレームの入力・出力 |
-| AST-02 | THR-15 | Switch | REQ-SEC-014、REQ-REL-001 | 起動時閉、リース、正常終了時の全閉、代替認可なし | TC-REL-001、TC-REL-003、TC-REL-004 | `auth_ports` の時系列、注入フレームの出力 |
+| AST-01、02 | THR-11 | アクセス回線 | REQ-SEC-002 | 物理 NIC の入口で平文を常に破棄 | TC-SEC-002 | 平文の入力 ≥1・出力 0、平文 ping の不達 |
+| AST-02 | THR-12 | アクセス回線 | REQ-SEC-001、002 | 物理 NIC の入口の既定 drop（EtherType の一致による許可だけ） | TC-SEC-014 | 種別ごとの入力・出力、受信端末の捕捉 |
+| AST-02、01 | THR-13 | アクセス回線 | REQ-SEC-002、008 | 端末 1 台への限定（`station_addr`）、MACsec の受信検証、MKA の ICV | TC-SEC-015 | 便乗機器のフレームの転送数、Switch の MACsec の破棄の統計 |
+| AST-02 | THR-14 | Switch | REQ-SEC-003、REQ-FUN-009 | `on_station_authorized` → `update_forwarding`、`stop_kay` | TC-SEC-003 | 認可解除の時刻、注入フレームの入力・出力 |
+| AST-02 | THR-15 | Switch | REQ-SEC-014、REQ-REL-001 | 起動時閉、リース、正常終了時の全閉、代替認可なし | TC-REL-001、TC-REL-003、TC-REL-004 | `forward_ports` の時系列、注入フレームの出力 |
 | AST-02 | THR-16 | RADIUS 回線 | REQ-SEC-013 | `clients.conf`（NAS アドレス、共有秘密、Message-Authenticator 必須） | TC-SEC-013 | RADIUS のログ（破棄の理由）、応答の有無の捕捉 |
 | AST-03〜06 | THR-17 | 各機の内部 | REQ-SEC-015（この体系では評価しない） | 権限検査、MSG_INFO、memfd、`rd_secure_wipe`、秘密の走査 | 対象外（証跡の走査だけを共通の後処理で行う） | 走査の件数、権限違反時の起動ログ |
 | AST-01、02 | THR-18 | 端末内部 | （要求なし。限界） | なし | TC-SEC-016 | ST ごとの受理・設定の観測 |
-| AST-01、05 | THR-19 | 端末内部 | （要求なし。限界） | なし | TC-SEC-015（CAK の所持が条件であることを示す）、TC-SEC-008 | — |
+| AST-01、05 | THR-19 | 端末内部 | （要求なし。限界） | なし | TC-SEC-015、TC-SEC-008（鍵の一致が条件であることを示す） | — |
 | AST-02 | THR-20 | — | （要求なし。限界） | なし | 試験しない（機能がない。15 章 OI-08） | — |
 | AST-07 | THR-21 | 全体 | REQ-SEC-016（この体系では評価しない） | 事象ログ、`decisions.log` | 対象外 | — |
-| AST-08 | THR-22 | 全体 | REQ-FUN-007、REQ-REL-003 | OSS の SAK 更新、再接続 | TC-FUN-004、TC-REL-002、TC-REL-005、TC-REL-006、TC-PRF-003 | 連続通信の欠落と最大間隔、SA の変化 |
+| AST-08 | THR-22 | 全体 | REQ-FUN-007、REQ-REL-003 | OSS の SAK 更新、`restart_authentication` による自動の再認証 | TC-FUN-004、TC-REL-002、TC-REL-005、TC-REL-006、TC-PRF-003 | 連続通信の欠落と最大間隔、SA の変化 |
 
 ## 8. 品質特性と評価目的
 
@@ -330,7 +335,7 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 | OBJ-FUN-05 | REQ-FUN-011 | — | 状態遷移が仕様どおりで、禁止遷移がない | 状態遷移 | 中 | TC-FUN-005 |
 | OBJ-SEC-01 | G-02、REQ-SEC-001〜003 | RISK-01・11・14 | 未認可・切断後・平文の転送がない | デシジョンテーブル | 高 | TC-SEC-001〜003 |
 | OBJ-SEC-02 | G-02、REQ-SEC-004〜007 | RISK-02〜05 | 不正な証明書・なりすまし・偽サーバー・古い TLS を拒否する | 同値分割、境界値 | 高 | TC-SEC-004〜007 |
-| OBJ-SEC-03 | G-02、REQ-SEC-008 | RISK-06・19 | CAK を共有しない相手と SA ができない | 同値分割 | 高 | TC-SEC-008 |
+| OBJ-SEC-03 | G-02、REQ-SEC-008 | RISK-06・19 | 鍵が一致しない・導出できない端末と SA ができない | 同値分割 | 高 | TC-SEC-008 |
 | OBJ-SEC-04 | G-03、REQ-SEC-009〜012 | RISK-07〜10 | 盗聴・改変・再送・古い鍵のフレームが受け入れられない | フォールト注入 | 高 | TC-SEC-009〜012 |
 | OBJ-SEC-05 | G-02、REQ-SEC-001・002 | RISK-12・13 | フィルタの迂回と便乗の可否 | エラー推測 | 高 | TC-SEC-014・015 |
 | OBJ-SEC-06 | REQ-SEC-013 | RISK-16 | 偽造した RADIUS 要求を受け入れない | 同値分割 | 中 | TC-SEC-013 |
@@ -355,7 +360,7 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 | M2 | 端末の 4 状態 × メニュー操作・タイムアウト | 全セル（手順書の表） | TC-FUN-005 |
 | M3 | 転送の決定表: 両ポートの認可 × フレームの種別（認証 EAPOL、MKA、MACsec、平文、タグ付き、その他） | 全組み合わせ | TC-SEC-001〜003・014 |
 | M4 | 認証の同値クラス: 証明書の発行者・期間・CN、サーバー証明書、TLS 版 | 無効クラスを 1 つずつ、対照を 1 回 | TC-SEC-004〜007 |
-| M5 | アクセス判定の決定表: EAP-TLS の結果 × CAK/CKN の一致 × 相手ポートの認可 | 到達できる列の全部 | TC-SEC-004〜008 |
+| M5 | アクセス判定の決定表: EAP-TLS の結果 × 鍵素材の有無と CAK/CKN の一致 × 相手ポートの状態 | 到達できる列の全部 | TC-SEC-004〜008 |
 | M6 | MACsec 受信のフレーム分類: 正常、本体改変、ICV 改変、再提示、退役した AN、未知の SCI、平文 | 各クラス 1 件以上と対照 | TC-SEC-009〜012 |
 | M7 | 障害の表: 故障する機器 × 止まり方（終了、固まる、リンク断、一部のフレームだけの欠落、片方向）× 時点 | [10.3](#103-障害検知マトリクス) の 17 行を全部 | TC-REL-001〜005、TC-PRF-004 |
 | M8 | 開通・鍵更新・復旧のイベント列 | [性能試験計画書](performance-plan.md)の区間を全部 | TC-PRF-001〜004 |
@@ -370,36 +375,34 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 
 ## 10. 異常検知の仕組みと障害検知マトリクス
 
-`src/` と、組み込んだ OSS（`build/oss/`。hostapd 2.12、wpa_supplicant 2.12、FreeRADIUS 3.2.11）、Ubuntu 24.04 のカーネル 6.8 のソースを読んで確かめた。**規格にあるだけの機能は「ある」と書いていない。** 時間の実測は、名前空間での予行（2026-12-19、各 1 回）で、保証値ではない。
+`src/` と、組み込んだ OSS（`build/oss/`。hostapd 2.12、wpa_supplicant 2.12、FreeRADIUS 3.2.11）、Ubuntu 24.04 のカーネル 6.8 のソースを読んで確かめた。**規格にあるだけの機能は「ある」と書いていない。** 時間の実測は、名前空間での自動試験と観測（2026-12-21、`622b4a2`、各 1 回）で、保証値ではない。
 
 要点:
 
-1. **rd_lab が自分で持つ監視は 2 つだけ**: 端末の 0.2 秒ごとの状態確認（`on_periodic_tick`）と、Switch の認可リース（`on_lease_refresh`）。リンク、RADIUS の生死、通信の到達性は、どちらも見ていない
-2. **端末どうしの障害を見つけるのは MKA だけ**で、約 5〜8 秒かかる。MACsec のデータだけの欠落は、誰も見つけない
-3. **Switch は端末がいなくなったことを知らない**。ポートを閉じるのは、Logoff、認証の失敗、`rd-switch` の停止（リースの期限切れ）のときだけ
-4. **RADIUS の障害を見つけるのは、認証の要求を出した Switch だけ**。要求がなければ、誰も気付かない
-5. 検知と遮断は別の出来事である。端末が SA を消して通信が止まっても、Switch のポートは開いている
+1. **端末がいなくなったことは、Switch が見つける**。リンク断は 0.2 秒以内、リンクが UP のままなら MKA の失効で約 6〜7 秒。どちらも転送を止め、認可を取り消す
+2. **もう一方の端末は、相手の障害に気付かない**。区間が独立しているので `sa-ready` のまま
+3. 端末はリンクを見ていない。Switch の停止もリンク断も、MKA の失効（約 6 秒）で気付き、自動で再認証する
+4. **MACsec のデータだけの欠落は、誰も見つけない**
+5. RADIUS の障害を見つけるのは、認証の要求を出した Switch だけ。つながっている通信は続くが、切れた端末は RADIUS が戻るまで復帰しない
 
-### 10.1 検知の 14 の機構
+### 10.1 検知の機構
 
 | 番号 | 機構 | 有無 | 主体と実装 | 時間 | 検知した後の動作 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | NIC の物理リンク状態 | カーネルだけ | NIC ドライバとカーネル（`carrier`）。**rd_lab と OSS は見ていない** | 即時（PHY による） | カーネルが `access0` を DOWN に、macsec0 を LOWERLAYERDOWN にする。SA と認可は変わらない |
-| 2 | カーネルのリンク状態の通知 | カーネルの中だけ | `drivers/net/macsec.c` の `macsec_notify`（`NETDEV_CHANGE` などで macsec0 の動作状態を合わせる）。netlink の通知を受ける処理は、`rd-supplicant`・`rd-switch` の起動時の確認を除いて**ない**。hostapd・wpa_supplicant の wired ドライバ（`src/drivers/driver_wired.c`）も受けない | 即時 | 通信だけが止まる。リンクが戻ると通信も戻る |
-| 3 | EAPOL のタイムアウト | あり | 端末: `eapol_supp_sm.c` の `eapol_port_timers_tick`。EAPOL-Start を 5 秒ごとに最大 7 回（rd_lab が `eapol_sm_configure` で変更）。Switch: `eap_server.c` の `eap_sm_calculateTimeout`。EAP の再送は 3 秒から始めて最大 20 秒、5 回 | 左 | 端末は認証を続け、全体の期限は 4 で切る |
-| 4 | EAP-TLS の認証失敗・タイムアウト | あり | 端末: rd_lab の `check_authentication_progress`・`stop_on_auth_timeout`。Switch: hostapd の Authenticator。RADIUS: FreeRADIUS の eap モジュール | `auth_timeout` 30 秒。失敗は即時 | 端末は `disconnected`、MKA は始めない（Logoff も送らない）。Switch はポートを開かない |
-| 5 | MKPDU の定期通信 | あり | 端末: `ieee802_1x_kay.c` の `ieee802_1x_participant_timer` | 2 秒ごと（`MKA_HELLO_TIME`） | 送るだけ。事前共有鍵の参加者は、相手がいなくても送り続ける |
-| 6 | MKA Life Time による対向の喪失 | あり | 同じ関数。最後に有効な MKPDU を受けてから 6 秒（`MKA_LIFE_TIME`）で Live Peer から外す | 実測 5.0〜7.2 秒 | 受信 SC・送信 SA を消す。端末は `authenticated-waiting-mka`。**ポートは閉じない、再認証もしない**。MKPDU が戻れば自動で新しい SAK |
-| 7 | RADIUS Access-Request の応答待ち | あり | Switch: `src/radius/radius_client.c` の `radius_client_timer` | 3 秒から | 8 に続く。認証していないときは動かない |
-| 8 | RADIUS の再送・再試行 | あり | 同じく `radius_client_retransmit`、`radius_client_auth_failover` | 3・6・12・24… 秒（上限 120） | `再送（応答待ち）` をログに出す。**サーバーが 1 台なので切り替え先はない**。既存の認可は変えない |
-| 9 | RADIUS Disconnect-Request（RFC 5176） | **使えない** | hostapd の `src/radius/radius_das.c` は組み込まれているが、`radius_das_port` を設定していないので始まらない（UDP 3799 の待ち受けなし）。RADIUS 側にも CoA の設定がない | — | 送っても ICMP の到達不能が返るだけ（実測） |
-| 10 | Switch の認可の維持・リース | あり（rd_lab 独自） | `src/switch/main.c` の `on_lease_refresh`、`refresh_port_lease`、`shutdown_switch`。nft の `auth_ports`（timeout 付き） | リース 10 秒、更新 3 秒ごと | `rd-switch` が止まると、カーネルが期限で閉じる。**見ているのは `rd-switch` 自身の生死で、端末の生死ではない** |
-| 11 | MACsec の PN の枯渇 | あり | 端末: KaY が MKPDU を作る・受けるときに調べる（`ieee802_1x_kay.c`、`PENDING_PN_EXHAUSTION` 0xC0000000）。カーネル: `__macsec_pn_wrapped` | 次の MKPDU（2 秒以内） | KaY は SAK を更新する。更新できずに使い切ると、カーネルが送信を止める |
-| 12 | MACsec の受信異常の検出 | 数えるだけ | カーネル: `InPktsNotValid`・`InPktsLate`・`InPktsNotUsingSA`・`InPktsNoSCI` など | 即時 | フレームを捨てて数える。**ユーザー空間への通知がなく、誰も見ていない**。ログも出ない |
-| 13 | rd_lab 独自の状態の監視 | あり | 端末: `on_periodic_tick` → `observe_mka_progress`・`update_connection_state`。Switch: 10 のリースと、OSS ログの読み取り（`record_radius_log`・`record_8021x_log`） | 0.2 秒ごと | 表示とログだけ。KaY の開始に失敗したときの再試行を除き、復旧の動作はしない。MKA が 60 秒できなければ `タイムアウト` を 1 回ログに出す |
-| 14 | アプリケーションの死活監視 | **ない** | — | — | MACsec のデータが届かなくても、誰も気付かない |
-
-このほか、hostapd の端末の無通信の監視（`ap_handle_timer`、300 秒）は、wired ドライバでは取り消されるので動かない。再認証（`eap_reauth_period=0`）もない。
+| 1 | EAPOL-Logoff | あり | Switch: hostapd → `on_station_authorized` | 即時 | 転送を止め、認可を外し、KaY を止める |
+| 2 | Switch のリンク監視 | あり | Switch: `detect_link_loss`（sysfs の `carrier` と `carrier_changes`） | 0.2 秒ごと | 転送を止め、認可を取り消す |
+| 3 | 端末のリンク監視 | **ない** | — | — | MKA の失効で気付く |
+| 4 | MKA の対向喪失 | あり | 端末と Switch の KaY（`ieee802_1x_participant_timer`、6 秒） | 約 6〜7 秒 | Switch: 転送を止め、認可を取り消す。端末: 自動で再認証 |
+| 5 | MKA の不成立 | あり | 端末 `check_mka_session`、Switch `end_failed_session` | 12 秒 | 同上 |
+| 6 | 鍵素材の不備 | あり | Switch `read_session_keying` | 即時 | KaY を始めず、転送しない |
+| 7 | 暗号スイートの違い | あり | 端末 `check_mka_session`・`is_macsec_ready`、Switch の条件 `has_required_cipher` | 0.2 秒ごと | 端末は切断。Switch は転送しない |
+| 8 | 認証の期限 | あり | 端末 `check_authentication_progress`（30 秒） | 30 秒 | 手動の接続なら `disconnected`、自動の再認証ならやり直す |
+| 9 | RADIUS の無応答 | 認証中だけ | Switch: hostapd の `radius_client_timer`（3 秒から再送） | 3・6・12 秒 | 再送とログ。代わりの認可はしない |
+| 10 | 転送のリース | あり | カーネル: nft の集合の timeout。更新は `on_lease_refresh` | 10 秒 | 転送を止める |
+| 11 | MACsec の PN の枯渇 | あり | KaY（`PENDING_PN_EXHAUSTION` 0xC0000000）。カーネル `__macsec_pn_wrapped` | 次の MKPDU（2 秒以内） | KaY は SAK を更新する。更新できずに使い切ると、カーネルが送信を止める |
+| 12 | MACsec の受信異常 | 数えるだけ | カーネル: `InPktsNotValid`・`InPktsLate`・`InPktsNotUsingSA`・`InPktsNoSCI` など | 即時 | フレームを捨てて数える。**誰も見ていない**。ログも出ない |
+| 13 | 定期的な再認証、RADIUS からの切断 | **ない** | `eap_reauth_period=0`、Disconnect-Request の受け口なし | — | — |
+| 14 | アプリケーションの死活監視 | **ない** | — | — | データが届かなくても、誰も気付かない |
 
 ### 10.2 区間ごとの検知
 
@@ -407,11 +410,11 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 
 | 区間 | 検知する側 | 検知できること | 検知できないこと | 復旧の契機 | 自動・手動 |
 | --- | --- | --- | --- | --- | --- |
-| 端末 A ↔ B | 端末 A・B（KaY） | 相手の MKPDU が 6 秒途絶えたこと。相手の停止・リンク断・中継の停止のどれかは**区別できない** | MACsec のデータだけの欠落、相手の認可の状態、通信の到達性 | 相手の有効な MKPDU がまた届く | 自動（MKA の再確立だけ。再認証は不要）。相手が異常終了したときは手動 |
-| 端末 ↔ Switch | 端末 | 認証中の無応答（30 秒）、EAP の失敗。**認証が終わった後は、Switch を直接は見ていない**（Switch が止まると、6 の MKA の途絶として現れる） | Switch の停止・再起動、ポートが閉じたこと、リンク断（カーネルの表示だけ） | 利用者のメニュー操作 | 手動（再認証が要る） |
-| 端末 ↔ Switch | Switch | EAPOL-Logoff、EAPOL-Start、EAP の失敗・無応答 | 端末の停止・異常終了・リンク断、MKA・MACsec の状態（中継するだけで読まない） | 端末からの EAPOL | 認可は残り続けるので、端末が戻れば自動。閉じた後は手動 |
-| Switch ↔ RADIUS | Switch | 認証の要求への無応答（3 秒から再送）、送信の失敗 | 認証していない間の RADIUS の停止、リンク断 | 次の認証の要求 | RADIUS が戻れば次の要求は通る（常時の接続がない）。失敗した端末は手動で接続し直す |
-| Switch ↔ RADIUS | RADIUS | 重複した要求（応答を送り直す）、期限切れの要求 | Switch・端末の停止、接続の終わり、Accept が届いたかどうか | — | 何もしない。接続中の端末の一覧を持たない（アカウンティングなし） |
+| 端末 A ↔ B | なし | — | 相手の停止、相手の区間の遮断、到達性。Switch のログには両ポートの状態が残る | 相手の区間が戻る | 自動（こちら側の操作は不要） |
+| 端末 ↔ Switch | 端末 | 認証中の無応答、EAP の失敗、MKPDU の途絶（6 秒）、MKA の不成立、暗号スイートの違い | リンク断（MKA の途絶としてだけ）、データだけの欠落 | 端末の自動の再認証 | 自動。端末が異常終了したときは手動で `macsec0` を消す。暗号スイートの違いは設定を直して手動 |
+| 端末 ↔ Switch | Switch | Logoff、リンク断、MKPDU の途絶、鍵素材の不備、EAP の失敗 | 端末のカーネルの SA の失敗、データだけの欠落 | 端末からの EAPOL、リンクの復旧 | 自動 |
+| Switch ↔ RADIUS | Switch | 認証の要求への無応答（3 秒から再送）、送信の失敗 | 認証していない間の RADIUS の停止、リンク断 | 次の認証の要求 | 一度つながった端末は自動でくり返す。最初の接続に失敗した端末は手動 |
+| Switch ↔ RADIUS | RADIUS | 重複した要求、期限切れの要求 | Switch・端末の停止、接続の終わり、Accept が届いたかどうか | — | 何もしない（アカウンティングなし） |
 
 各機器が持っている状態は、次のとおり別々である。**1 つを見て、ほかを推測しない。**
 
@@ -419,58 +422,38 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 | --- | --- | --- |
 | 端末（rd-supplicant） | `disconnected` … `sa-ready`、Live Peer の数 | 0.2 秒ごと |
 | 端末のカーネル | リンク、macsec0、SA、PN、受信のカウンタ | リンクは即時。SA は KaY が操作したとき。**プロセスが死んでも残る** |
-| Switch（hostapd） | 端末ごとの認証の状態 | EAPOL・RADIUS の受信、タイマー |
-| Switch のカーネル（nft） | `auth_ports`（残り時間付き） | `rd-switch` の更新、期限切れ |
+| Switch（rd-switch、hostapd） | ポートごとの認証・認可・MKA・SA・リンク・暗号スイート、使用中の EAP セッション | EAPOL・RADIUS の受信、0.2 秒ごとの監視 |
+| Switch のカーネル | `forward_ports`（残り時間付き）、`macsec-a`・`macsec-b` の SA | `rd-switch` の更新、期限切れ |
 | RADIUS | 処理中の要求、判定のログ | 要求を受けたとき |
 
 ### 10.3 障害検知マトリクス
 
 - 「リンク」は、障害が起きた区間の物理リンク（名前空間では veth）。**UP のまま通信できない障害**が多いことに注意する
-- 時間は予行の実測（1 回）。「KaY の途絶」= `ieee802_1x_kay.c` の `ieee802_1x_participant_timer`、6 秒
-- 「ポート」は Switch の `auth_ports`。SA の「消える」は、両端のカーネルから送受信 SA がなくなること
-- 検知のログ: KaY の途絶は、端末の `段階=MKA/SA … 結果=対向喪失` と `state: sa-ready -> authenticated-waiting-mka`
+- 時間は実測（1 回）。「—」は実測していない。「転送」は Switch の `forward_ports` にある、障害の起きた区間の仮想 NIC
+- どの障害でも、もう一方の端末は `sa-ready` のまま（Switch の停止を除く）
+- MKA の失効のログ: 端末は `re-authenticating: MKA の失効`、Switch は `forwarding blocked (… mka=no sa=no …)`
 
-| 障害 ID | 障害内容 | 発生機器 | リンク | 影響を受ける通信 | 検知する機器 | 検知する機構 | 実装主体 |
+| 障害 ID | 障害内容 | リンク | 検知する機器と機構 | 転送が止まるまで | 復旧 | 試験 | 名前空間 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| FLT-01 | 端末 A の停止（機体の停止・電源断） | 端末 A | **DOWN** | A の全部 | 端末 B | KaY の途絶 | OSS |
-| FLT-02 | 端末 B の停止 | 端末 B | **DOWN** | B の全部 | 端末 A | KaY の途絶 | OSS |
-| FLT-03 | 端末プロセスの正常終了（メニュー 0、SIGTERM） | 端末 | UP | EAPOL、MKA、MACsec | 相手の端末 | KaY の途絶 | OSS |
-| FLT-04 | 端末プロセスの強制終了（SIGKILL）・停止（SIGSTOP） | 端末 | UP | EAPOL、MKA。**MACsec はカーネルで続く** | 相手の端末 | KaY の途絶 | OSS |
-| FLT-05 | 端末のアクセスリンク断 | ケーブル 1・2 | **DOWN** | その端末の全部 | 両端末（別々に） | KaY の途絶。リンクはカーネルだけが知る | OSS |
-| FLT-06 | Switch プロセスの正常終了（SIGTERM） | Switch | UP | 全部（ポートが閉じる） | Switch 自身、両端末 | 終了処理、KaY の途絶 | rd_lab、OSS |
-| FLT-07 | Switch プロセスの強制終了（SIGKILL） | Switch | UP | 認証は即時、転送はリースの後 | Switch のカーネル、両端末 | リースの期限、KaY の途絶 | rd_lab、カーネル、OSS |
-| FLT-08 | Switch の転送機能だけの停止（br0 の DOWN、中継の破棄） | Switch | UP | MKA、MACsec（認証は別経路で続く） | 両端末 | KaY の途絶 | OSS |
-| FLT-09 | Switch の認証機能だけの停止（プロセスが固まる） | Switch | UP | 認証は即時、転送はリースの後 | Switch のカーネル、両端末 | リースの期限、KaY の途絶 | rd_lab、カーネル、OSS |
-| FLT-10 | Switch–RADIUS 間の通信途絶 | ケーブル 3 | **DOWN**（ケーブル）または UP（フィルタ） | RADIUS だけ | Switch（認証中だけ）、認証中の端末 | RADIUS の再送、認証の期限 | OSS、rd_lab |
-| FLT-11 | RADIUS プロセスの停止 | RADIUS | UP | RADIUS だけ | 同上 | 同上 | 同上 |
-| FLT-12 | RADIUS の応答の欠落（Accept だけ） | 回線 3 | UP | RADIUS の応答 | 同上 | 同上 | 同上 |
-| FLT-13 | MKA フレームだけの欠落 | 中継点 | UP | MKA（その後 MACsec） | 両端末 | KaY の途絶 | OSS |
-| FLT-14 | MACsec のデータだけの欠落 | 中継点 | UP | MACsec | **なし** | **なし** | — |
-| FLT-15 | 認証の EAPOL だけの欠落 | 端末–Switch | UP | 認証と Logoff | 認証中の端末だけ | 認証の期限 | rd_lab |
-| FLT-16 | 一方向だけの途絶 | 中継点・片方の線 | UP | 片方向の全部、または MKA | 受け取れない側、その後に送れている側 | KaY の途絶。後の側は、SAK Use のない MKPDU を捨てることによる（`ieee802_1x_kay_decode_mkpdu`） | OSS |
-| FLT-17 | 鍵更新中の途絶 | 中継点 | UP | MKA（配布・SAK Use） | 両端末（6 秒を超えたとき） | KaY の途絶 | OSS |
+| FLT-01 | 端末 A の停止（機体の停止・電源断） | **DOWN** | Switch: リンク監視 | 0.2 秒の見込み（—） | 起動して手動で接続 | TC-REL-004 E8 | **不可**（プロセスの終了 E1・E2 とリンク断 E4 で分けて模擬） |
+| FLT-02 | 端末 B の停止 | **DOWN** | 同上 | 同上 | 同上 | TC-REL-004 E7・E8 | 一部（プロセスの終了だけ） |
+| FLT-03 | 端末プロセスの正常終了（メニュー 0、SIGTERM） | UP | Switch: MKA の失効 | 5.4 秒 | 起動して手動で接続（約 6 秒） | TC-REL-004 E1 | 可 |
+| FLT-04 | 端末プロセスの強制終了（SIGKILL）・停止（SIGSTOP） | UP | Switch: MKA の失効。止まった端末は、再開の後に自分も失効に気付く | 約 7 秒 | SIGKILL: **macsec0 を消してから**手動。SIGSTOP: 自動（再開から 6.6 秒） | TC-REL-004 E2・E3・E7 | 可 |
+| FLT-05 | 端末のアクセスリンク断 | **DOWN** | Switch: リンク監視。端末: MKA の失効 | 0.2 秒 | 自動（約 5〜7 秒。約 39 秒の例がある。L-12） | TC-REL-004 E4・E5 | 可（veth） |
+| FLT-06 | Switch プロセスの正常終了（SIGTERM） | UP | Switch 自身の終了処理。両端末: MKA の失効 | 即時 | `rd-switch` を起動すると自動 | TC-REL-003 S1 | 可 |
+| FLT-07 | Switch プロセスの強制終了（SIGKILL） | UP | カーネル: リースの期限。両端末: MKA の失効 | 約 9 秒 | 同上（約 6 秒） | TC-REL-003 S2・S3・S5 | 可 |
+| FLT-08 | Switch の転送機能だけの停止（br0 の DOWN） | UP | **なし**（MKA は区間ごとに続く） | 止まらない（データは届かない） | br0 が戻れば自動 | TC-REL-003 S6 | 可 |
+| FLT-09 | Switch の認証機能だけの停止（プロセスが固まる） | UP | カーネル: リースの期限。両端末: MKA の失効 | リース 10 秒以内の見込み（—） | 再開すると自動の見込み（—） | TC-REL-003 S7 | 可 |
+| FLT-10 | Switch–RADIUS 間の通信途絶 | **DOWN** または UP | Switch: 認証中の再送。端末: 認証の期限 | 既存は止まらない | 経路が戻れば、再認証中の端末は自動。最初の接続に失敗した端末は手動 | TC-REL-001 R2・R4 | 可 |
+| FLT-11 | RADIUS プロセスの停止 | UP | 同上 | 既存は止まらない（12 秒で確認） | 同上（自動の例で 36 秒） | TC-REL-001 R1・R3・R5、TC-REL-002、TC-PRF-004 F1 | 可 |
+| FLT-12 | RADIUS の応答の欠落（Accept だけ） | UP | 同上 | 開かない | 同上 | TC-REL-001 R6 | 可 |
+| FLT-13 | MKA フレームだけの欠落 | UP | 端末と Switch: MKA の失効 | 約 6〜7 秒の見込み（—） | 自動の再認証 | TC-REL-005 K1・K2、TC-PRF-004 F4 | 可 |
+| FLT-14 | MACsec のデータだけの欠落 | UP | **なし** | 止まらない（データは届かない） | 経路が戻れば自動 | TC-REL-005 K4 | 可 |
+| FLT-15 | 認証の EAPOL だけの欠落 | UP | 認証中の端末: 期限。既存の通信は影響なし。Logoff が届かないときは MKA の失効 | 既存は止まらない | 自動の再認証中なら自動、手動の接続なら手動 | TC-REL-004 E6 | 可 |
+| FLT-16 | 一方向だけの途絶 | UP | 受け取れない側、続いて反対側: MKA の失効 | —（Switch が受け取れない向きなら約 6〜7 秒の見込み） | 自動の再認証 | TC-REL-005 K5〜K7 | 可 |
+| FLT-17 | 鍵更新中の途絶 | UP | 端末と Switch: MKA の失効（6 秒を超えたとき） | — | 6 秒以内なら続く。超えたら自動の再認証 | TC-REL-005 K3 | 可 |
 
-続き（同じ障害 ID）:
-
-| 障害 ID | ソースファイルと関数 | タイムアウト（実測） | 検知時のログ | ポート | SA | 復旧方法 | 試験 | 名前空間 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| FLT-01 | KaY の途絶 | 6 秒（未実測。E2 と同じと予想） | B: 対向喪失 | **開いたまま** | B の SA が消える | A を起動し、手動で接続 | TC-REL-004 E8 | **不可**（プロセスの終了 E1・E2 とリンク断 E4 で分けて模擬） |
-| FLT-02 | 同上 | 同上 | A: 対向喪失 | **開いたまま** | A の SA が消える | 同上 | TC-REL-004 E7・E8 | 一部（プロセスの終了だけ） |
-| FLT-03 | `src/supplicant/main.c` の終了処理（KaY・macsec0 の撤去。Logoff なし）、KaY の途絶 | 6 秒（B 7.2 秒） | B: 対向喪失。Switch: なし | **開いたまま** | A は即時、B は途絶の後 | 起動して手動で接続（7 秒） | TC-REL-004 E1 | 可 |
-| FLT-04 | KaY の途絶 | 6 秒（B 5.5 秒、A 6.5 秒）。停止からの再開では A 自身も 4 秒後 | 同上 | **開いたまま** | 相手は消える。**落ちた側はカーネルに残る** | SIGKILL: **macsec0 を消してから**手動で接続（既知の不具合）。SIGSTOP: 再開で自動（6.0 秒） | TC-REL-004 E2・E3・E7 | 可 |
-| FLT-05 | `macsec.c` の `macsec_notify`（表示だけ）、KaY の途絶 | 6 秒（B 5.2 秒、A 6.2〜6.4 秒）。リンク表示は 0 秒 | 両端: 対向喪失。リンクのログはない | **開いたまま** | 6 秒より長ければ消える。4 秒なら残る | リンクを戻す。自動（2.2〜2.4 秒、4 秒の断は 0.2 秒） | TC-REL-004 E4・E5 | 可（veth） |
-| FLT-06 | `src/switch/main.c` の `shutdown_switch` → `close_all_ports` | 0.1 秒（ポート）。端末 6.9〜7.1 秒 | Switch: `signal 15: stopping`、`ports closed`。両端: 対向喪失 | 即時に閉 | 途絶の後に消える | 起動し、**両端で手動の再接続** | TC-REL-003 S1 | 可 |
-| FLT-07 | nft の timeout（`port.nft`）、KaY の途絶 | リース 10 秒（7.6〜9.7 秒）。端末 13.3〜17.3 秒 | Switch: **なし**（プロセスがない）。両端: 対向喪失 | 期限で閉 | 同上 | 同上（起動時に全部閉じる） | TC-REL-003 S2・S3・S5 | 可 |
-| FLT-08 | KaY の途絶 | 6 秒（B 5.0〜5.2 秒、A 6.2〜6.4 秒） | 両端: 対向喪失。Switch: なし | **開いたまま** | 消える | 転送が戻れば自動（2.2〜2.4 秒） | TC-REL-003 S6 | 可 |
-| FLT-09 | nft の timeout、KaY の途絶。再開時は `refresh_port_lease` | リース 10 秒（7.7 秒）。端末 13.5〜14.5 秒 | 再開時: `lease refresh failed: lan-a closed` | 期限で閉 | 同上 | 再開しても閉じたまま。両端で手動の再接続（13 秒） | TC-REL-003 S7 | 可 |
-| FLT-10 | `radius_client.c` の `radius_client_timer`・`radius_client_retransmit`・`radius_client_handle_send_error`、端末の `stop_on_auth_timeout` | 3・6・12 秒、端末 30 秒。**要求がなければ検知しない** | Switch: `段階=RADIUS 要求 … 結果=再送（応答待ち）`。端末: `結果=タイムアウト` | 既存は維持。再接続した端末は閉 | 既存は維持 | 経路を戻し、手動で接続 | TC-REL-001 R2・R4 | 可 |
-| FLT-11 | 同上 | 同上 | 同上 | 同上 | 同上 | RADIUS を起動し、手動で接続（3 回まで） | TC-REL-001 R1・R3・R5、TC-REL-002、TC-PRF-004 F1 | 可 |
-| FLT-12 | 同上 | 同上 | RADIUS: `accept` が残る。Switch: 再送。後で RADIUS に `No EAP session matching state` | **開かない** | できない | 手動で接続 | TC-REL-001 R6 | 可 |
-| FLT-13 | KaY の途絶 | 6 秒（6.5〜7.1 秒） | 両端: 対向喪失。Switch: なし | **開いたまま** | 6 秒より長ければ消える | MKPDU が戻れば自動（2.2〜2.6 秒） | TC-REL-005 K1・K2、TC-PRF-004 F4 | 可 |
-| FLT-14 | なし（KaY はデータを見ない） | **なし** | **なし** | 開いたまま | **残る（`sa-ready` のまま）** | 経路が戻れば通信も戻る（0.8 秒） | TC-REL-005 K4 | 可 |
-| FLT-15 | `stop_on_auth_timeout`（認証中）。認証の後は**なし** | 30 秒 | 端末: `結果=タイムアウト`。認証の後は、なし | Logoff が届かないので**開いたまま** | 再接続した端末の SA は消える | 手動で接続 | TC-REL-004 E6 | 可 |
-| FLT-16 | `ieee802_1x_participant_timer`、`ieee802_1x_kay_decode_mkpdu` | 受け取れない側 5.2〜6.5 秒、送れている側 10.2〜11.5 秒 | 両端: 対向喪失（約 5 秒ずれる）。OSS ログ: `Live Peer stopped sending SAK-USE` | 開いたまま | 片側ずつ消える | 自動（2.2〜2.7 秒） | TC-REL-005 K5〜K7 | 可 |
-| FLT-17 | KaY の途絶、`ieee802_1x_cp.c`（切り替えと退役 3 秒） | 6 秒。4 秒の欠落では更新が遅れるだけ（10 秒で B 5.3 秒、A 6.3 秒） | 両端: 対向喪失 | 開いたまま | 新旧とも消える。できかけの RX SA も消える | 自動（2.2 秒。AN が飛ぶことがある） | TC-REL-005 K3 | 可 |
+リンクが UP のまま全部のフレームが 20 秒途絶えた場合（P2-10）は、約 7 秒で転送が止まり、戻ってから約 5 秒で自動で復帰した。
 
 ## 11. 現行実装の制限事項と追加設計候補
 
@@ -478,17 +461,20 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 
 | 番号 | 制限事項 | 起こること | 追加設計の候補 | 関係 |
 | --- | --- | --- | --- | --- |
-| L-01 | Switch は端末の停止・リンク断を検知せず、ポートの認可が残る | 端末が抜けた後、そのポートに別の機器をつなぐと、MKA・MACsec のフレームは中継される（平文は通らず、CAK がなければ通信もできない） | (a) Switch が netlink でポートの搬送波を監視し、DOWN で閉じる。(b) `eap_reauth_period` で定期的に再認証する。(c) 一定時間 MKPDU が来ないポートを閉じる | OI-05、FLT-01〜05 |
-| L-02 | 端末は正常終了（メニュー 0、SIGTERM）でも Logoff を送らない | L-01 と同じ | 終了処理で Logoff を送る | OI-05、FLT-03 |
+| L-01 | （解消）Switch がリンク断と MKA の失効で認可を取り消す | — | — | OI-05、FLT-01〜05 |
+| L-02 | 端末は正常終了（メニュー 0、SIGTERM）でも Logoff を送らない | 転送と認可が、MKA の失効まで約 6 秒残る。別の機器は鍵がないので通信できない | 終了処理で Logoff を送る | OI-05、FLT-03 |
 | L-03 | 端末の異常終了の後、残った macsec0 のため、再接続できない | 手作業で消すまで通信できない | 起動時に残った macsec0 を消す（[原因と修正方法](../supplicant-operation-and-faults.md)の 5 章） | FLT-04 |
-| L-04 | 端末は Switch の停止・再起動を検知せず、再認証しない | Switch を起動し直しても、両端で操作するまで通信が戻らない | MKA の対向喪失が続いたら、自動で再認証する。ただし相手の端末の停止と区別できないので、条件の設計が要る | OI-14、FLT-06・07・09 |
-| L-05 | 端末も Switch もリンクの状態を見ていない | リンク断の検知が MKA の 6 秒に頼る。ログに原因が残らない | netlink の `RTM_NEWLINK` を受けてログに残す。動作を変えるかは別に決める | FLT-05・10 |
+| L-04 | （解消）端末は MKA の失効の後、自動で再認証する | — | — | OI-14、FLT-06・07・09 |
+| L-05 | 端末はリンクの状態を見ていない（Switch は見る） | 端末のリンク断の検知が MKA の 6 秒に頼る。端末のログに原因が残らない | netlink の `RTM_NEWLINK` を受けて、すぐに再認証へ進む | FLT-05・10 |
 | L-06 | MACsec のデータの欠落を誰も検知しない | `sa-ready` のまま通信できない | MACsec IF 経由の死活監視、または受信カウンタの監視 | FLT-14 |
 | L-07 | カーネルの MACsec の異常カウンタを誰も見ていない | 改変・再提示・未知の SA のフレームが来ても、記録が残らない | カウンタの増加を定期的にログに出す | 機構 12 |
 | L-08 | RADIUS の停止を、認証があるまで検知しない。サーバーは 1 台だけ | 障害に気付くのが次の認証のとき | Status-Server などの定期確認、2 台目のサーバー（hostapd には切り替えの処理がある） | FLT-10・11 |
 | L-09 | RADIUS から接続中の端末を切れない | 証明書を無効にしたくても、端末が切断するまで続く | `radius_das_port` を設定して Disconnect-Request を受ける（コードは組み込み済み。認証の鍵と送信元の制限が要る）。または再認証 | 機構 9 |
 | L-10 | RADIUS は Accept が届いたかを知らない | RADIUS のログと、実際のポートの状態が食い違う | アカウンティング、または Switch のログとの突き合わせ | FLT-12 |
-| L-11 | MKA が 60 秒できなくても、ログを 1 回出すだけ | `authenticated-waiting-mka` のまま止まる | 表示の強調、または利用者への通知 | 機構 13 |
+| L-11 | 最初の接続の後、MKA が成立しない状態が続くと、認証を約 12 秒ごとにくり返す | 設定の誤り（RADIUS が EAP-Key-Name を返さないなど）でも止まらず、RADIUS のログが増える | くり返しの間隔を延ばす、回数の上限を設ける | 機構 5 |
+| L-12 | 自動の再認証が途中で失敗しても、30 秒の期限まで次を試さない | リンクの復旧と時期が重なると、復帰に約 40 秒かかる | 失敗を受けたら、短い待ちの後にやり直す | FLT-05、TC-PRF-004 |
+| L-13 | 使用中のポートに 2 台目の機器をつなぐと、使用中の端末も認証を始め直す | 通信が途切れることがある（2 台目のデータは転送されない） | hostapd の認証要求の宛先の設定、ポートごとの台数の制限 | OI-16 |
+| L-14 | br0 だけが止まっても、誰も気付かない | 両端末が `sa-ready` のまま通信できない | Switch が br0 の状態を監視する | FLT-08 |
 
 ## 12. 名前空間と実機の違い
 
@@ -502,7 +488,7 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 | OS 全体の停止 | **作れない**（全部が 1 つのカーネル） | リンクも落ち、カーネルの状態も消える。SIGKILL と違い、macsec0 は残らない | E8・S4 は実機だけ |
 | 電源断 | **作れない** | OS の停止と同じく見えるが、終了処理がない。NIC が待機電源でリンクを保つことがある | E8 は実機だけ |
 | NIC・PHY の異常 | 一部のフレームの欠落・遅延・片方向だけを、nft と tc で模擬できる | CRC エラー、速度の低下、リンクのばたつき | 模擬であることを書く |
-| 商用 Switch の内部動作 | **作れない**。`rd-switch` は Linux の bridge と nft | MKA の宛先アドレスの扱い、リンク断での認可の解除、再認証、RADIUS の死活監視、MACsec の透過は製品ごとに違う。**リンク断でポートが開いたままなのは `rd-switch` の動作で、商用 Switch にも当てはまるとは限らない** | 対象外（13 章の旧 TC-CMP-001） |
+| 商用 Switch の内部動作 | **作れない**。`rd-switch` は Linux の bridge と nft | CAK の導出方式、使える暗号スイート、リンク断と MKA の失効での認可の扱い、再認証、RADIUS の死活監視は製品ごとに違う。`rd-switch` の 6 条件と同じ遮断をするとは限らない | 対象外（13 章の旧 TC-CMP-001） |
 | MACsec のハードウェアオフロード | なし（`offload: off`） | NIC が暗号化と PN の管理をすると、カウンタ・性能・エラーの現れ方が変わる | 対象外。設定を記録する |
 | 性能 | 同じ CPU を 4 役で分け合う。veth は線の速度がなく、まとめ送りが効く | 線の速度、割り込み、NIC のオフロード | 区間の比率と相対比較だけ。絶対値は実機で測る |
 | 時刻 | 全機器が同じ時計 | 機体ごとにずれる | 実機では `chronyc tracking` を残す |
@@ -518,7 +504,7 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 | T02 | TC-FUN-001、TC-SEC-002、TC-SEC-009 | 同上 |
 | T03 | TC-FUN-003、TC-SEC-003 | 同上 |
 | T04 | TC-SEC-004・005・006 | 変種 C1〜C6 の名前は同じ |
-| T05 | TC-SEC-008 | 変種 K1・K2 の名前は同じ |
+| T05 | TC-SEC-008 | 変種 K1・K2 の名前は同じ。作り方は、鍵ファイルから RADIUS の応答の書き換えに変えた。K3 を足した |
 | T06 | TC-REL-001、TC-REL-002 | R1・R2 の名前は同じ |
 | T07 | TC-SEC-016 | ST の ID と作り方は同じ。判定は CHARACTERIZED |
 | T08・T09・T10・T11 | TC-SEC-009・010・011、TC-FUN-004 | 手順を移した |
@@ -530,6 +516,8 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 | TC-REL-007 長時間 | **対象外** | 24 時間の観測はしない |
 | TC-CMP-001〜004 | **対象外** | 商用 Switch・物理 PC・形式・相互運用は、正式な評価がない。**構成 A の合否は、この体系では判断できない**（OI-02） |
 
+スイッチ終端、MSK から導出する鍵、GCM-AES-256 への変更で見直した項目は、[試験仕様書 7 章](test-specification.md#7-端末間-macsec-の版からの変更)にまとめた。自動試験（SM・P2・P3）との対応も同じ章にある。
+
 ## 14. 試験の開始・終了・中断の基準
 
 | 区分 | 基準 |
@@ -539,7 +527,7 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 | 中断 | 許可された転送を出力側で数えられない、試験用の規則・qdisc・macsec0 が消せない、秘密が証跡に現れた、カーネルが更新された |
 | 再開 | 原因を取り除き、開始の基準をもう一度確かめる |
 
-### 14.1 設計レビューの結果（2026-12-19）
+### 14.1 設計レビューの結果（2.0 の時点。2026-12-19）
 
 | 観点 | 結果 |
 | --- | --- |
@@ -559,7 +547,7 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 | OI-02 | 商用 Switch の機種が未定。この体系では対象外にした | 構成 A の合否が決まらない | 責任者 |
 | OI-03 | 物理 Linux PC の環境がない | TC-REL-003 S4、TC-REL-004 E8、TC-SEC-016 ST-05、実機の性能は BLOCKED | 責任者 |
 | OI-04 | RADIUS 復旧直後の初回接続の失敗（既知）を許すか。原因は未確定 | TC-REL-002 の 1 回目の成功率は記録だけ | 責任者。TC-REL-002 の頻度とログで判断する |
-| OI-05 | 端末が Logoff を送らずに止まった後の、ポートの認可の扱い | 認可が残り続ける（L-01・02）。要求がないので観測だけ | 責任者 |
+| OI-05 | 端末が Logoff を送らずに止まった後の、ポートの認可の扱い | 約 6〜7 秒で取り消すようになった（L-01・02）。この時間を許すか | 責任者 |
 | OI-06 | MKA の対向喪失と、鍵更新の失敗のときの動作（OSS の既定） | TC-REL-005 の復帰の基準は OSS の動作に基づく | 責任者 |
 | OI-07 | REQ-SEC-012 は設計書にない派生要求 | 要求として採るか | 責任者 |
 | OI-08 | 証明書の失効確認（CRL・OCSP）を要求にするか | なければ限界のまま | 責任者 |
@@ -567,8 +555,9 @@ RISK-18〜20 は、対策がないことが分かっている限界である。�
 | OI-10 | IEEE 802.1X・802.1AE と RFC の条項を、本文と照合していない | 規格を根拠に書けない | 規格の本文を入手して照合する |
 | OI-11 | CPU・メモリは対象外 | リークは、残りものの数でだけ見る | 利用者の指示による |
 | OI-13 | サービス妨害への耐性は対象外 | — | 責任者の承認 |
-| OI-14 | Switch の再起動の後、端末は自動で再認証しない | 運用での復帰の手順が要る（L-04） | 責任者 |
+| OI-14 | （解決）Switch の再起動の後、端末は自動で再認証する。RADIUS の停止中に切れた端末は、RADIUS が戻るまで復帰しないことを許すか | 停止中の可用性 | 責任者 |
 | OI-15 | TLS 1.3 の暗号スイートを固定するか（いまは OpenSSL の既定） | 観測もしない | 責任者 |
-| OI-16 | 1 つのポートに複数の機器をつなぐことを禁止するか | TC-SEC-015 は限界の観測 | 責任者 |
+| OI-16 | 1 つのポートに複数の機器をつなぐことを禁止するか | 2 台目は使えないが、使用中の端末の通信が途切れうる（L-13） | 責任者 |
 | OI-17 | 合格基準の承認者 | 未定 | 責任者 |
-| OI-18 | 検知・復旧の制限事項（11 章の L-01〜L-11）のどれを設計に足すか | 障害時の動作が変わる | 責任者 |
+| OI-18 | 検知・復旧の制限事項（11 章の L-02〜L-14）のどれを設計に足すか | 障害時の動作が変わる | 責任者 |
+| OI-19 | CAK と KEK が 128 bit なので、SAK が 256 bit でも全体の強度は 256 bit と言えない。固定した版の OSS の制限 | 「256 bit の強度」を要求にするなら満たせない | 責任者 |

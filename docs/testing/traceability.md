@@ -2,22 +2,22 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 版 | 2.0（2026-12-19）。旧体系の 52 件を 32 件に再構成した |
+| 版 | 3.0（2026-12-21）。端末と Switch の間の MACsec、MSK から導出する鍵、GCM-AES-256 の構成に合わせた。32 件の ID は変えていない |
 | 対象 | [試験設計書](test-design.md)の要求（REQ）・リスク（RISK）・評価目的（OBJ）・障害（FLT）と、[試験仕様書](test-specification.md)の 32 件、[手順書](netns-test-procedure.md)の手順 |
-| 結果の状態 | 32 件はどれも正式には実施していない（**NOT_RUN**）。「過去の体系の結果」は、旧体系の T01〜T11 を QEMU 4 台で実行した結果（[検査結果](../test-results.md)、[リファクタリング報告書](../refactoring-report.md)）で、新しい項目の判定ではない。手順の予行も判定ではない |
+| 結果の状態 | 32 件はどれも、この構成で正式には実施していない（**NOT_RUN**）。自動試験の結果は、予備の証拠として 5.1 節に分けて書く。「過去の体系の結果」は、旧体系の T01〜T11 を QEMU 4 台で実行した結果（[検査結果](../test-results.md)、[リファクタリング報告書](../refactoring-report.md)）で、**構成が違う（端末間 MACsec、事前共有鍵、GCM-AES-128）ので、この版の証拠にしない**。手順の予行も判定ではない |
 
 根拠の略号（BD、DD、TS）は[試験設計書 4 章](test-design.md#4-要求一覧)と同じ。
 
 ## 1. 要求 → 試験
 
-| 要求 ID | 根拠 | 試験項目 | 結果 | 過去の体系の結果（部分的な証拠） |
+| 要求 ID | 根拠 | 試験項目 | 結果 | 過去の体系の結果（端末間 MACsec の構成。この版の証拠にしない） |
 | --- | --- | --- | --- | --- |
 | REQ-FUN-001 | BD 2・4・5.1、`auth.conf` | [TC-FUN-001](test-specification.md#tc-fun-001-正常開通)、[TC-FUN-005](test-specification.md#tc-fun-005-端末の状態遷移の網羅) | NOT_RUN | T02 合格（2026-12-12、`baseline-v0.2.1` の配布物。`fbacc7a` の配布物の回帰でも合格） |
 | REQ-FUN-002 | BD 4・6.3・7 | [TC-FUN-001](test-specification.md#tc-fun-001-正常開通)、[TC-FUN-002](test-specification.md#tc-fun-002-ポート単位の独立した認可) | NOT_RUN | T01 合格 |
-| REQ-FUN-003 | BD 4、`port.nft`（`eapol_local`） | [TC-FUN-002](test-specification.md#tc-fun-002-ポート単位の独立した認可)、[TC-SEC-001](test-specification.md#tc-sec-001-未認可ポートの遮断)、[TC-SEC-014](test-specification.md#tc-sec-014-タグ付き別種別のフレームによる迂回) | NOT_RUN | T01 合格（未認可ポートでの認証） |
+| REQ-FUN-003 | BD 4、`port.nft` | [TC-FUN-002](test-specification.md#tc-fun-002-ポート単位の独立した認可)、[TC-SEC-001](test-specification.md#tc-sec-001-未認可ポートの遮断)、[TC-SEC-014](test-specification.md#tc-sec-014-タグ付き別種別のフレームによる迂回) | NOT_RUN | T01 合格（未認可ポートでの認証） |
 | REQ-FUN-004 | BD 5.1・7 | [TC-FUN-001](test-specification.md#tc-fun-001-正常開通)、[TC-FUN-005](test-specification.md#tc-fun-005-端末の状態遷移の網羅)、[TC-SEC-004](test-specification.md#tc-sec-004-端末証明書の検証) | NOT_RUN | T04 合格（MKA 0 件） |
-| REQ-FUN-005 | BD 4・6.1、TS 判定の規則 | [TC-FUN-001](test-specification.md#tc-fun-001-正常開通) | NOT_RUN | T02 合格 |
-| REQ-FUN-006 | BD 1・6.1 | [TC-FUN-001](test-specification.md#tc-fun-001-正常開通) | NOT_RUN | T02 合格 |
+| REQ-FUN-005 | BD 4・4.1・6.1 | [TC-FUN-001](test-specification.md#tc-fun-001-正常開通)、[TC-FUN-003](test-specification.md#tc-fun-003-切断と再接続) | NOT_RUN | T02 合格 |
+| REQ-FUN-006 | BD 1・6.1、DD 5.2 | [TC-FUN-001](test-specification.md#tc-fun-001-正常開通) | NOT_RUN | T02 合格 |
 | REQ-FUN-007 | BD 9、DD 4.3、TS T11（OSS の既定動作） | [TC-FUN-004](test-specification.md#tc-fun-004-接続中の-sak-更新)、[TC-SEC-012](test-specification.md#tc-sec-012-退役未知の-sa-フレームの破棄)、[TC-REL-006](test-specification.md#tc-rel-006-繰り返しの接続切断鍵更新)、[TC-PRF-003](test-specification.md#tc-prf-003-鍵更新の時間と通信断) | NOT_RUN | T11 合格（1 回、鍵サーバーの契機） |
 | REQ-FUN-008 | BD 5.1・6.3 | [TC-FUN-003](test-specification.md#tc-fun-003-切断と再接続)、[TC-FUN-005](test-specification.md#tc-fun-005-端末の状態遷移の網羅) | NOT_RUN | T03 合格 |
 | REQ-FUN-009 | BD 6.3、TS 判定の規則 | [TC-FUN-003](test-specification.md#tc-fun-003-切断と再接続) | NOT_RUN | T03 合格（約 1 秒で解除） |
@@ -31,14 +31,14 @@
 | REQ-SEC-005 | BD 7、`sites-enabled/rd_lab` | [TC-SEC-005](test-specification.md#tc-sec-005-認可規則によるなりすましの拒否) | NOT_RUN | T04 C3・C6 合格 |
 | REQ-SEC-006 | BD 7・9、`auth.conf` | [TC-SEC-006](test-specification.md#tc-sec-006-サーバー認証) | NOT_RUN | T04 C4・C5 合格 |
 | REQ-SEC-007 | BD 2、`auth.conf`、`mods-enabled/eap` | [TC-SEC-007](test-specification.md#tc-sec-007-tls-版の下限) | NOT_RUN | なし |
-| REQ-SEC-008 | BD 9、TS T05 | [TC-SEC-008](test-specification.md#tc-sec-008-mka-の鍵の不一致)、[TC-SEC-015](test-specification.md#tc-sec-015-認可済みポートへの便乗) | NOT_RUN | T05 合格 |
+| REQ-SEC-008 | BD 7・9 | [TC-SEC-008](test-specification.md#tc-sec-008-mka-の鍵の不一致)、[TC-SEC-015](test-specification.md#tc-sec-015-認可済みポートへの便乗) | NOT_RUN | T05 合格 |
 | REQ-SEC-009 | BD 4・9、`kay.conf` | [TC-SEC-009](test-specification.md#tc-sec-009-回線上の機密性)、[TC-REL-005](test-specification.md#tc-rel-005-mka-の対向喪失と鍵更新中の-mka-の欠落) | NOT_RUN | T08 合格（A→B） |
 | REQ-SEC-010 | BD 9、`kay.conf` | [TC-SEC-010](test-specification.md#tc-sec-010-改変フレームの破棄)、[TC-SEC-015](test-specification.md#tc-sec-015-認可済みポートへの便乗) | NOT_RUN | T09 合格（Switch の中継点、P・I） |
 | REQ-SEC-011 | BD 9、`kay.conf` | [TC-SEC-011](test-specification.md#tc-sec-011-再提示フレームの破棄) | NOT_RUN | T10 合格 |
 | REQ-SEC-012 | 派生（REQ-FUN-007 と REQ-SEC-011 から。OI-07） | [TC-SEC-012](test-specification.md#tc-sec-012-退役未知の-sa-フレームの破棄)、[TC-REL-005](test-specification.md#tc-rel-005-mka-の対向喪失と鍵更新中の-mka-の欠落) | NOT_RUN | なし |
 | REQ-SEC-013 | BD 4、`clients.conf`（`require_message_authenticator = yes`） | [TC-SEC-013](test-specification.md#tc-sec-013-radius-要求の保護) | NOT_RUN | なし |
 | REQ-SEC-014 | BD 7・10 | [TC-REL-001](test-specification.md#tc-rel-001-radius-停止時の新規認証と既存通信)、[TC-REL-003](test-specification.md#tc-rel-003-switch-の停止異常終了再起動) | NOT_RUN | T06 合格（代替認可なし）、netns の Switch の SIGKILL（リース切れで閉）合格 |
-| REQ-SEC-015 | BD 5.4、DD 7 | **対象外** | — | 証跡の走査で一致 0 件 |
+| REQ-SEC-015 | BD 5.4、DD 7 | **対象外** | — | 証跡の走査で一致 0 件（いまの版でも、自動試験のログと捕捉に一致 0 件） |
 | REQ-SEC-016 | BD 5.3、DD 3.3 | **対象外** | — | T04・T06 の判定に事象ログを使った（追跡できること自体の判定はない） |
 | REQ-REL-001 | BD 7 | [TC-REL-001](test-specification.md#tc-rel-001-radius-停止時の新規認証と既存通信) | NOT_RUN | T06 R1・R2 合格 |
 | REQ-REL-002 | BD 7、`hostapd.conf` | [TC-REL-001](test-specification.md#tc-rel-001-radius-停止時の新規認証と既存通信) | NOT_RUN | T06 R1・R2 合格（300 秒） |
@@ -60,7 +60,7 @@
 | --- | --- | --- | --- | --- | --- |
 | [TC-FUN-001](test-specification.md#tc-fun-001-正常開通) | [手順](netns-test-procedure.md#tc-fun-001-正常開通) | REQ-FUN-001、REQ-FUN-002、REQ-FUN-004、REQ-FUN-005、REQ-FUN-006 | OBJ-FUN-01 | — | — |
 | [TC-FUN-002](test-specification.md#tc-fun-002-ポート単位の独立した認可) | [手順](netns-test-procedure.md#tc-fun-002-ポート単位の独立した認可) | REQ-FUN-002、REQ-FUN-003 | OBJ-FUN-02 | RISK-01 | — |
-| [TC-FUN-003](test-specification.md#tc-fun-003-切断と再接続) | [手順](netns-test-procedure.md#tc-fun-003-切断と再接続) | REQ-FUN-008、REQ-FUN-009、REQ-FUN-010 | OBJ-FUN-03 | RISK-14 | — |
+| [TC-FUN-003](test-specification.md#tc-fun-003-切断と再接続) | [手順](netns-test-procedure.md#tc-fun-003-切断と再接続) | REQ-FUN-005、REQ-FUN-008、REQ-FUN-009、REQ-FUN-010 | OBJ-FUN-03 | RISK-14 | — |
 | [TC-FUN-004](test-specification.md#tc-fun-004-接続中の-sak-更新) | [手順](netns-test-procedure.md#tc-fun-004-接続中の-sak-更新) | REQ-FUN-007 | OBJ-FUN-04 | RISK-22 | — |
 | [TC-FUN-005](test-specification.md#tc-fun-005-端末の状態遷移の網羅) | [手順](netns-test-procedure.md#tc-fun-005-端末の状態遷移の網羅) | REQ-FUN-011、REQ-FUN-001、REQ-FUN-004、REQ-FUN-008 | OBJ-FUN-05 | — | — |
 | [TC-SEC-001](test-specification.md#tc-sec-001-未認可ポートの遮断) | [手順](netns-test-procedure.md#tc-sec-001-未認可ポートの遮断) | REQ-SEC-001、REQ-FUN-003 | OBJ-SEC-01 | RISK-01 | — |
@@ -71,7 +71,7 @@
 | [TC-SEC-006](test-specification.md#tc-sec-006-サーバー認証) | [手順](netns-test-procedure.md#tc-sec-006-サーバー認証) | REQ-SEC-006 | OBJ-SEC-02 | RISK-04 | — |
 | [TC-SEC-007](test-specification.md#tc-sec-007-tls-版の下限) | [手順](netns-test-procedure.md#tc-sec-007-tls-版の下限) | REQ-SEC-007 | OBJ-SEC-02 | RISK-05 | — |
 | [TC-SEC-008](test-specification.md#tc-sec-008-mka-の鍵の不一致) | [手順](netns-test-procedure.md#tc-sec-008-mka-の鍵の不一致) | REQ-SEC-008 | OBJ-SEC-03 | RISK-06、RISK-19 | — |
-| [TC-SEC-009](test-specification.md#tc-sec-009-回線上の機密性) | [手順](netns-test-procedure.md#tc-sec-009-回線上の機密性) | REQ-SEC-009 | OBJ-SEC-04 | RISK-07 | — |
+| [TC-SEC-009](test-specification.md#tc-sec-009-回線上の機密性) | [手順](netns-test-procedure.md#tc-sec-009-回線上の機密性) | REQ-SEC-009 | OBJ-SEC-04 | RISK-07、RISK-24 | — |
 | [TC-SEC-010](test-specification.md#tc-sec-010-改変フレームの破棄) | [手順](netns-test-procedure.md#tc-sec-010-改変フレームの破棄) | REQ-SEC-010 | OBJ-SEC-04 | RISK-08 | — |
 | [TC-SEC-011](test-specification.md#tc-sec-011-再提示フレームの破棄) | [手順](netns-test-procedure.md#tc-sec-011-再提示フレームの破棄) | REQ-SEC-011 | OBJ-SEC-04 | RISK-09 | — |
 | [TC-SEC-012](test-specification.md#tc-sec-012-退役未知の-sa-フレームの破棄) | [手順](netns-test-procedure.md#tc-sec-012-退役未知の-sa-フレームの破棄) | REQ-SEC-012、REQ-FUN-007 | OBJ-SEC-04 | RISK-10 | — |
@@ -102,23 +102,25 @@
 | RISK-03 なりすまし | 高 | TC-SEC-005 | ポートと端末の結び付けがない（C10） |
 | RISK-04 偽サーバー | 中 | TC-SEC-006 | — |
 | RISK-05 TLS 版の引き下げ | 中 | TC-SEC-007 | TLS 1.3 の暗号スイートは固定していない（OI-15） |
-| RISK-06 CAK なしでの MKA 参加 | 高 | TC-SEC-008 | CAK の漏洩（RISK-19） |
+| RISK-06 CAK なしでの MKA 参加 | 高 | TC-SEC-008 | 接続中の鍵の漏洩（RISK-19） |
 | RISK-07 盗聴 | 高 | TC-SEC-009 | 相手の暗号化なしを受け入れる（OI-09） |
 | RISK-08 改変 | 高 | TC-SEC-010 | ケーブル上・NIC の中の改変は未評価 |
 | RISK-09 再送 | 高 | TC-SEC-011 | — |
 | RISK-10 退役・未知の SA | 中 | TC-SEC-012 | 要求は派生（OI-07） |
 | RISK-11 平文迂回 | 高 | TC-SEC-002 | Switch を通らない経路は対象外 |
 | RISK-12 タグ・別種別での迂回 | 高 | TC-SEC-014 | 列挙した形式に限る |
-| RISK-13 便乗 | 中 | TC-SEC-015、TC-REL-004 | ポート単位の認可のため、MKA・MACsec は転送される（OI-16）。リンク断・異常終了でポートが開いたまま（同 L-01・L-02） |
-| RISK-14 切断後の残留 | 高 | TC-FUN-003、TC-SEC-003、TC-REL-004、TC-PRF-002 | Logoff のない停止の後の認可（OI-05）。リンク断・異常終了でポートが開いたまま（同 L-01・L-02） |
-| RISK-15 障害時の fail-open | 高 | TC-REL-001、TC-REL-003 | Switch は端末・RADIUS の停止を検知しない（試験設計書 11 章） |
+| RISK-13 便乗 | 中 | TC-SEC-015、TC-REL-004 | 2 台目の機器で、使用中の端末の通信が途切れることがある（試験設計書 L-13） |
+| RISK-14 切断後の残留 | 高 | TC-FUN-003、TC-SEC-003、TC-REL-004、TC-PRF-002 | Logoff のない停止の後、MKA の失効まで約 6〜7 秒残る（OI-05、同 L-02） |
+| RISK-15 障害時の fail-open | 高 | TC-REL-001、TC-REL-003 | Switch は、認証の要求を出すまで RADIUS の停止を検知しない。異常終了ではリースの 10 秒が残る（試験設計書 11 章） |
 | RISK-16 RADIUS の偽造 | 中 | TC-SEC-013 | RADIUS の属性の機密性は範囲外 |
-| RISK-17 秘密の漏洩 | 高 | なし | メモリ上の消去は範囲外。**この体系では試験しない** |
+| RISK-17 秘密の漏洩 | 高 | なし | 使用中の鍵はメモリーにある。終わった接続の鍵の消去は、自動試験 P2-12 だけで確認。**この体系では試験しない** |
 | RISK-18 乗っ取られた正規端末 | 中（限界） | TC-SEC-016 | 対策なし（限界として記録） |
-| RISK-19 CAK の漏洩 | 中（限界） | TC-SEC-008、TC-SEC-015 | 対策なし |
+| RISK-19 接続中の CAK の漏洩 | 低（限界） | TC-SEC-008、TC-SEC-015 | 影響は 1 つの接続に限られる。RADIUS 回線の盗聴と共有秘密の漏洩が重なる場合は対策なし |
 | RISK-20 失効した証明書 | 中（限界） | なし | 対策なし（OI-08） |
 | RISK-21 追跡不能 | 中 | なし | ログの改ざん防止は範囲外。**この体系では試験しない** |
-| RISK-22 鍵更新・障害後の不通 | 中 | TC-FUN-004、TC-REL-002、TC-REL-005、TC-REL-006、TC-PRF-003、TC-PRF-004 | 自動で戻らない障害がある（同 L-03・L-04） |
+| RISK-22 鍵更新・障害後の不通 | 中 | TC-FUN-004、TC-REL-002、TC-REL-005、TC-REL-006、TC-PRF-003、TC-PRF-004 | 自動で戻らない障害がある（同 L-03）。復帰が約 40 秒かかることがある（同 L-12） |
+| RISK-23 Switch の乗っ取り | 中（限界） | なし | 対策なし。Switch は平文と両区間の鍵を持つ |
+| RISK-24 暗号スイートの引き下げ | 中 | TC-SEC-009 | 不一致の条件は、自動試験 P3-03・P3-04 だけで確認 |
 
 ## 4. 障害 → 試験
 
@@ -147,6 +149,23 @@
 ## 5. 旧体系との対応
 
 旧 ID（T01〜T11、TC-FUN-006、TC-SEC-017・018、TC-REL-007、TC-CMP-001〜004）と新しい 32 件の対応は、[試験設計書 13 章](test-design.md#13-旧体系との対応)にある。過去の結果は旧い ID のまま残し、書き換えない。
+
+### 5.1 自動試験による予備の証拠
+
+2026-12-21、`622b4a2` の内容を空の状態からビルドし、名前空間で `tests/netns-lab.sh` を 1 回実行した。31 項目がすべて合格（[実施結果](../phase2-phase3-results.md)）。**32 件の判定ではない**。32 件との対応と、足りない条件は[試験仕様書 7.2](test-specification.md#72-自動試験の項目との対応)にある。
+
+| 要求 | 予備の証拠 |
+| --- | --- |
+| REQ-FUN-001・002・005・006 | SM-01〜05、P2-01〜04 |
+| REQ-FUN-007 | SM-12 |
+| REQ-FUN-008〜010 | P2-06、P2-08 |
+| REQ-SEC-001〜003 | SM-08、SM-09、SM-10、P2-08 |
+| REQ-SEC-004 | P2-09（別の CA だけ） |
+| REQ-SEC-008 | SM-09、P2-05 |
+| REQ-SEC-009 | SM-06、SM-07、P3-01〜04 |
+| REQ-SEC-010〜012 | SM-13、SM-12、P2-07 |
+| REQ-SEC-014 | SM-11、SM-14、SM-15、P2-10 |
+| 予備の証拠がない要求 | REQ-FUN-003・004・011 の網羅、REQ-SEC-005〜007・013、REQ-REL-001〜003 |
 
 ## 6. 実行結果の記録の形式
 
