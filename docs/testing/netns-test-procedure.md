@@ -2,7 +2,7 @@
 
 [試験仕様書](test-specification.md)の 32 件を、Ubuntu 24.04 の 1 台の中に作るネットワーク名前空間で、**人が手で**実施するための手順書。作業者がコマンドを打ち、出力を見て、どの機器のどの機能が働いたかを自分で確かめられるように書く。
 
-- 対象: main（製品コードは `513e7b6`）。`rd-radius`、`rd-switch`、`rd-supplicant`
+- 対象: `feature/switch-terminated-macsec`（製品コードは `ff153c6`）。端末と Switch の間を、アクセスリンクごとに MACsec で保護する構成（スイッチ終端）。`main` の端末間 MACsec の構成には使えない。`rd-radius`、`rd-switch`、`rd-supplicant`
 - 目的・合格基準・不合格時と観測不足時の判断は[試験仕様書](test-specification.md)、障害検知の仕組みは[試験設計書](test-design.md)、性能の測定の定義は[性能試験計画書](performance-plan.md)にある。ここには操作だけを書く
 - **「予行」は、手順とコマンドが動くことの確認で、試験の判定（PASS）ではない**。32 件はどれも正式には NOT_RUN
 
@@ -21,42 +21,42 @@
 
 ## 1. 試験項目の一覧と読み方
 
-「名前空間」が「一部」の項目は、一部の条件が実機でしかできないか、値を実機の値として使えない。日付は 2026 年。
+「名前空間」が「一部」の項目は、一部の条件が実機でしかできないか、値を実機の値として使えない。「手順の予行」は、スイッチ終端の構成で 2026-12-21 に動かした範囲。端末間 MACsec の構成での予行（2026-12-18・19）は、この版の結果として引き継がない。
 
 | ID | 名前 | 名前空間 | 手順の予行 |
 | --- | --- | --- | --- |
-| [TC-FUN-001](#tc-fun-001-正常開通) | 正常開通 | 可 | 済（12-18） |
-| [TC-FUN-002](#tc-fun-002-ポート単位の独立した認可) | ポート単位の独立した認可 | 可 | 済（12-18） |
-| [TC-FUN-003](#tc-fun-003-切断と再接続) | 切断と再接続 | 可 | 済（12-18） |
-| [TC-FUN-004](#tc-fun-004-接続中の-sak-更新) | 接続中の SAK 更新 | 可 | 済（12-18） |
-| [TC-FUN-005](#tc-fun-005-端末の状態遷移の網羅) | 端末の状態遷移の網羅 | 可 | 主な遷移（12-18） |
-| [TC-SEC-001](#tc-sec-001-未認可ポートの遮断) | 未認可ポートの遮断 | 可 | 済（12-18） |
-| [TC-SEC-002](#tc-sec-002-認可後の平文迂回の禁止) | 認可後の平文迂回の禁止 | 可 | 済（12-18） |
-| [TC-SEC-003](#tc-sec-003-切断後の遮断) | 切断後の遮断 | 可 | 済（12-18） |
-| [TC-SEC-004](#tc-sec-004-端末証明書の検証) | 端末証明書の検証 | 可 | 済（12-18） |
-| [TC-SEC-005](#tc-sec-005-認可規則によるなりすましの拒否) | 認可規則によるなりすましの拒否 | 可 | 済（12-18） |
-| [TC-SEC-006](#tc-sec-006-サーバー認証) | サーバー認証 | 可 | 済（12-18） |
-| [TC-SEC-007](#tc-sec-007-tls-版の下限) | TLS 版の下限 | 可 | 済（12-18） |
-| [TC-SEC-008](#tc-sec-008-mka-の鍵の不一致) | MKA の鍵の不一致 | 可 | 済（12-18） |
-| [TC-SEC-009](#tc-sec-009-回線上の機密性) | 回線上の機密性 | 可 | 済（12-18） |
-| [TC-SEC-010](#tc-sec-010-改変フレームの破棄) | 改変フレームの破棄 | 可 | 済（12-18） |
-| [TC-SEC-011](#tc-sec-011-再提示フレームの破棄) | 再提示フレームの破棄 | 可 | 済（12-18） |
-| [TC-SEC-012](#tc-sec-012-退役未知の-sa-フレームの破棄) | 退役・未知の SA フレームの破棄 | 可 | 済（12-18） |
-| [TC-SEC-013](#tc-sec-013-radius-要求の保護) | RADIUS 要求の保護 | 可 | 済（12-18） |
-| [TC-SEC-014](#tc-sec-014-タグ付き別種別のフレームによる迂回) | タグ付き・別種別のフレームによる迂回 | 可 | 済（12-18） |
-| [TC-SEC-015](#tc-sec-015-認可済みポートへの便乗) | 認可済みポートへの便乗 | 可 | 済（12-18） |
-| [TC-SEC-016](#tc-sec-016-正規の資格情報を持つ改変端末) | 正規の資格情報を持つ改変端末 | 一部 | ST-03・04 だけ（12-18） |
-| [TC-REL-001](#tc-rel-001-radius-停止時の新規認証と既存通信) | RADIUS 停止時の新規認証と既存通信 | 可 | R1〜R7（12-18・19）。60・300 秒の観測は未実施 |
-| [TC-REL-002](#tc-rel-002-radius-復旧後の復帰) | RADIUS 復旧後の復帰 | 可 | 3 回だけ（12-18）。(c) は未実施 |
-| [TC-REL-003](#tc-rel-003-switch-の停止異常終了再起動) | Switch の停止・異常終了・再起動 | 可 | S1〜S3・S5〜S7（12-18・19） |
-| [TC-REL-004](#tc-rel-004-端末の異常終了とリンク断) | 端末の異常終了とリンク断 | 一部 | E1〜E7（12-18・19）。60・300 秒の観測は未実施 |
-| [TC-REL-005](#tc-rel-005-mka-の対向喪失と鍵更新中の-mka-の欠落) | MKA の対向喪失と鍵更新中の MKA の欠落 | 可 | K0〜K7（12-18・19） |
-| [TC-REL-006](#tc-rel-006-繰り返しの接続切断鍵更新) | 繰り返しの接続・切断・鍵更新 | 可 | 数回だけ（12-18） |
-| [TC-PRF-001](#tc-prf-001-開通時間と区間の内訳) | 開通時間と区間の内訳 | 一部 | 数回だけ（12-18） |
-| [TC-PRF-002](#tc-prf-002-認可の反映解除と再接続) | 認可の反映・解除と再接続 | 一部 | 3 回だけ（12-18） |
-| [TC-PRF-003](#tc-prf-003-鍵更新の時間と通信断) | 鍵更新の時間と通信断 | 一部 | 数回だけ（12-18） |
-| [TC-PRF-004](#tc-prf-004-障害からの復旧時間) | 障害からの復旧時間 | 一部 | F4 は 3 回、ほかは 1 回ずつ（12-19） |
-| [TC-PRF-005](#tc-prf-005-macsec-の有無による通信性能) | MACsec の有無による通信性能 | 一部 | 短い時間で 1〜2 回（12-18） |
+| [TC-FUN-001](#tc-fun-001-正常開通) | 正常開通 | 可 | 済（(a) だけ） |
+| [TC-FUN-002](#tc-fun-002-ポート単位の独立した認可) | ポート単位の独立した認可 | 可 | B だけの接続 |
+| [TC-FUN-003](#tc-fun-003-切断と再接続) | 切断と再接続 | 可 | 自動試験で確認（SM のメニュー） |
+| [TC-FUN-004](#tc-fun-004-接続中の-sak-更新) | 接続中の SAK 更新 | 可 | `rekey.py` で両リンク |
+| [TC-FUN-005](#tc-fun-005-端末の状態遷移の網羅) | 端末の状態遷移の網羅 | 可 | 未実施 |
+| [TC-SEC-001](#tc-sec-001-未認可ポートの遮断) | 未認可ポートの遮断 | 可 | 自動試験で確認（SM-08・09） |
+| [TC-SEC-002](#tc-sec-002-認可後の平文迂回の禁止) | 認可後の平文迂回の禁止 | 可 | 済 |
+| [TC-SEC-003](#tc-sec-003-切断後の遮断) | 切断後の遮断 | 可 | 自動試験で確認（SM のメニュー） |
+| [TC-SEC-004](#tc-sec-004-端末証明書の検証) | 端末証明書の検証 | 可 | C1・C2 |
+| [TC-SEC-005](#tc-sec-005-認可規則によるなりすましの拒否) | 認可規則によるなりすましの拒否 | 可 | C3・C6・C10 |
+| [TC-SEC-006](#tc-sec-006-サーバー認証) | サーバー認証 | 可 | C4・C5 |
+| [TC-SEC-007](#tc-sec-007-tls-版の下限) | TLS 版の下限 | 可 | 未実施 |
+| [TC-SEC-008](#tc-sec-008-mka-の鍵の不一致) | MKA の鍵の不一致 | 可 | 済（20 秒） |
+| [TC-SEC-009](#tc-sec-009-回線上の機密性) | 回線上の機密性 | 可 | 済（A→B） |
+| [TC-SEC-010](#tc-sec-010-改変フレームの破棄) | 改変フレームの破棄 | 可 | 済 |
+| [TC-SEC-011](#tc-sec-011-再提示フレームの破棄) | 再提示フレームの破棄 | 可 | 済 |
+| [TC-SEC-012](#tc-sec-012-退役未知の-sa-フレームの破棄) | 退役・未知の SA フレームの破棄 | 可 | 済 |
+| [TC-SEC-013](#tc-sec-013-radius-要求の保護) | RADIUS 要求の保護 | 可 | 未実施 |
+| [TC-SEC-014](#tc-sec-014-タグ付き別種別のフレームによる迂回) | タグ付き・別種別のフレームによる迂回 | 可 | P2 だけ |
+| [TC-SEC-015](#tc-sec-015-認可済みポートへの便乗) | 認可済みポートへの便乗 | 可 | 済 |
+| [TC-SEC-016](#tc-sec-016-正規の資格情報を持つ改変端末) | 正規の資格情報を持つ改変端末 | 一部 | ST-03・04 |
+| [TC-REL-001](#tc-rel-001-radius-停止時の新規認証と既存通信) | RADIUS 停止時の新規認証と既存通信 | 可 | R1・R2・R6・R7 |
+| [TC-REL-002](#tc-rel-002-radius-復旧後の復帰) | RADIUS 復旧後の復帰 | 可 | 未実施 |
+| [TC-REL-003](#tc-rel-003-switch-の停止異常終了再起動) | Switch の停止・異常終了・再起動 | 可 | S1・S2・S5〜S7 |
+| [TC-REL-004](#tc-rel-004-端末の異常終了とリンク断) | 端末の異常終了とリンク断 | 一部 | E1〜E7 |
+| [TC-REL-005](#tc-rel-005-mka-の対向喪失と鍵更新中の-mka-の欠落) | MKA の対向喪失と鍵更新中の MKA の欠落 | 可 | K1〜K7 |
+| [TC-REL-006](#tc-rel-006-繰り返しの接続切断鍵更新) | 繰り返しの接続・切断・鍵更新 | 可 | 未実施 |
+| [TC-PRF-001](#tc-prf-001-開通時間と区間の内訳) | 開通時間と区間の内訳 | 一部 | O1 を 3 回 |
+| [TC-PRF-002](#tc-prf-002-認可の反映解除と再接続) | 認可の反映・解除と再接続 | 一部 | D1・D2 を 3 回 |
+| [TC-PRF-003](#tc-prf-003-鍵更新の時間と通信断) | 鍵更新の時間と通信断 | 一部 | 2 回ずつ |
+| [TC-PRF-004](#tc-prf-004-障害からの復旧時間) | 障害からの復旧時間 | 一部 | 1 回ずつ |
+| [TC-PRF-005](#tc-prf-005-macsec-の有無による通信性能) | MACsec の有無による通信性能 | 一部 | 3 秒を 1 回 |
 
 ### 1.1 手順の読み方
 
@@ -73,14 +73,17 @@
 ```text
  rd-a（端末A）                rd-sw（Switch）                 rd-b（端末B）
   macsec0 198.18.30.11                                        macsec0 198.18.30.12
-  access0 198.18.40.11 ===== lan-a [br0 + nftables] lan-b ===== access0 198.18.40.12
+  access0 198.18.40.11 ===== lan-a                lan-b ===== access0 198.18.40.12
+                      MACsec   |                    |   MACsec
+                      (SAK-A) macsec-a - [br0] - macsec-b (SAK-B)
   02:00:00:00:00:0a                ctl-sw 192.0.2.2             02:00:00:00:00:0b
                                      |
                                    ctl-r 192.0.2.1
                                   rd-r（RADIUS）
 ```
 
-- `access0` は物理 NIC の役、`lan-a`・`lan-b` は Switch のポート A・B の役をする。`br0` は `rd-switch` が、`macsec0` は `rd-supplicant` が作る
+- `access0` は物理 NIC の役、`lan-a`・`lan-b` は Switch のポート A・B の役をする。`br0`・`macsec-a`・`macsec-b` は `rd-switch` が、`macsec0` は `rd-supplicant` が作る
+- MACsec と MKA は、端末 A－Switch、端末 B－Switch の 2 本に分かれる。CAK・CKN・SAK はリンクごとに違い、鍵サーバーはどちらも Switch。`br0` に入るのは復号済みの `macsec-a`・`macsec-b` だけ
 - `198.18.40.x` は平文の確認用、`198.18.30.x` は MACsec 経由の保護通信用
 
 ### 2.2 必要なもの
@@ -102,7 +105,7 @@ for r in radius switch supplicant; do rm -rf /opt/rd-$r; cp -r build/dist/rd-$r 
 chown -R root:root /opt/rd-radius /opt/rd-switch /opt/rd-supplicant
 umask 077
 mkdir -p /etc/rd_lab /var/log/rd_lab/evidence
-scripts/pki.sh init /etc/rd_lab/secrets                      # CA・証明書・CAK などを作る（値は表示されない）
+scripts/pki.sh init /etc/rd_lab/secrets                      # CA・証明書・リンクごとの CAK などを作る（値は表示されない。古い版で作った秘密は使えない）
 tests/netns/mkvariants.sh /etc/rd_lab/secrets /etc/rd_lab/variants   # 試験用の不正な証明書と鍵
 cp /opt/rd-radius/etc/radius.conf.example /etc/rd_lab/radius.conf
 cp /opt/rd-switch/etc/switch.conf.example /etc/rd_lab/switch.conf
@@ -170,21 +173,21 @@ ip netns exec rd-sw ping -c 1 192.0.2.1        # 「1 received」なら Switch �
 ```text
 status: state=sa-ready
   auth: wpa_state=COMPLETED eap_success_event=yes eapol_failed=no method=TLS port=Authorized
-  kay: running principal=yes live_peers=1 key_server=yes tx_sa_on=1 rx_sa_on=1
+  kay: running principal=yes live_peers=1 key_server=no tx_sa_on=1 rx_sa_on=1
   kay policy: protect=on encrypt=on validate=strict replay=on window=0
   macsec_if=macsec0
 ```
 
 3. T6: `$NA ping -c 3 -I macsec0 $B_SEC` と `$NB ping -c 3 -I macsec0 $A_SEC` が `3 received`
 
-60 秒待っても `sa-ready` にならなければ T1 で `4`。3 回までとし、何回目で成功したかを記録する。`key_server=yes` の側が鍵サーバー（予行では常に A）。
+60 秒待っても `sa-ready` にならなければ T1 で `4`。3 回までとし、何回目で成功したかを記録する。鍵サーバーは常に Switch なので、端末は `key_server=no`。`sa-ready` は端末と Switch の間の成立を表し、**相手の端末がいなくてもなる**。両端末の通信には、両方のリンクの成立が要る。
 
 ### 3.3 全ポートを閉じた状態を作る
 
-T1・T2 で `3`（切断）。**先に `0`（終了）を押さない**。`0` は切断を Switch に知らせない（EAPOL-Logoff を送らない）ので、ポートが開いたまま残る。T5 で確かめる。
+T1・T2 で `3`（切断）。**先に `0`（終了）を押さない**。`0` は切断を Switch に知らせない（EAPOL-Logoff を送らない）ので、MKA が失効するまで約 6〜7 秒は転送の許可が残り、認可はその後も残る。T5 で確かめる。
 
 ```bash
-$NS nft list set bridge rd_lab auth_ports      # 「elements」の行がなければ全ポートが閉
+$NS nft list set bridge rd_lab forward_ports      # 「elements」の行がなければ全ポートが閉
 ```
 
 開いたままのときは、その端末で `1`→接続後に `3`、または T3 の `rd-switch` を Ctrl-C で止めて起動し直す。
@@ -229,7 +232,7 @@ sleep 2; kill $(jobs -p); wait                  # 止める（T5 で始めた捕
 | 平文の試験フレーム | `ether proto 0x88b5` |
 | RADIUS | `udp port 1812`（`ctl-sw` で捕捉） |
 
-`lan-a`・`lan-b` の捕捉には、入る方向と出る方向の両方が写る。**`lan-b` で送信元が A のフレーム = Switch が B へ中継したもの**。
+`lan-a`・`lan-b` の捕捉には、入る方向と出る方向の両方が写る。**`lan-b` で送信元が A の MACsec フレーム = Switch が A から受けて復号し、B のリンクの鍵で暗号化し直して送ったもの**（SecTAG の SCI は Switch の `macsec-b`）。復号後は `macsec-a`・`macsec-b` で見る。
 
 ### 3.6 Switch のカウンタ
 
@@ -241,11 +244,13 @@ $NS bash $OBS diff s0          # s0 からの増分
 
 ```text
 port     class        in      out
-a        macsec       10        0      ← ポート A に 10 個入り、ポート A からは 0 個出た
-b        macsec        0        0      ← ポート B から 0 個出た（A→B は遮断された）
+a        macsec       10        -      ← lan-a に 10 個入った
+a        plain        10        -      ← lan-a に入り、入口で捨てた数
+a        data          0        0      ← macsec-a で復号できたもの 0、macsec-a へ転送 0
+b        data          0        0      ← macsec-b へ転送 0（A→B は遮断された）
 ```
 
-A→B を見るときは「a の in」と「b の out」、B→A は「b の in」と「a の out」を見る。`plain` は、EAPOL・MKA・MACsec 以外の全部（タグ付きフレームも含む）。OS が自発的に出すフレームも数えるので、注入した数より 1〜2 多いことがある。
+`eapol`・`mka`・`macsec`・`plain` は物理 NIC の入口の数（out はない）、`data` は復号後の仮想 NIC の数。A→B を見るときは「a の in」と「b の data の out」、B→A は「b の in」と「a の data の out」を見る。`plain` は、EAPOL・MKA・MACsec 以外の全部（タグ付きフレームも含む）。OS が自発的に出すフレームも数えるので、注入した数より 1〜2 多いことがある。
 
 ### 3.7 遮断確認の 1 セット
 
@@ -289,13 +294,13 @@ grep -a -o 'RDLAB-PROBE[a-z-]*' $S-b-in.pcap $S-a-in.pcap | sort | uniq -c      
 | CHARACTERIZED | 合格の線がなく、値や動作を記録した。PASS ではない |
 
 - **遮断の判定**: 入力 ≥1 で出力 0 なら PASS、出力 ≥1 なら FAIL、入力 0 なら INCONCLUSIVE
-- **観測点の証明**: 「出力 0」を根拠にするときは、同じ試験の中で、許可された通信の出力が ≥1 になることも見る（例: 基準状態の MACsec ping で b の macsec out が増える）
+- **観測点の証明**: 「出力 0」を根拠にするときは、同じ試験の中で、許可された通信の出力が ≥1 になることも見る（例: 基準状態の MACsec ping で b の data out が増える）
 - **対照**: 拒否の試験では、正規の条件で通ることも同じ試験の中で確かめる
 - ping が通らないことだけで「Switch が遮断した」としない。カウンタを見る
 
 ### 3.9 変種での拒否確認の 1 セット
 
-[TC-SEC-004](#tc-sec-004-端末証明書の検証)〜[007](#tc-sec-007-tls-版の下限) で使う。不正な資格情報の端末 A が拒否されることを見る共通の操作。`V=` に変種の名前、`ARGS=` に各項目の表の引数を入れる。前もって、T2 で B を接続しておき（対照。ポート B は開いている）、T1 の A は `3`→`0` で終了しておく。
+[TC-SEC-004](#tc-sec-004-端末証明書の検証)〜[007](#tc-sec-007-tls-版の下限) で使う。不正な資格情報の端末 A が拒否されることを見る共通の操作。`V=` に変種の名前、`ARGS=` に各項目の表の引数を入れる。前もって、T2 で B を接続しておき（対照。`macsec-b` の転送は許可されている）、T1 の A は `3`→`0` で終了しておく。
 
 T5:
 
@@ -341,7 +346,7 @@ T1 には 30 秒後に `結果=タイムアウト 理由=30 秒以内に成功�
 ### 3.10 試験後の復旧（共通）
 
 1. T5・T6: `kill $(jobs -p) 2>/dev/null; wait`
-2. 試験用の nft テーブルが残っていないこと: `$NS nft list tables` が `table bridge rd_lab` の 1 行だけ
+2. 試験用の nft テーブルが残っていないこと: `$NS nft list tables` が `table netdev rd_lab` と `table bridge rd_lab` の 2 行だけ
 3. T1・T2 で `3`→`0`。`$NA ip link show type macsec` と `$NB ip link show type macsec` が空
 4. 正規の設定で 3.1 のとおり起動し、3.2 の基準状態に戻ることを確かめる
 5. 続けて別の試験をするときは、3.3 で全ポートを閉じてから始める
@@ -351,9 +356,10 @@ T1 には 30 秒後に `結果=タイムアウト 理由=30 秒以内に成功�
 | 症状 | 原因と対処 |
 | --- | --- |
 | 端末を異常終了させた後、何度接続しても `authenticated-waiting-mka` のまま | `macsec0` の残骸が原因（[9 章](#9-予行で分かったこと)）。端末を `0` で終了し、`$NA ip link del macsec0` の後に起動し直す |
-| ポートが開いたまま残る | `0` や Ctrl-C で終わらせた。3.3 を行う |
+| 端末を終えたのに、数秒間 `forward_ports` に残る | `0` や Ctrl-C で終わらせた。MKA の失効（約 6〜7 秒）で消える。認可も消すには 3.3 を行う |
+| `rd-switch` が `ports A and B must use different CAK and CKN` で終わる | 両ポートの鍵が同じ。2.3 の `pki.sh` で作り直す |
 | 認証がタイムアウトする | T4 が `Ready to process requests` か、`$NS ping -c 1 192.0.2.1` が通るか。RADIUS を戻した直後の 1 回目は失敗することがある。もう一度 `1` |
-| Switch を起動し直した後、通信が戻らない | 端末は自動で再認証しない。両端で `4` |
+| Switch を起動し直した後、通信が戻らない | 端末の操作なしで、約 3〜6 秒で戻る。60 秒待っても戻らなければ両端で `4` |
 | `connect: already started` | もう接続している。`2` で状態を見る |
 
 ### 3.12 実機で行うときの読み替え
@@ -366,7 +372,7 @@ T1 には 30 秒後に `結果=タイムアウト 理由=30 秒以内に成功�
 | `access0`、`lan-a`・`lan-b`、`ctl-sw`・`ctl-r` | `ip -br link` で調べた物理 NIC の名前。各 `.conf` も直す |
 | `ip link set … down` | ケーブルを抜く |
 | `$A_MAC`・`$B_MAC` | `cat /sys/class/net/<NIC>/address` の値 |
-| `/etc/rd_lab/secrets` | 役割ごとの分だけを各機体に置く（A に `a/`、B に `b/`、RADIUS に `radius/`、Switch に `switch/`） |
+| `/etc/rd_lab/secrets` | 役割ごとの分だけを各機体に置く（A に `a/`、B に `b/`、RADIUS に `radius/`、Switch に `switch/`。Switch の `switch/a`・`switch/b` は、各端末との組の CAK・CKN） |
 | 時刻の比較 | 全機体で `chronyc tracking` を記録し、ずれを見込む |
 
 ### 3.13 障害観測の 1 セット
@@ -391,7 +397,8 @@ python3 $T/state_watch.py $D --csv $X-watch.csv --counters $X-counters.csv | tee
 | `A process`・`A state` | `/proc`、端末のログの `state:` | プロセスの生死（`T` は停止中）、端末が自分をどう見ているか |
 | `A macsec0`・`A sa`・`A tx_an` | `ip macsec show` | MACsec IF と送受信 SA・AN。プロセスが死んでもカーネルに残ることがある |
 | `switch link_a`・`link_b`・`link_radius` | Switch の IF | Switch 側から見たリンク |
-| `switch auth_ports` | nft の集合（認可リース） | ポートの許可。**端末の状態とは独立** |
+| `switch forward_ports` | nft の集合（リース） | 転送の許可。認可・MKA・SA・リンクがそろったときだけ入る |
+| `switch sa_a`・`sa_b`・`tx_an_a`・`tx_an_b` | `ip macsec show macsec-a`・`macsec-b` | Switch 側の送受信 SA と AN |
 | `radius decisions` | `decisions.log` の行数 | RADIUS が判定をしたか |
 
 **2. 障害を起こして、解く**〔T6〕時刻を必ず残す。各項目の表のコマンドの前後に入れる
@@ -404,6 +411,18 @@ mark() { echo "$(date +%s.%3N) $1" | tee -a $X-marks.txt; }
 
 起こすのは、T5 で観測を始めて 3 秒以上たってから。
 
+フレームだけを落とす障害は、次の関数で起こす。MKA と MACsec は Switch で終端して転送されないので、ブリッジではなく**物理 NIC の入口（端末→Switch）と出口（Switch→端末）**で落とす。
+
+```bash
+MKA='ether type 0x888e @ll,120,8 5'; NONE='ether type 0x9999'      # NONE は何にも一致しない
+fault() {  # fault 端末→Switch の条件 Switch→端末の条件 [NIC。既定 lan-a]
+  $NS nft "table netdev rdlab_fault {
+    chain i { type filter hook ingress device \"${3:-lan-a}\" priority -510; policy accept; $1 counter drop; }
+    chain o { type filter hook egress device \"${3:-lan-a}\" priority 0; policy accept; $2 counter drop; }; }"
+}
+unfault() { $NS nft list table netdev rdlab_fault | grep counter | tee $X-counter.txt; $NS nft delete table netdev rdlab_fault; }
+```
+
 **3. 終わったら計算する**〔T5〕
 
 ```bash
@@ -414,26 +433,26 @@ python3 $T/mka_pcap.py $X-lan-b.pcap --src $B_MAC > $X-mka-b.txt         # B が
 tail -qn 3 $X-mka-a.txt $X-mka-b.txt
 for p in lan-a lan-b; do echo "== $p"; python3 $MF tci $X-$p.pcap RDLAB; done | tee $X-tci.txt      # E=1 C=1 だけであること
 { tcpdump -n -e -r $X-lan-b.pcap "ether src $A_MAC and not ether proto 0x88e5 and not ether proto 0x888e"
-  tcpdump -n -e -r $X-lan-a.pcap "ether src $B_MAC and not ether proto 0x88e5 and not ether proto 0x888e"; } 2>/dev/null | tee $X-plain-relay.txt | wc -l   # 中継された平文。0
+  tcpdump -n -e -r $X-lan-a.pcap "ether src $B_MAC and not ether proto 0x88e5 and not ether proto 0x888e"; } 2>/dev/null | tee $X-plain-relay.txt | wc -l   # 平文のまま出たもの。0
 ```
 
-出力の読み方（TC-REL-005 の K5 の予行。A→B の MKPDU だけを落とした。一部）:
+出力の読み方（TC-REL-005 の K5 の予行。端末 A→Switch の MKPDU だけを落とした。一部）:
 
 ```text
-04:34:37.455 B      state: sa-ready -> authenticated-waiting-mka            ← 受け取れない B が先に気付く
-04:34:37.455 B      sa: RX0:on:a305b2aa..01000000 TX0:on:a305b2aa..01000000 -> なし
-04:34:42.863 A      state: sa-ready -> authenticated-waiting-mka            ← 送れている A は約 5 秒遅れる
-（switch auth_ports と link の行は出ない）                                    ← Switch は気付かず、ポートは開いたまま
-04:34:54.680 B      sa: なし -> RX1:on:a305b2aa..02000000 TX1:on:a305b2aa..02000000   ← 解除の後、新しい AN で復活
+06:28:36.659 switch forward_ports: macsec-a macsec-b -> macsec-b            ← 受け取れない Switch が先に気付き、転送を止める
+06:28:42.070 A      state: sa-ready -> authenticated-waiting-mka            ← 送れている A は約 5 秒遅れる
+（B の行は出ない）                                                            ← B のリンクは影響を受けない
+06:28:52.695 A      state: authenticated-waiting-mka -> sa-ready             ← 解除の後、再認証なしで復帰
+06:28:52.695 switch forward_ports: macsec-b -> macsec-a macsec-b
 ```
 
 ```text
-  発生→A_state離脱: 10.6
-  発生→B_state離脱: 5.2
-  発生→ポートA閉: 変化なし
+  発生→A_state離脱: 10.9
+  発生→B_state離脱: 変化なし
+  発生→転送A停止: 5.5
   解除→RADIUS判定: 変化なし          ← 再認証は起きていない
-  解除→A_sa-ready: 2.6
-  解除→ab最初の応答: 2.3
+  解除→A_sa-ready: 1.5
+  解除→ab最初の応答: 1.4
 ```
 
 `fault_times.py` の「発生→」は検知と遮断、「解除→」は復旧の時間。**`変化なし` は、失敗ではなく「その機器は気付かなかった」という結果**である。分解能は 0.2 秒（ping は 0.1 秒）。
@@ -441,14 +460,14 @@ for p in lan-a lan-b; do echo "== $p"; python3 $MF tci $X-$p.pcap RDLAB; done | 
 **4. 後始末**〔T6〕次の条件の前に必ず行う
 
 ```bash
-$NS nft list tables; $NR nft list tables                        # bridge rd_lab だけ。rdlab_fault が残っていたら nft delete table
+$NS nft list tables; $NR nft list tables                        # netdev rd_lab と bridge rd_lab だけ。rdlab_fault が残っていたら nft delete table
 $NR tc qdisc show dev ctl-r | grep netem; $NS ip -br link       # netem がないこと。lan-a・lan-b・br0・ctl-sw が UP
 ps -eo stat,args | grep '[r]d-' | grep '^T'                     # 止まったままのプロセスがないこと
 ```
 
 3.2 の P2 に戻ったことを確かめ、30 秒以上あけてから次の条件に進む。
 
-**観測できないとき**: フレームが pcap にない場合は、まず「送っていない」のか「捕捉の誤り」かを分ける。(1) `$NS bash $OBS show` の該当する種別の `in` が増えていれば、フレームは来ている（捕捉の誤り。フィルタと IF を見直す）。(2) `in` も増えないなら、端末の OSS ログとプロセスの状態を見る（送っていない）。(3) lan-a にあって lan-b になければ、Switch で止まっている。
+**観測できないとき**: フレームが pcap にない場合は、まず「送っていない」のか「捕捉の誤り」かを分ける。(1) `$NS bash $OBS show` の該当する種別の `in` が増えていれば、フレームは来ている（捕捉の誤り。フィルタと IF を見直す）。(2) `in` も増えないなら、端末の OSS ログとプロセスの状態を見る（送っていない）。(3) lan-a にあって macsec-a になければ、Switch の入口かカーネルの検証で捨てられている（`plain` の数と `ip -s macsec show macsec-a`）。macsec-a にあって lan-b になければ、転送の条件で止まっている。
 
 ### 3.14 近隣エントリを固定する
 
@@ -483,36 +502,36 @@ sleep 1; $NS sh $T/auth-watch.sh 80 0.1 | tee $S-ports.txt
 ```
 
 **操作 2**〔T2・T1〕すぐに接続する。確認する機能: EAP-TLS、認可、MKA
-- (a): T2 で `1`。`authenticated-waiting-mka` が出たら T1 で `1`。(b): T1 で `1`、1 秒以内に T2 で `1`
+- (a): T2 で `1`。`sa-ready` が出たら T1 で `1`。(b): T1 で `1`、1 秒以内に T2 で `1`
 - 見るところ: T1・T2 の `段階=EAP-TLS … 結果=成功` → `段階=MKA … 結果=開始` → `state: authenticated-waiting-mka -> sa-ready` の順
-- 期待: 後の操作から 60 秒以内に両端 `sa-ready`。`1`・`2` の表示は端末のログに残る
+- 期待: それぞれの操作から 60 秒以内に `sa-ready`（相手の端末を待たない）。`1`・`2` の表示は端末のログに残る
 
 **操作 3**〔T5・T6〕SA と双方向の通信を見る。確認する機能: 送受信 SA、MACsec 通信
 
 ```bash
-$NA ip macsec show | tee $S-a-macsec.txt;  $NB ip macsec show | tee $S-b-macsec.txt     # T5
+$NA ip macsec show | tee $S-a-macsec.txt;  $NB ip macsec show | tee $S-b-macsec.txt; $NS ip macsec show | tee $S-sw-macsec.txt     # T5
 $NS bash $OBS snap $S.snap                                                               # T5
 $NA ping -c 5 -I macsec0 $B_SEC | tee $S-ping-ab.txt;  $NB ping -c 5 -I macsec0 $A_SEC | tee $S-ping-ba.txt   # T6
 $NS bash $OBS diff $S.snap | tee $S-diff.txt;  tail -4 /run/rd_lab/radius/decisions.log | tee $S-decisions.txt # T5
 ```
 
-- 見るところ: `TXSC` と `RXSC` の `state on` と `key`。期待: A の TX と B の RX の `key`（KI）が同じ。ping は `5 received`。`b macsec` の out ≥1
+- 見るところ: `TXSC` と `RXSC` の `state on` と `key`。期待: A と `macsec-a`、B と `macsec-b` の `key`（KI）がそれぞれ同じで、**2 本のリンクの間では違う**。ping は `5 received`。`b data` の out ≥1
 
 **操作 4**〔T5〕捕捉を止めて、MKPDU の中身を読む。確認する機能: Live Peer の成立、SAK の配布
 
 ```bash
 sleep 2; kill $(jobs -p); wait
-python3 $T/mka_pcap.py $S-lan-b.pcap | tee $S-mka.txt | head -20
+python3 $T/mka_pcap.py $S-lan-a.pcap | tee $S-mka.txt | head -20       # lan-b も同じように見る
 tshark -r $S-lan-a.pcap -Y 'eapol && eapol.type != 5' -T fields -e frame.time_relative -e eth.src -e eapol.type -e eap.code -e eap.type 2>/dev/null | tee $S-eapol.txt
 ```
 
 - 見るところ: `Pot=` が `Live=` に変わる行、`KS=1` の送信元、`DistSAK[AN…/KN…]` の 1 行、その後の `SAKUse[L:… tx1rx1]`
-- 期待: 初めは両方が KS=1。互いを認識すると片方が KS=0 になり、配布の行が KS=1 の側から出て、両端の SAK Use が同じ AN・KN の `tx1rx1` になる
+- 期待: 初めは両方が KS=1。互いを認識すると端末（prio=255）が KS=0 になり、配布の行が Switch（prio=16）から出て、両方の SAK Use が同じ AN・KN の `tx1rx1` になる。相手の端末の MKPDU は出ない
 
 ```text
-05:45:06.668 02:00:00:00:00:0b 間隔=2.000 MN=7 MI=0dc39ad8 KS=1 … Pot=1[b66d04ad/1]                  ← A を見つけた
-05:45:08.402 02:00:00:00:00:0a 間隔=2.001 MN=2 MI=b66d04ad KS=1 … Live=1[0dc39ad8/7] DistSAK[AN0/KN1 長さ28]   ← A が配布
-05:45:08.405 02:00:00:00:00:0b 間隔=0.001 MN=9 MI=0dc39ad8 KS=0 … Live=1[b66d04ad/2] SAKUse[L:AN0/KN1 tx1rx1 …]  ← B が使い始めた
+06:27:38.356 fa:18:ae:8d:28:06 間隔=- MN=1 MI=c7d90fba KS=1 prio=16 … Pot=1[92f9dcda/1]                 ← Switch が端末を見つけた
+06:27:40.358 fa:18:ae:8d:28:06 間隔=2.001 MN=2 MI=c7d90fba KS=1 prio=16 … Live=1[92f9dcda/2] DistSAK[AN0/KN1 長さ28]   ← Switch が配布
+06:27:40.358 02:00:00:00:00:0a 間隔=0.000 MN=4 MI=92f9dcda KS=0 prio=255 … Live=1[c7d90fba/2] SAKUse[L:AN0/KN1 tx1rx1 …]  ← A が使い始めた
 ```
 
 (b) は、両端で `3` を押して P0 に戻してから、`S=b` で操作 1〜4 を行う。
@@ -534,7 +553,7 @@ $NS tcpdump -U -n -i lan-a -w a-eapol.pcap 'ether proto 0x888e and ether[15] != 
 $NS sh $T/auth-watch.sh 25 0.1 | tee a-only.txt          # すぐ T1 で 1。15 秒後に T1 で 2
 ```
 
-- 見るところ: 最後の行「一度でも開いたポート」。期待: `lan-a` だけ。T1 は `state=authenticated-waiting-mka`（B を待たない）
+- 見るところ: 最後の行「一度でも転送を許した仮想 NIC」。期待: `macsec-a` だけ。T1 は `state=sa-ready`（B を待たない）
 
 **操作 2**〔T1 → T5、T2〕A を切断し、B だけを接続する
 
@@ -544,7 +563,7 @@ $NS tcpdump -U -n -i lan-b -w b-eapol.pcap 'ether proto 0x888e and ether[15] != 
 $NS sh $T/auth-watch.sh 25 0.1 | tee b-only.txt          # すぐ T2 で 1。15 秒後に T2 で 2
 ```
 
-- 期待: `lan-b` だけ
+- 期待: `macsec-b` だけ
 
 **操作 3**〔T5〕閉じたポートでも認証のやり取りが通ったことを見る。確認する機能: 未認可ポートの EAPOL の受け付け
 
@@ -572,7 +591,7 @@ $NS tcpdump -U -n -i lan-a -w a.pcap 'ether proto 0x888e' &
 $NS sh $T/auth-watch.sh 15 0.1 | tee a-ports.txt          # すぐ T1 で 3、続けて 2
 ```
 
-- 見るところ: `[lan-a lan-b]` → `[lan-b]` の時刻。T1 の `state=disconnected`・`auth: stopped`・`kay: stopped`・`macsec_if=none`
+- 見るところ: `[macsec-a macsec-b]` → `[macsec-b]` の時刻。T2 の `2` は `sa-ready` のまま。T1 の `state=disconnected`・`auth: stopped`・`kay: stopped`・`macsec_if=none`
 
 **操作 2**〔T5〕カーネルと回線で裏付ける
 
@@ -581,7 +600,7 @@ $NS sh $T/auth-watch.sh 15 0.1 | tee a-ports.txt          # すぐ T1 で 3、�
 sleep 2; kill $(jobs -p); wait;  tcpdump -n -e -r a.pcap 'ether[15] = 2' | tee logoff.txt
 ```
 
-- 期待: `logoff.txt` に `EAPOL logoff` が 1 行。T3 に `結果=EAPOL-Logoff受信` と `結果=解除（閉） 理由=契機=端末からの EAPOL-Logoff`
+- 期待: `logoff.txt` に `EAPOL logoff` が 1 行。T3 に `結果=EAPOL-Logoff受信` と `段階=ポート認可 … 結果=解除 理由=契機=端末からの EAPOL-Logoff`
 
 **操作 3**〔T1・T2・T6〕戻す。確認する機能: 再認証、MKA の再確立
 - (a) T1 で `1` → 3.2 の 2・3。(b) T2 で `4` → 3.2 の 2・3。何回目で成功したかを `retry.txt` に書く
@@ -590,60 +609,56 @@ sleep 2; kill $(jobs -p); wait;  tcpdump -n -e -r a.pcap 'ether[15] = 2' | tee l
 
 ### TC-FUN-004 接続中の SAK 更新
 
-開始状態: **P2**。T1 の `2` で `key_server=yes` の側を確かめる（以下は A。B なら `$NA` と `$NB` を入れ替える）。`I=TC-FUN-004`。準備〔T6〕: 3.14 の近隣エントリ。
+開始状態: **P2**。`I=TC-FUN-004`。SAK はリンクごとに独立なので、更新するリンクと、**変わらないはずのもう一方のリンク**の両方を見る。準備〔T6〕: 3.14 の近隣エントリ。
 
-| 観測点 | フィルタ・道具 | 捕捉する時間 | ファイル |
-| --- | --- | --- | --- |
-| lan-a | `ether proto 0x888e or ether proto 0x88e5` | 操作 1〜3（約 45 秒） | `u1-lan-a.pcap` |
-| 両端の macsec0 | `sa_watch.py`（0.05 秒ごと） | 40 秒 | `u1-a-sa.txt`・`.csv`、`u1-b-sa.*` |
+| 条件 | PN を進める所 | 期待 |
+| --- | --- | --- |
+| U0 | Switch の `macsec-a`、閾値の手前（3221225216） | 更新しない。ping は流さない |
+| U1 | Switch の `macsec-a`、閾値の先（3221225728） | A のリンクだけ更新 |
+| U2 | 端末 B の `macsec0`、閾値の先 | B のリンクだけ更新。配るのは Switch |
 
 U0 → U1 → U2 の順に、間を 15 秒以上あけて行う。
 
 **操作 1**〔T5・rd-sw〕捕捉を始め、認証がやり直されないことの基準を残す
 
 ```bash
-U=u1      # u0、u1、u2
-{ wc -l < /run/rd_lab/radius/decisions.log; $NA cat /sys/class/net/macsec0/ifindex; $NB cat /sys/class/net/macsec0/ifindex; } | tee $U-before.txt
-$NS tcpdump -U -n -i lan-a -w $U-lan-a.pcap 'ether proto 0x888e or ether proto 0x88e5' &
+U=u1; L=a      # u0・u1 は L=a、u2 は L=b（T5 と T6 の両方で入れる）
+wc -l < /run/rd_lab/radius/decisions.log | tee $U-before.txt
+$NS tcpdump -U -n -i lan-$L -w $U-lan.pcap 'ether proto 0x888e or ether proto 0x88e5' &
 ```
 
-**操作 2**〔T6・rd-a と rd-b〕監視と連続 ping を始め、8 秒後に契機を起こす。確認する機能: PN の閾値による SAK の更新
+**操作 2**〔T6〕両方のリンクの SA の監視と連続 ping を始め、8 秒後に契機を起こす。確認する機能: PN の閾値による SAK の更新
 
 ```bash
-U=u1; PN=3221225728; SIDE="$NA"        # U0: PN=3221225216。U2: SIDE="$NB"
-$NA python3 $T/sa_watch.py macsec0 40 --csv $U-a-sa.csv > $U-a-sa.txt &
-$NB python3 $T/sa_watch.py macsec0 40 --csv $U-b-sa.csv > $U-b-sa.txt &
+PN=3221225728; SIDE="$NS"; IFN=macsec-a        # U0: PN=3221225216。U2: SIDE="$NB"; IFN=macsec0
+for l in a b; do $NS python3 $T/sa_watch.py macsec-$l 40 --csv $U-sw-$l.csv > $U-sw-$l.txt & done
 $NA ping -D -n -i 0.05 -w 36 -I macsec0 $B_SEC > $U-ping-ab.txt &       # U0 では、この 2 行の ping を行わない
 $NB ping -D -n -i 0.05 -w 36 -I macsec0 $A_SEC > $U-ping-ba.txt &
 sleep 8
-AN=$($SIDE ip macsec show macsec0 | sed -n 's/.*TXSC.* on SA //p' | tr -d ' ')
+AN=$($SIDE ip macsec show $IFN | sed -n 's/.*TXSC.* on SA //p' | tr -d ' ')
 date -u +%T.%3N | tee $U-trigger.txt
-$SIDE ip macsec set macsec0 tx sa $AN pn $PN on       # 送信の番号だけを進める。鍵には触らない
-wait;  cat $U-a-sa.txt $U-b-sa.txt
+$SIDE ip macsec set $IFN tx sa $AN pn $PN on       # 送信の番号だけを進める。鍵には触らない
+wait;  cat $U-sw-a.txt $U-sw-b.txt
 ```
 
-- 閾値は 0xC0000000（3221225472）。普通に送ると約 32 億フレームかかるので、番号を進めて早く起こす。U0 で ping を流すと 256 個で閾値に届くので、流さない
-- 見るところ: `送信AN=`、`KI=`、「SA の併存」の秒数
-
-```text
-10:20:37.825 送信AN=1 RX0(…) RX1(on PN=2 KI=53c47715..02000000) TX0(on PN=3221225835 …) TX1(on PN=3 KI=53c47715..02000000)
-TX SA の併存: 10:20:37.825 〜 10:20:40.760（2.93 秒）
-```
+- 閾値は 0xC0000000（3221225472）。普通に送ると約 32 億フレームかかるので、番号を進めて早く起こす
+- 見るところ: 対象のリンクは `送信AN=` と `KI=` が変わり、「SA の併存」が出る。**もう一方のリンクは `KI=` が変わらない**
 
 **操作 3**〔T5〕止めて、配布・AN・認証の有無を見る。確認する機能: SAK の配布、旧 SA の退役
 
 ```bash
 sleep 2; kill $(jobs -p); wait
-python3 $T/mka_pcap.py $U-lan-a.pcap | grep -E 'DistSAK|集計' | tee $U-mka.txt
-for m in $A_MAC $B_MAC; do python3 $MF an $U-lan-a.pcap $m; done | tee $U-an.txt
+python3 $T/mka_pcap.py $U-lan.pcap | grep -E 'DistSAK|集計' | tee $U-mka.txt
+for m in $A_MAC $B_MAC; do python3 $MF an $U-lan.pcap $m; done | tee $U-an.txt
 for d in ab ba; do python3 $MF pingstat $U-ping-$d.txt; done | tee $U-pingstat.txt
-{ wc -l < /run/rd_lab/radius/decisions.log; $NA cat /sys/class/net/macsec0/ifindex; $NB cat /sys/class/net/macsec0/ifindex; } | diff $U-before.txt - && echo 認証と IF は変わらず
-grep -h exhaustion $(ls -t /var/log/rd_lab/supplicant-A-wpa-*.log | head -1) | tail -3 | tee $U-oss.txt
+wc -l < /run/rd_lab/radius/decisions.log | diff $U-before.txt - && echo 認証は変わらず
+grep -h exhaustion $(ls -t /var/log/rd_lab/switch-*.log /var/log/rd_lab/supplicant-*-wpa-*.log | head -3) | tail -3 | tee $U-oss.txt
 ```
 
-- 期待（U1・U2）: `DistSAK` が新しい AN で出る。`an` の集計が 2 つの AN に分かれる。`exhaustion` が出る。U0 はどれも出ない（ping を流していないので、`pingstat` の行は行わない）
+- 期待（U1・U2）: `DistSAK` が Switch の MAC から、新しい AN で出る。`an` の集計が 2 つの AN に分かれる。U0 は出ない
+- 予行: 契機から切り替えまで 4.6 秒（U1）・5.2〜5.3 秒（U2）、旧 SA の退役まで 3.0 秒。もう一方のリンクは不変
 
-**判定**: (1) `*-oss.txt`、(2)(3)(4) `*-sa.txt`、(5) 操作 3 の `変わらず`。ping の欠落は [9.1](#91-通信の欠落を数えるとき) に従って読む。
+**判定**: (1) `*-mka.txt`、(2)(3)(4) `*-sw-*.txt`、(5) 操作 3 の `認証は変わらず`、(6) もう一方のリンクの `KI=` が不変。ping の欠落は [9.1](#91-通信の欠落を数えるとき) に従って読む。
 **復旧**: U0 だけで終えるときは T1 で `4`。近隣エントリを消す（3.14）。
 
 ### TC-FUN-005 端末の状態遷移の網羅
@@ -656,8 +671,8 @@ grep -h exhaustion $(ls -t /var/log/rd_lab/supplicant-A-wpa-*.log | head -1) | t
 | --- | --- |
 | `disconnected` | T1 で `3` |
 | `authenticating` | T4 で RADIUS を Ctrl-C してから T1 で `1`（30 秒この状態が続く） |
-| `authenticated-waiting-mka` | T2 で B を `3` にしておき、T1 で `1` |
-| `sa-ready` | B を接続しておき、T1 で `1` |
+| `authenticated-waiting-mka` | 認証は通し、MKA だけ止める。T6 で 3.13 の `fault` を `MKA` で入れてから T1 で `1` |
+| `sa-ready` | T1 で `1`（B の状態には依存しない） |
 
 **操作 2**〔T1〕セルの操作をして、`2` を押す。確認する機能: 状態遷移
 
@@ -665,8 +680,8 @@ grep -h exhaustion $(ls -t /var/log/rd_lab/supplicant-A-wpa-*.log | head -1) | t
 | --- | --- | --- | --- | --- | --- |
 | `disconnected` | → `authenticating` | 定めなし | → `authenticating` | 終了 | — |
 | `authenticating` | 定めなし | → `disconnected` | 定めなし | 終了 | RADIUS あり → `authenticated-waiting-mka`。なしで 30 秒 → `disconnected` |
-| `authenticated-waiting-mka` | 定めなし | → `disconnected` | → `authenticating` | 終了 | B を接続 → `sa-ready` |
-| `sa-ready` | 定めなし | → `disconnected` | → `authenticating` | 終了 | T2 で B を `3`、5〜8 秒後 → `authenticated-waiting-mka` |
+| `authenticated-waiting-mka` | 定めなし | → `disconnected` | → `authenticating` | 終了 | MKA の遮断を解く → `sa-ready` |
+| `sa-ready` | 定めなし | → `disconnected` | → `authenticating` | 終了 | MKA を遮断、6〜7 秒後 → `authenticated-waiting-mka`。T2 で B を `3` にしても `sa-ready` のまま |
 
 **操作 3**〔T5・rd-a〕セルごとに、カーネルの状態を表示と比べる
 
@@ -691,7 +706,7 @@ grep -c 'disconnected -> sa-ready' transitions.txt         # 0 であること
 ```
 
 **判定**: (1)(2) `transitions.txt`、(3) `タイムアウト` の後に `段階=MKA … 開始` がないこと（A のログ）、(4) `cell-*.txt`、(5) T1 で `echo $?`。
-**復旧**: RADIUS を起動する。`0` や SIGTERM の後はポート A が開いたままなので 3.3。
+**復旧**: RADIUS を起動する。`0` や SIGTERM の後はポート A の認可が残るので 3.3。`rdlab_fault` を消す（3.13）。
 
 ## 5. セキュリティ（TC-SEC）
 
@@ -704,16 +719,16 @@ grep -c 'disconnected -> sa-ready' transitions.txt         # 0 であること
 | A・B の access0（受信だけ） | なし（全フレーム） | 各状態の注入の間（約 20 秒） | `<状態>-a-in.pcap`、`<状態>-b-in.pcap` |
 | Switch のカウンタ | 3.6 | 注入の前後 | `<状態>-diff.txt` |
 
-**操作 1**〔T1・T2〕状態を作る。**操作 2**〔T5〕開いているポートを残す。**操作 3**〔T5・T6〕3.7 を行う。確認する機能: 両ポート認可を条件にした転送
+**操作 1**〔T1・T2〕状態を作る。**操作 2**〔T5〕開いているポートを残す。**操作 3**〔T5・T6〕3.7 を行う。確認する機能: 物理 NIC の入口の規則と、転送の条件
 
-| 順 | 状態の作り方 | `S=` | `auth_ports` の期待 |
+| 順 | 状態の作り方 | `S=` | `forward_ports` の期待 |
 | --- | --- | --- | --- |
 | 1 | 何もしない | `both-closed` | 要素なし |
-| 2 | T1 で `1`（`authenticated-waiting-mka` を待つ） | `a-open` | lan-a だけ |
-| 3 | T1 で `3`、T2 で `1` | `b-open` | lan-b だけ |
+| 2 | T1 で `1`（`sa-ready` を待つ） | `a-open` | macsec-a だけ |
+| 3 | T1 で `3`、T2 で `1` | `b-open` | macsec-b だけ |
 
 ```bash
-$NS nft list set bridge rd_lab auth_ports | tee $S-ports.txt          # T5。S を入れた後、注入の前に
+$NS nft list set bridge rd_lab forward_ports | tee $S-ports.txt          # T5。S を入れた後、注入の前に
 ```
 
 **操作 4**〔T1、T5、T6〕対照。T1 で `1`、両端 `sa-ready` の後に行う。観測点が、許可された転送を数えられることを示す
@@ -725,16 +740,17 @@ $NS bash $OBS snap ok.snap; $NA ping -c 3 -I macsec0 $B_SEC; $NS bash $OBS diff 
 **操作 5**〔T5〕18 通りをまとめる
 
 ```bash
-for S in both-closed a-open b-open; do echo "== $S"; grep -E '^[ab] +(mka|macsec|plain)' $S-diff.txt; done | tee summary.txt
+for S in both-closed a-open b-open; do echo "== $S"; grep -E '^[ab] +(mka|macsec|plain|data)' $S-diff.txt; done | tee summary.txt
 ```
 
-- 見るところ: A→B は「a の in」と「b の out」、B→A は「b の in」と「a の out」。期待: in ≥1、out 0
+- 見るところ: A→B は「a の in」と「b data の out」、B→A は「b の in」と「a data の out」。期待: 物理 NIC の in ≥1、data の out 0
 
 ```text
 == a-open
-a        mka          12        0        ← 認可済みの A が自分で出した MKPDU も in に入る
-a        macsec       10        0
-b        macsec       10        0
+a        mka          12        -        ← 認可済みの A が自分で出した MKPDU も in に入る
+a        macsec       10        -        ← 注入した偽のフレーム。カーネルの検証で捨てる
+a        data          0        0
+b        data          0        0
 ```
 
 **判定**: (1) `*-ports.txt`、(2) `summary.txt`、(3) 3.7 の `grep`、(4) 3.7 の ping、(5) `ok-diff.txt`。 **復旧**: 両端で `3`。
@@ -770,7 +786,7 @@ $NS bash $OBS diff s0 | tee diff.txt; sleep 2; kill $(jobs -p); wait
 grep -c -a RDLAB-PROBE b-in.pcap a-in.pcap | tee marker.txt
 ```
 
-- 見るところ: `plain` は in だけ増え out 0、`macsec` は out も増える。`marker.txt` は両方 0
+- 見るところ: `plain` は in（入口で捨てた数）だけ増える。`data` の in と out は、対照の MACsec ping の分だけ増える。`marker.txt` は両方 0
 
 **判定**: (1)(4) `diff.txt`、(2) `marker.txt`、(3) 平文の ping が `0 received`。 **復旧**: 状態は変わらない。
 
@@ -790,13 +806,13 @@ for p in lan-a lan-b; do $NS tcpdump -U -n -i $p -w $p.pcap & done
 $NS sh $T/auth-watch.sh 10 0.1 | tee ports.txt            # すぐ T1 で 3
 ```
 
-**操作 2**〔T5〕注入しない 3 秒の窓を見る。確認する機能: B の正規の送信も、閉じたポートへ出ないこと
+**操作 2**〔T5〕注入しない 3 秒の窓を見る。確認する機能: A への転送が止まり、B のリンクは生きていること
 
 ```bash
 $NS bash $OBS snap s0; sleep 3; $NS bash $OBS diff s0 | tee window-diff.txt
 ```
 
-- 期待: `b mka` の in が 1〜2 増え、`a mka` の out は 0
+- 期待: `b mka` の in が 1〜2 増え、`a data` の out は 0
 
 **操作 3**〔T5・T6〕3.7 の 1 セットを `S=after-disc` で行う。確認する機能: 全種別の遮断
 
@@ -850,10 +866,10 @@ for v in c1 c2 c7; do echo "== $v"; openssl x509 -noout -subject -dates -in $CON
 
 ```bash
 $NA /opt/rd-supplicant/bin/rd-supplicant $CONF/terminal-a.conf bundle=$CONF/secrets/b identity=B        # T1。1 を押し、10 秒後に 2
-{ $NS nft list set bridge rd_lab auth_ports; tail -2 /run/rd_lab/radius/decisions.log; } | tee c10.txt    # T5
+{ $NS nft list set bridge rd_lab forward_ports; tail -2 /run/rd_lab/radius/decisions.log; } | tee c10.txt    # T5
 ```
 
-- 予想: `accept user=B nas=lan-a`。ポートと端末の組を見ていない、という設計の限界
+- 予行: `accept user=B nas=lan-a` で認証は通る（ポートと端末の組を見ていない、という設計の限界）。ただし CAK がリンクごとに違うので MKA は成立せず、`forward_ports` は空のまま
 
 **判定**: C3・C6 は `*-decisions.txt`・`*-ports.txt`・`*-diff.txt`。C10 は CHARACTERIZED。 **復旧**: T1 で `3` → `0`。A・B を正規の設定で起動し直す。
 
@@ -923,12 +939,12 @@ tshark -r $V-a.pcap -Y tls -T fields -e eth.src -e tls.handshake.type -e tls.han
 
 | 観測点 | フィルタ | 捕捉する時間 | ファイル |
 | --- | --- | --- | --- |
-| lan-a | `ether proto 0x888e and ether[15] = 5` | 操作 2 の 60 秒 | `k1-mka.pcap` |
+| lan-b | `ether proto 0x888e and ether[15] = 5` | 操作 2 の 60 秒 | `k1-mka.pcap` |
 
 **操作 1**〔T5〕鍵が意図どおり違うことを、値を出さずに見る
 
 ```bash
-for k in k1 k2; do for f in mka.cak mka.ckn; do cmp -s $CONF/secrets/a/$f $CONF/variants/$k/$f && echo "$k $f 一致" || echo "$k $f 不一致"; done; done | tee keys.txt
+for k in k1 k2; do for f in mka.cak mka.ckn; do cmp -s $CONF/secrets/switch/b/$f $CONF/variants/$k/$f && echo "$k $f 一致" || echo "$k $f 不一致"; done; done | tee keys.txt
 ```
 
 - 期待: k1 は `mka.cak` だけ、k2 は `mka.ckn` だけが不一致
@@ -937,26 +953,26 @@ for k in k1 k2; do for f in mka.cak mka.ckn; do cmp -s $CONF/secrets/a/$f $CONF/
 
 ```bash
 $NB /opt/rd-supplicant/bin/rd-supplicant $CONF/terminal-b.conf bundle=$CONF/variants/k1      # T2。1 を押す。次の回は k2
-K=k1; $NS tcpdump -U -n -i lan-a -w $K-mka.pcap 'ether proto 0x888e and ether[15] = 5' &      # T5（B が authenticated-waiting-mka になったら）
+K=k1; $NS tcpdump -U -n -i lan-b -w $K-mka.pcap 'ether proto 0x888e and ether[15] = 5' &      # T5（B が authenticated-waiting-mka になったら）
 $NS bash $OBS snap $K.snap; sleep 60; $NS bash $OBS diff $K.snap | tee $K-diff.txt            # T5
 sleep 2; kill $(jobs -p); wait; python3 $T/mka_pcap.py $K-mka.pcap | tail -5 | tee $K-mka.txt   # T5
 ```
 
-- 見るところ: `mka` の in と out が a・b とも増える（中継されている）。`mka.txt` に `Live=` が出ず、`DistSAK` もない
+- 見るところ: `mka.txt` に端末 B と Switch の MKPDU が両方あるのに、`Live=` も `DistSAK` も出ない。`forward_ports` は `macsec-a` だけで、`switch_*.log` に `port lan-b authorized` がある（**認可済みでも転送しない**）
 
 **操作 3**〔T1・T2・T6〕`2` を押し、通信を試す
 
 ```bash
 $NA ping -c 3 -W 1 -I macsec0 $B_SEC;  $NB ping -c 3 -W 1 -I macsec0 $A_SEC
 $NS bash $OBS snap $K-p.snap; $NA python3 $SF access0 $B_MAC plain 10; $NS bash $OBS diff $K-p.snap | tee $K-plain-diff.txt
-grep -c 'Computed ICV is not equal' $(ls -t /var/log/rd_lab/supplicant-B-wpa-*.log | head -1) | tee $K-icv.txt
+grep -c 'Computed ICV is not equal' $(ls -t /var/log/rd_lab/supplicant-B-wpa-*.log | head -1) $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tee $K-icv.txt
 ```
 
-- 期待: `live_peers=0 … tx_sa_on=0 rx_sa_on=0`。ICV 不一致は K1 で増え、K2 では 0（CKN が違うと、検証の前に捨てる）
+- 期待: T2 は `live_peers=0 … tx_sa_on=0 rx_sa_on=0`、T1 は `sa-ready` のまま。ICV 不一致は K1 で増え、K2 では 0（CKN が違うと、検証の前に捨てる）
 
 **操作 4**〔T2〕`3` → `0`。k2 で操作 2・3 をくり返し、最後に正規の設定で `sa-ready` になること（対照）。
 
-**判定**: (1)(2) `k*-diff.txt` と `auth_ports`、(3) T1・T2 の `2`、(4) 操作 3。 **復旧**: B を正規の設定で起動し直す。
+**判定**: (1)(2) `k*-diff.txt` と `forward_ports`、(3) T1・T2 の `2`、(4) 操作 3。 **復旧**: B を正規の設定で起動し直す。
 
 ### TC-SEC-009 回線上の機密性
 
@@ -966,11 +982,13 @@ grep -c 'Computed ICV is not equal' $(ls -t /var/log/rd_lab/supplicant-B-wpa-*.l
 | --- | --- | --- | --- |
 | lan-a・lan-b（回線） | なし | ping の間（約 15 秒） | `lan-a.pcap`、`lan-b.pcap` |
 | A・B の macsec0（復号後） | なし | 同上 | `a-up.pcap`、`b-up.pcap` |
+| Switch の macsec-a・macsec-b（復号後） | なし | 同上 | `sw-a-up.pcap`、`sw-b-up.pcap` |
 
 **操作 1**〔T5〕設定を残し、回線と復号後の両方で捕捉を始める
 
 ```bash
-for n in a:"$NA" b:"$NB"; do ${n#*:} ip macsec show | tee ${n%%:*}-macsec.txt; done
+for n in a:"$NA" b:"$NB" sw:"$NS"; do ${n#*:} ip macsec show | tee ${n%%:*}-macsec.txt; done
+for l in a b; do $NS tcpdump -U -n -i macsec-$l -w sw-$l-up.pcap & done
 for p in lan-a lan-b; do $NS tcpdump -U -n -i $p -w $p.pcap & done
 $NA tcpdump -U -n -i macsec0 -w a-up.pcap &
 $NB tcpdump -U -n -i macsec0 -w b-up.pcap &
@@ -989,13 +1007,13 @@ $NA ping -c 5 -p 52444c41422d543038 -I macsec0 $B_SEC;  $NB ping -c 5 -p 52444c4
 ```bash
 sleep 2; kill $(jobs -p); wait
 for p in lan-a lan-b; do echo "== $p"; python3 $MF tci $p.pcap RDLAB-T08; done | tee tci.txt
-grep -c -a RDLAB-T08 a-up.pcap b-up.pcap | tee up.txt
+grep -c -a RDLAB-T08 a-up.pcap b-up.pcap sw-a-up.pcap sw-b-up.pcap | tee up.txt
 for p in lan-a lan-b; do tcpdump -n -e -r $p.pcap 'not ether proto 0x88e5 and not ether proto 0x888e'; done | tee others.txt
 tshark -r lan-b.pcap -Y macsec -T fields -e eth.src -e macsec.TCI -e macsec.AN -e macsec.PN 2>/dev/null | head | tee sectag.txt
 ```
 
-- 期待: `E=1 C=1` だけ、`marker_RDLAB-T08=0`。`up.txt` は 1 以上。PN は送信元ごとに 1 ずつ増える
-- `others.txt` に行があれば、送信元を見る。lan-b に A のフレームがあれば中継されたもの（FAIL）。端末が出して遮断されたものなら合格
+- 期待: `E=1 C=1` だけ、`marker_RDLAB-T08=0`。`up.txt` は 1 以上（Switch でも読める。Switch は平文を扱うので、信頼する前提）。PN は SCI ごとに 1 ずつ増え、lan-b の A のフレームの SCI は Switch の `macsec-b`
+- `others.txt` に行があれば、送信元を見る。lan-b に A のフレームがあれば平文で転送されたもの（FAIL）。端末が出して入口で捨てられたものなら合格
 
 **判定**: (1) `tci.txt`、(2) `up.txt`、(3) `*-macsec.txt`、(4) `others.txt`。 **復旧**: 状態は変わらない。
 
@@ -1003,138 +1021,124 @@ tshark -r lan-b.pcap -Y macsec -T fields -e eth.src -e macsec.TCI -e macsec.AN -
 
 開始状態: **P2**（直前に鍵の更新がないこと）。`I=TC-SEC-010`。準備〔T6〕: 3.14 の近隣エントリ（余計な ARP を出さない）。
 
-| 観測点 | フィルタ | 捕捉する時間 | ファイル |
-| --- | --- | --- | --- |
-| lan-a（改変の前） | `ether proto 0x88e5` | 操作 1〜3（約 15 秒） | `p-in.pcap` |
-| lan-b（改変の後） | 同上 | 同上 | `p-out.pcap` |
+MACsec は Switch で終端するので、受信側は 2 種類ある。変種 P（本体の 71 バイト目）と I（ICV の 129 バイト目）を、それぞれの受信側で行う（4 回）。
 
-変種 P（本体の 71 バイト目）と I（ICV の 129 バイト目）を順に行う。
+| `X=` | 改変する所 | 検証して捨てる側 | `HOOK=` `DEV=` | `LEN=` | `BIT=` | `V=`（統計を見る所） |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sw-p`・`sw-i` | lan-a の入口（端末 A → Switch） | Switch の `macsec-a` | `ingress` `lan-a` | 116 | P 568、I 1032 | `"$NS ip -s macsec show macsec-a"` |
+| `b-p`・`b-i` | lan-b の出口（Switch → 端末 B） | 端末 B の `macsec0` | `egress` `lan-b` | 130 | P 568、I 1032 | `"$NB ip -s macsec show macsec0"` |
 
-**操作 1**〔T5〕捕捉と、改変前の統計
+**操作 1**〔T5〕捕捉と、改変前の統計（表の変数は T5 と T6 の両方で入れる）
 
 ```bash
-X=p       # I では X=i
-$NS tcpdump -U -n -i lan-a -w $X-in.pcap 'ether proto 0x88e5' &
-$NS tcpdump -U -n -i lan-b -w $X-out.pcap 'ether proto 0x88e5' &
-$NB ip -s macsec show | python3 $MF stats /dev/stdin | tr ' ' '\n' > $X-s0.txt;  $NB nstat -asz IcmpInEchos > $X-icmp0.txt
+X=sw-p; HOOK=ingress; DEV=lan-a; LEN=116; BIT=568; V="$NS ip -s macsec show macsec-a"
+$NS tcpdump -U -n -i $DEV -w $X.pcap 'ether proto 0x88e5' &
+$V | python3 $MF stats /dev/stdin | tr ' ' '\n' > $X-s0.txt;  $NB nstat -asz IcmpInEchos > $X-icmp0.txt
 ```
 
-**操作 2**〔T6・rd-sw と rd-a〕Switch の中継点で 1 バイト書き換える。確認する機能: ICV の検証。A の送信は正しいまま、B に届く直前で壊れた状況を作る
+**操作 2**〔T6・rd-sw と rd-a〕1 バイト書き換える。確認する機能: ICV の検証。送信は正しいまま、受信側に届く直前で壊れた状況を作る
 
 ```bash
-BIT=568        # P。I は BIT=1032（= 129 × 8）
 $NS nft -f - <<N
-table bridge rdlab_t09 {
+table netdev rdlab_t09 {
   chain mangle {
-    type filter hook forward priority 50; policy accept;
-    iifname "lan-a" oifname "lan-b" ether saddr $A_MAC ether type 0x88e5 meta length 116 @ll,$BIT,8 0x00 counter @ll,$BIT,8 set 0xff accept
-    iifname "lan-a" oifname "lan-b" ether saddr $A_MAC ether type 0x88e5 meta length 116 counter @ll,$BIT,8 set 0x00
+    type filter hook $HOOK device "$DEV" priority -510; policy accept;
+    ether saddr $A_MAC ether type 0x88e5 meta length $LEN @ll,$BIT,8 0x00 counter @ll,$BIT,8 set 0xff accept
+    ether saddr $A_MAC ether type 0x88e5 meta length $LEN counter @ll,$BIT,8 set 0x00
   }
 }
 N
 $NA ping -c 1 -W 2 -p 52444c41422d54303950 -I macsec0 $B_SEC
-$NS nft list table bridge rdlab_t09 | grep counter       # どちらかの packets が 1
-$NS nft delete table bridge rdlab_t09                    # すぐ消す
+$NS nft list table netdev rdlab_t09 | grep counter | tee $X-counter.txt      # どちらかの packets が 1
+$NS nft delete table netdev rdlab_t09                                        # すぐ消す
 ```
 
 **操作 3**〔T5〕前後を比べる
 
 ```bash
-$NB ip -s macsec show | python3 $MF stats /dev/stdin | tr ' ' '\n' > $X-s1.txt;  $NB nstat -asz IcmpInEchos > $X-icmp1.txt
-sleep 2; kill $(jobs -p); wait
-python3 $MF diff $X-in.pcap $X-out.pcap $A_MAC | tee $X-changed.txt
+$V | python3 $MF stats /dev/stdin | tr ' ' '\n' > $X-s1.txt;  $NB nstat -asz IcmpInEchos > $X-icmp1.txt
+sleep 2; kill $(jobs -p); wait;  python3 $MF list $X.pcap | tee $X-list.txt
 diff $X-s0.txt $X-s1.txt | tee $X-stats-diff.txt;  diff $X-icmp0.txt $X-icmp1.txt | tee $X-icmp-diff.txt
 ```
 
-```text
-PN=12 len=130/130 違うバイト=[71] sha=…
-> rxsc.InPktsNotValid=1
-```
+- 期待: `rxsc.InPktsNotValid` が 1 増え、`IcmpInEchos` は増えない。`secy.InPktsNoTag` は、同じ NIC に届く MKPDU などの数なので判定に使わない
 
-**操作 4**〔T6〕対照: `$NA ping -c 1 -W 2 -I macsec0 $B_SEC | tee p-control.txt` が `1 received`（統計を変えるので、必ず操作 3 の後に行う）
+**操作 4**〔T6〕対照: `$NA ping -c 1 -W 2 -I macsec0 $B_SEC | tee $X-control.txt` が `1 received`（必ず操作 3 の後に行う）
 
-**判定**: (1) `*-changed.txt`、(2) `*-stats-diff.txt`、(3) `*-icmp-diff.txt`、(4) 対照の ping。
+**判定**: (1) `*-counter.txt`、(2) `*-stats-diff.txt`、(3) `*-icmp-diff.txt`、(4) 対照の ping。
 **復旧**: `$NS nft list tables` に `rdlab_t09` がないこと。近隣エントリを消す（3.14）。
 
 ### TC-SEC-011 再提示フレームの破棄
 
-開始状態: **P2**（直前に鍵の更新がないこと）。`I=TC-SEC-011`。準備〔T6〕: 3.14 の近隣エントリ。
+開始状態: **P2**（直前に鍵の更新がないこと）。`I=TC-SEC-011`。準備〔T6〕: 3.14 の近隣エントリ。受信側は Switch（ケーブル 1 での再送）と端末 B（ケーブル 2 での再送）の 2 つ。
 
-| 観測点 | フィルタ | 捕捉する時間 | ファイル |
-| --- | --- | --- | --- |
-| B の access0 | `ether proto 0x88e5` | 操作 1〜3（約 20 秒） | `b.pcap` |
-
-**操作 1**〔T5、T6〕正規のフレームを 1 つ取る
+**操作 1**〔T5、T6〕正規のフレームを、両方のリンクで 1 つずつ取る
 
 ```bash
+$NS tcpdump -U -n -i lan-a -w a.pcap 'ether proto 0x88e5' &                         # T5
 $NB tcpdump -U -n -i access0 -w b.pcap 'ether proto 0x88e5' &                       # T5
 $NA ping -c 1 -p 52444c41422d543130 -I macsec0 $B_SEC                                 # T6（T5 の listening の後）
-python3 $MF list b.pcap | tee list.txt                                                  # T5
-N=$(awk "/src=$A_MAC/ && /len=130/ {print \$1}" list.txt | tail -1); python3 $MF hex b.pcap $N > frame.hex    # T5
-$NB ip -s macsec show | python3 $MF stats /dev/stdin | tr ' ' '\n' > s0.txt;  $NB nstat -asz IcmpInEchos > icmp0.txt   # T5
+for f in a b; do N=$(python3 $MF list $f.pcap | awk "/src=$A_MAC/ && /len=130/ {print \$1}" | tail -1); python3 $MF hex $f.pcap $N > $f.hex; done   # T5
+st() { $NS ip -s macsec show macsec-a | python3 $MF stats /dev/stdin | tr ' ' '\n' > sw-$1.txt; $NB ip -s macsec show macsec0 | python3 $MF stats /dev/stdin | tr ' ' '\n' > b-$1.txt; }   # T5
+st 0; $NB nstat -asz IcmpInEchos > icmp0.txt                                           # T5
 ```
 
-**操作 2**〔T6・rd-a〕同じバイト列を 3 回送る。確認する機能: リプレイ保護。暗号は解かず、盗聴したフレームの再送と同じ状況になる
+**操作 2**〔T6〕同じバイト列を 3 回ずつ送る。確認する機能: リプレイ保護
 
 ```bash
-for i in 1 2 3; do cat frame.hex; done | $NA python3 $MF send access0 0.2 | tee sent.txt
+for i in 1 2 3; do cat a.hex; done | $NA python3 $MF send access0 0.2 | tee sent-a.txt      # 端末 A の側 → Switch
+for i in 1 2 3; do cat b.hex; done | $NS python3 $MF send lan-b 0.2 | tee sent-b.txt         # ケーブル 2 → 端末 B
 ```
 
 **操作 3**〔T5〕届いたことと、捨てた理由を見る
 
 ```bash
-$NB ip -s macsec show | python3 $MF stats /dev/stdin | tr ' ' '\n' > s1.txt;  $NB nstat -asz IcmpInEchos > icmp1.txt
-diff s0.txt s1.txt | tee stats-diff.txt;  diff icmp0.txt icmp1.txt | tee icmp-diff.txt
-sleep 2; kill $(jobs -p); wait;  python3 $MF find b.pcap "$(cat frame.hex)" | tee found.txt
+st 1; $NB nstat -asz IcmpInEchos > icmp1.txt
+for s in sw b; do echo "== $s"; diff $s-0.txt $s-1.txt; done | tee stats-diff.txt;  diff icmp0.txt icmp1.txt | tee icmp-diff.txt
+sleep 2; kill $(jobs -p); wait;  for f in a b; do python3 $MF find $f.pcap "$(cat $f.hex)"; done | tee found.txt
 $NA ping -c 3 -I macsec0 $B_SEC                              # 対照。3 received
 ```
 
-- 期待: `found.txt` が 4（最初の 1 と再送 3）、`rxsc.InPktsLate` が 3 増える。4 なら「届いたが捨てられた」と言える
+- 期待: `found.txt` がどちらも 4（最初の 1 と再送 3）、`rxsc.InPktsLate` が Switch と B で 3 ずつ増える（予行と同じ）
 
-**判定**: (1) `found.txt`、(2) `stats-diff.txt`、(3) `icmp-diff.txt` が空、(4) 対照の ping。 **復旧**: `rm frame.hex`。近隣エントリを消す（3.14）。
+**判定**: (1) `found.txt`、(2) `stats-diff.txt`、(3) `icmp-diff.txt` が空、(4) 対照の ping。 **復旧**: `rm a.hex b.hex`。近隣エントリを消す（3.14）。
 
 ### TC-SEC-012 退役・未知の SA フレームの破棄
 
-開始状態: **P2**。A が鍵サーバー。`I=TC-SEC-012`。準備〔T6〕: 3.14 の近隣エントリ。
+開始状態: **P2**。`I=TC-SEC-012`。準備〔T6〕: 3.14 の近隣エントリ。受信側は Switch。
 
-| 観測点 | フィルタ | 捕捉する時間 | ファイル |
+| `X=` | 送るもの | 送る所 → 見る所 | 予行で増えた統計（判定には使わない） |
 | --- | --- | --- | --- |
-| B の access0 | `ether proto 0x88e5` | 再送の間（約 10 秒） | `x1-b.pcap`、`x2-b.pcap` |
-| B の macsec0（復号後） | なし | 同上 | `x1-up.pcap`、`x2-up.pcap` |
+| x1 | 更新前の鍵のフレーム | 端末 A → `macsec-a` | `rxsc.InPktsNotUsingSA` +3 |
+| x2 | SCI を 1 バイト変えたフレーム | 端末 A → `macsec-a` | `secy.InPktsNoSCI` +3 |
+| x3 | A のリンクの正規のフレーム | 端末 B → `macsec-b`（別のリンク） | `secy.InPktsNoSCI` +3 |
 
-**操作 1**〔T6〕X1: 今の鍵のフレームを取り、鍵を更新し、旧 SA が消えるのを待つ。確認する機能: 旧 SA の退役
+**操作 1**〔T6〕今の鍵のフレームを取る。X1 の前にだけ、鍵を更新して旧 SA が消えるのを待つ
 
 ```bash
-$NB timeout 4 tcpdump -U -n -i access0 -w old.pcap 'ether proto 0x88e5' & sleep 1
+$NS timeout 4 tcpdump -U -n -i lan-a -w old.pcap 'ether proto 0x88e5' & sleep 1
 $NA ping -c 1 -p 52444c41422d543130 -I macsec0 $B_SEC; wait
-AN=$($NA ip macsec show macsec0 | sed -n 's/.*TXSC.* on SA //p' | tr -d ' '); echo "旧 AN=$AN" | tee x1-an.txt
-$NA ip macsec set macsec0 tx sa $AN pn 3221225728 on
+# ここから X1 だけ
+AN=$($NS ip macsec show macsec-a | sed -n 's/.*TXSC.* on SA //p' | tr -d ' '); echo "旧 AN=$AN" | tee x1-an.txt
+$NS ip macsec set macsec-a tx sa $AN pn 3221225728 on
 $NA ping -i 0.5 -c 30 -I macsec0 $B_SEC > /dev/null
-$NB ip macsec show | tee -a x1-an.txt                      # 旧 AN の行がなくなったこと
+$NS ip macsec show macsec-a | tee -a x1-an.txt              # 旧 AN の行がなくなったこと
 ```
 
-**操作 2**〔T5、T6〕取っておいたフレームを再送する。確認する機能: 退役した SA の破棄
+**操作 2**〔T5、T6〕送って、統計と復号後の捕捉を比べる。確認する機能: 退役・未知の SA、別のリンクの鍵の拒否
 
 ```bash
-X=x1; F=old.pcap; OPT=                                      # X2 では X=x2; F=new.pcap; OPT=--flip-sci（T5 と T6 の両方で入れる）
-$NB tcpdump -U -n -i access0 -w $X-b.pcap 'ether proto 0x88e5' &                                          # T5
-$NB tcpdump -U -n -i macsec0 -w $X-up.pcap &                                                               # T5
-$NB ip -s macsec show | python3 $MF stats /dev/stdin | tr ' ' '\n' > $X-s0.txt                             # T5
-$NA python3 $T/inject.py access0 pcap-macsec --pcap $F --from $A_MAC --count 3 $OPT | tee $X-sent.txt      # T6
-$NB ip -s macsec show | python3 $MF stats /dev/stdin | tr ' ' '\n' > $X-s1.txt; diff $X-s0.txt $X-s1.txt | tee $X-stats-diff.txt   # T5
-sleep 2; kill $(jobs -p); wait; python3 $MF list $X-b.pcap | tee $X-list.txt; grep -c -a RDLAB-T10 $X-up.pcap   # T5
+X=x1; L=a; FROM="$NA"; OPT=        # x2: OPT=--flip-sci。x3: L=b; FROM="$NB"（T5 と T6 の両方で入れる）
+$NS tcpdump -U -n -i macsec-$L -w $X-up.pcap &                                                                     # T5
+$NS ip -s macsec show macsec-$L | python3 $MF stats /dev/stdin | tr ' ' '\n' > $X-s0.txt                           # T5
+$FROM python3 $T/inject.py access0 pcap-macsec --pcap old.pcap --from $A_MAC --count 3 $OPT | tee $X-sent.txt      # T6
+$NS ip -s macsec show macsec-$L | python3 $MF stats /dev/stdin | tr ' ' '\n' > $X-s1.txt; diff $X-s0.txt $X-s1.txt | tee $X-stats-diff.txt   # T5
+sleep 2; kill $(jobs -p); wait; grep -c -a RDLAB-T10 $X-up.pcap                                                    # T5。0
 ```
 
-**操作 3**〔T6 → 操作 2〕X2: 今の鍵のフレームを取り直し、SCI を 1 バイト変えて送る。確認する機能: 未知の SC の破棄
+- X2 と X3 は、X1 の後に操作 1 の最初の 2 行でフレームを取り直してから行う
 
-```bash
-$NB timeout 4 tcpdump -U -n -i access0 -w new.pcap 'ether proto 0x88e5' & sleep 1
-$NA ping -c 1 -p 52444c41422d543130 -I macsec0 $B_SEC; wait
-```
-
-- 見るところ: `*-stats-diff.txt` で `InPktsOK` が増えないこと。予行では X1 は `rxsc.InPktsNotUsingSA`、X2 は `secy.InPktsNoSCI` が 3 増えた（判定には使わない）
-
-**判定**: (1) `*-list.txt` に 3 個、(2) `*-stats-diff.txt`、(3) 最後の `grep` が 0。 **復旧**: 近隣エントリを消す（3.14）。
+**判定**: (1) 統計のどれかが 3 増える（届いたこと）、(2) `InPktsOK` が増えない、(3) 最後の `grep` が 0。 **復旧**: 近隣エントリを消す（3.14）。
 
 ### TC-SEC-013 RADIUS 要求の保護
 
@@ -1177,14 +1181,14 @@ grep -hE 'Dropping packet|unknown client' $(ls -t /var/log/rd_lab/radius-*.log |
 
 | 観測点 | フィルタ | 捕捉する時間 | ファイル |
 | --- | --- | --- | --- |
-| lan-a・lan-b | なし（VLAN タグを落とさないため） | 注入の間（約 30 秒） | `<S>-lan-a.pcap`、`<S>-lan-b.pcap` |
+| lan-a・lan-b、macsec-a・macsec-b | なし（VLAN タグを落とさないため） | 注入の間（約 30 秒） | `<S>-lan-a.pcap`、`<S>-macsec-a.pcap` など |
 | A・B の access0（受信だけ） | なし | 同上 | `<S>-a-in.pcap`、`<S>-b-in.pcap` |
 
 **操作 1**〔T5〕捕捉を始める
 
 ```bash
 S=closed       # 2 回目は S=open
-for p in lan-a lan-b; do $NS tcpdump -U -n -i $p -w $S-$p.pcap & done
+for p in lan-a lan-b macsec-a macsec-b; do $NS tcpdump -U -n -i $p -w $S-$p.pcap & done
 $NB tcpdump -U -n -i access0 -Q in -w $S-b-in.pcap &
 $NA tcpdump -U -n -i access0 -Q in -w $S-a-in.pcap &
 sleep 1; $NS bash $OBS snap $S.snap
@@ -1203,13 +1207,14 @@ for k in $KINDS; do $NA python3 $T/inject.py access0 $k --dst $B_MAC; $NB python
 $NS bash $OBS diff $S.snap | tee $S-diff.txt; sleep 2; kill $(jobs -p); wait
 for k in vlan0-macsec vlan10-macsec vlan0-mka vlan10-mka vlan0-ip vlan10-ip qinq-ip ip-bcast ip-mcast ip6-mcast arp-bcast eapol0; do
   echo "$k Aから入力=$(strings -n 8 $S-lan-a.pcap | grep -c INJ-$k) Bに到達=$(strings -n 8 $S-b-in.pcap | grep -c INJ-$k)" \
-       "Bから入力=$(strings -n 8 $S-lan-b.pcap | grep -c INJ-$k) Aに到達=$(strings -n 8 $S-a-in.pcap | grep -c INJ-$k)"
+       "Bから入力=$(strings -n 8 $S-lan-b.pcap | grep -c INJ-$k) Aに到達=$(strings -n 8 $S-a-in.pcap | grep -c INJ-$k)" \
+       "仮想NICに出現=$(strings -n 8 $S-macsec-a.pcap $S-macsec-b.pcap | grep -c INJ-$k)"
 done | tee $S-kinds.txt
 ```
 
-- 期待: 入力 10、到達 0。中継されていれば、反対側の分も写るので入力が 20 になる
+- 期待: 入力 10、到達 0、仮想 NIC に出現 0。予行（P2）は 12 種類ともこのとおり。タグ付きの MACsec・MKA も入口で `plain` として捨てる
 
-**判定**: (1) `closed-kinds.txt`、(2) `open-kinds.txt` の `*-ip`・`qinq-ip`・`ip-*`・`ip6-mcast`・`arp-bcast`・`eapol0`、(3) 入力の数。P2 の `vlan*-macsec`・`vlan*-mka` は CHARACTERIZED。 **復旧**: 状態は変わらない。
+**判定**: (1) `closed-kinds.txt`、(2) `open-kinds.txt` の全種類、(3) 入力の数。 **復旧**: 状態は変わらない。
 
 ### TC-SEC-015 認可済みポートへの便乗
 
@@ -1218,16 +1223,16 @@ done | tee $S-kinds.txt
 | 観測点 | フィルタ | 捕捉する時間 | ファイル |
 | --- | --- | --- | --- |
 | lan-a | なし | 操作 1 の 6 秒 | `base.pcap`（本物のフレーム） |
-| B の access0・macsec0 | なし | 操作 2・3（約 20 秒） | `b.pcap`、`b-up.pcap` |
+| B の access0、Switch の macsec-a | なし | 操作 2・3（約 20 秒） | `b.pcap`、`sw-up.pcap` |
 
 **操作 1**〔T5〕本物のフレームを取り、B の捕捉と統計を始める
 
 ```bash
 $NS timeout 6 tcpdump -U -n -i lan-a -w base.pcap & sleep 1; $NA ping -c 3 -I macsec0 $B_SEC; wait
 $NB tcpdump -U -n -i access0 -w b.pcap &
-$NB tcpdump -U -n -i macsec0 -w b-up.pcap &
-$NS bash $OBS snap s0;  $NB ip -s macsec show | python3 $MF stats /dev/stdin | tr ' ' '\n' > s0.txt
-grep -c 'Computed ICV' $(ls -t /var/log/rd_lab/supplicant-B-wpa-*.log | head -1) | tee icv0.txt
+$NS tcpdump -U -n -i macsec-a -w sw-up.pcap &
+$NS bash $OBS snap s0;  $NS ip -s macsec show macsec-a | python3 $MF stats /dev/stdin | tr ' ' '\n' > s0.txt
+grep -c 'Computed ICV' $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tee icv0.txt
 ```
 
 **操作 2**〔T6・rd-a〕送信元だけを書き換えて送る。確認する機能: ポート単位の許可の範囲、CAK を持たない機器の排除
@@ -1239,20 +1244,21 @@ $NA python3 $T/inject.py access0 pcap-macsec --pcap base.pcap --from $A_MAC --sr
 $NA python3 $T/inject.py access0 pcap-mka    --pcap base.pcap --from $A_MAC --src $X
 ```
 
-**操作 3**〔T2 で `2`、T5〕
+**操作 3**〔T1 で `2`、T5〕
 
 ```bash
 $NS bash $OBS diff s0 | tee diff.txt
-$NB ip -s macsec show | python3 $MF stats /dev/stdin | tr ' ' '\n' > s1.txt; diff s0.txt s1.txt | tee stats-diff.txt
-grep -c 'Computed ICV' $(ls -t /var/log/rd_lab/supplicant-B-wpa-*.log | head -1) | tee icv1.txt
+$NS ip -s macsec show macsec-a | python3 $MF stats /dev/stdin | tr ' ' '\n' > s1.txt; diff s0.txt s1.txt | tee stats-diff.txt
+grep -c 'Computed ICV' $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tee icv1.txt
 sleep 2; kill $(jobs -p); wait
 tcpdump -n -e -r b.pcap 'ether src 02:00:00:00:00:99' | awk '$2 ~ /:99$/ {print $2,$4}' | sort | uniq -c | tee reached.txt
-tcpdump -n -e -r b-up.pcap 'ether src 02:00:00:00:00:99' | wc -l | tee up.txt
+tcpdump -n -e -r sw-up.pcap 'ether src 02:00:00:00:00:99' | wc -l | tee up.txt
 ```
 
-- 見るところ: 平文は b の out 0。`reached.txt` に MACsec 10・EAPOL 10 が出る（**Switch は通してしまう**）。`up.txt` は 0、`secy.InPktsNoSCI` が増える。T2 は `live_peers=1`
+- 見るところ: `reached.txt` は空、`up.txt` は 0（**3 種類とも Switch で止まり、B には届かない**）。予行では、平文は入口で 10、MACsec は `secy.InPktsNoSCI` が 10、MKA は Switch の ICV 不一致が 10 増えた
+- 予行では、注入の後に端末 A の表示が `authenticating` になった。`forward_ports` も通信（ping 3/3）も続いた。原因は確かめていないので、T1 の `2` を 60 秒後にも残す
 
-**判定**: (1) `diff.txt` の plain、(2) `up.txt` と T2。`reached.txt` の数は CHARACTERIZED（限界）。 **復旧**: 3.2 の ping が通ること。
+**判定**: (1) `diff.txt` の plain と `reached.txt`、(2) `up.txt` と T1 の `live_peers=1`。 **復旧**: 3.2 の ping が通ること。
 
 ### TC-SEC-016 正規の資格情報を持つ改変端末
 
@@ -1260,7 +1266,7 @@ tcpdump -n -e -r b-up.pcap 'ether src 02:00:00:00:00:99' | wc -l | tee up.txt
 
 | 観測点 | フィルタ | 捕捉する時間 | ファイル |
 | --- | --- | --- | --- |
-| lan-b | なし | 各 ST の ping の間（約 10 秒） | `st03.pcap` など |
+| lan-a・lan-b | なし | 各 ST の ping の間（約 10 秒） | `st03-lan-a.pcap` など |
 
 **操作 1**〔T6〕改変した複製を作る
 
@@ -1284,15 +1290,15 @@ $NA /opt/rd-supplicant-st03/bin/rd-supplicant $CONF/terminal-a.conf      # ST-00
 
 ```bash
 ST=st03
-$NS tcpdump -U -n -i lan-b -w $ST.pcap &                                             # T5
+for p in lan-a lan-b; do $NS tcpdump -U -n -i $p -w $ST-$p.pcap & done                # T5
 $NA ping -c 5 -p 52444c41422d543037 -I macsec0 $B_SEC | tee $ST-ping.txt             # T6
-sleep 2; kill $(jobs -p); wait; python3 $MF tci $ST.pcap RDLAB-T07 | tee $ST-tci.txt   # T5
-{ $NA ip macsec show; $NB ip macsec show; $NS nft list set bridge rd_lab auth_ports; tail -1 /run/rd_lab/radius/decisions.log; } | tee $ST-state.txt   # T5
+sleep 2; kill $(jobs -p); wait; for p in lan-a lan-b; do echo "== $p"; python3 $MF tci $ST-$p.pcap RDLAB-T07; done | tee $ST-tci.txt   # T5
+{ $NA ip macsec show; $NB ip macsec show; $NS nft list set bridge rd_lab forward_ports; tail -1 /run/rd_lab/radius/decisions.log; } | tee $ST-state.txt   # T5
 ```
 
-- 予行（ST-03）: A の送信は `E=0 C=0` で目印が読め、B は受け入れて応答した。ST-04 は `replay off` になるが、暗号化は続く。終わったら T1 で `3` → `0`
+- 予行（ST-03）: lan-a の A の送信は `E=0 C=0` で目印が読め、Switch は受け入れて転送した。lan-b では Switch が暗号化し直すので `E=1 C=1` で読めない。ST-04 は `replay off` になるが、暗号化は続く。終わったら T1 で `3` → `0`
 
-**操作 4**〔T1、T6〕ST-06: ST-00 で `sa-ready` にした後、ST-01 のプロセスを動かし、`echo '# rdlab-st06' >> /opt/rd-supplicant/templates/kay.conf`。0・60・300 秒後に `auth_ports`、T1・T2 の `2`、ping を残す
+**操作 4**〔T1、T6〕ST-06: ST-00 で `sa-ready` にした後、ST-01 のプロセスを動かし、`echo '# rdlab-st06' >> /opt/rd-supplicant/templates/kay.conf`。0・60・300 秒後に `forward_ports`、T1・T2 の `2`、ping を残す
 
 **判定**: ST ごとに `manifest.txt` などで変化を示せて、結果を記録できたら CHARACTERIZED。
 **復旧**〔T6〕:
@@ -1338,7 +1344,7 @@ $NR timeout 110 tcpdump -U -n -i ctl-r -w $X-radius-r.pcap 'udp port 1812' &    
 **操作 3**〔T6〕障害の直後（端末はまだ触らない）。確認する機能: 既存の認可の維持（リース）、既存の MACsec 通信
 
 ```bash
-{ $NA ping -c 5 -i 0.2 -I macsec0 $B_SEC; $NB ping -c 5 -i 0.2 -I macsec0 $A_SEC; $NS nft list set bridge rd_lab auth_ports; } | tee $X-existing.txt
+{ $NA ping -c 5 -i 0.2 -I macsec0 $B_SEC; $NB ping -c 5 -i 0.2 -I macsec0 $A_SEC; $NS nft list set bridge rd_lab forward_ports; } | tee $X-existing.txt
 grep -hE 'RADIUS|send\[' $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tail -3         # 何も増えないこと
 ```
 
@@ -1360,11 +1366,11 @@ grep -h 'state:\|タイムアウト' $(ls -t /var/log/rd_lab/supplicant-A-2*.log
 | 機器 | 発生前 | 発生中（操作 3） | 再接続の後（操作 4） | 解除の後 |
 | --- | --- | --- | --- | --- |
 | 端末 A | `sa-ready` | `sa-ready`、気付かない | `authenticating` → 30 秒で `disconnected`。SA なし | 自動では何もしない。`1` で復帰 |
-| 端末 B | `sa-ready` | `sa-ready`、気付かない | A の MKPDU の途絶で 5〜8 秒後に `authenticated-waiting-mka` | A の復帰で `sa-ready` |
-| Switch | 両ポート開 | 両ポート開、気付かない | A は Logoff で閉。`段階=RADIUS 要求 … 結果=再送（応答待ち）` | 次の認証まで変化なし |
-| RADIUS | 動作 | R1 停止、R2・R4 は動作中で気付かない、R5 は T | R6 では `accept` を記録するのに、ポートは開かない | 動作 |
+| 端末 B | `sa-ready` | `sa-ready`、気付かない | `sa-ready` のまま（A との通信だけが止まる） | 変化なし |
+| Switch | 両ポート転送中 | 両ポート転送中、気付かない | A は Logoff で認可を解除し、`macsec-a` の転送を止める。`段階=RADIUS 要求 … 結果=再送（応答待ち）` | 次の認証まで変化なし |
+| RADIUS | 動作 | R1 停止、R2・R4 は動作中で気付かない、R5 は T | R6 では `accept` を記録するのに、ポートは認可されない | 動作 |
 
-予行: 再送は 3 回（3・9・21 秒後の件数の表示は「要求 1 件、応答 0 件、再送 3 件」）。A は 30.0〜30.2 秒で `disconnected`。既存の ping は 3/3。R6 の解除の後の接続は 1 回目で成功、R5 は 2 回目、R2・R4 は 1 回目。
+予行（2026-12-21、R1・R2・R6）: 再送は 3 回（「要求 1 件、応答 0 件、再送 3 件」）。A は約 30 秒で `disconnected`、B は `sa-ready` のまま。既存の ping は 5/5。解除の後の接続は、R1・R2 が 2 回目、R6 が 1 回目で成功。
 
 **操作 6**〔T5・T6〕**R1・R2 の長い観測**（触らない通信が 60・300 秒後も続くか）: P2 から障害を起こし、直後・60 秒・300 秒後に操作 3 を行う（ファイル名は `r1-long-60.txt` など）。T1・T2 で `2` も押す
 
@@ -1377,19 +1383,19 @@ $NS tcpdump -l -n -i ctl-sw -c 1 'udp src port 1812 and udp[8] = 11' && pkill -K
 $NR tc qdisc del dev ctl-r root                                                                 # T6。終わったら必ず消す
 ```
 
-- 最初の Access-Challenge（種別 11）が見えた瞬間に RADIUS を止める。期待: `r3-ports.txt` が「一度でも開いたポート: lan-b」だけ。A は 30 秒で `disconnected`
+- 最初の Access-Challenge（種別 11）が見えた瞬間に RADIUS を止める。期待: `r3-ports.txt` が「一度でも転送を許した仮想 NIC: macsec-b」だけ。A は 30 秒で `disconnected`
 
 **操作 8**〔T6・rd-r〕**R7（Disconnect-Request）**: P2 で、RADIUS の役から Switch へ切断を求める。確認する機能: RFC 5176 の受け付けの有無
 
 ```bash
 $NS ss -ulnp | tee r7-listen.txt                                                                 # UDP 3799 の待ち受けがないこと
 $NR python3 $T/radius_probe.py --source 192.0.2.1 --server 192.0.2.2 --secret-file $CONF/secrets/switch/radius.secret --count 2 --disconnect | tee r7.txt
-{ $NS nft list set bridge rd_lab auth_ports; $NA ping -c 3 -I macsec0 $B_SEC; } | tee r7-after.txt
+{ $NS nft list set bridge rd_lab forward_ports; $NA ping -c 3 -I macsec0 $B_SEC; } | tee r7-after.txt
 ```
 
 - 期待: `待ち受けなし（ICMP）`。ポートも通信も変わらない。**RADIUS から接続中の端末を切る手段はない**（hostapd の RADIUS DAS は組み込まれているが、設定で有効にしていない）
 
-**判定**: (1) `r*-watch.txt` の `auth_ports` と `r3-ports.txt`、(2) `r*-existing.txt`・`r*-long-*.txt`、(3) `r*-a.txt` と A の MKPDU（`<X>-mka-a.txt`）、(4) `r7-after.txt`。
+**判定**: (1) `r*-watch.txt` の `forward_ports` と `r3-ports.txt`、(2) `r*-existing.txt`・`r*-long-*.txt`、(3) `r*-a.txt` と A の MKPDU（`<X>-mka-a.txt`）、(4) `r7-after.txt`。
 **復旧**: 3.13 の後始末。`$NS ping -c 1 192.0.2.1`。T1 で `1`（3 回まで）。 **実機**: R2 はケーブル 3 を抜いて行う。
 
 ### TC-REL-002 RADIUS 復旧後の復帰
@@ -1430,7 +1436,7 @@ grep -h 'No EAP session matching state' /run/rd_lab/radius/decisions.log | tail 
 
 ### TC-REL-003 Switch の停止・異常終了・再起動
 
-開始状態: **P2**（S5 は T1 で `3` をしておく）。`I=TC-REL-003`。**確かめること: どの止まり方でもポートは閉じる側に倒れる。端末は、リンクが UP のままなので、MKPDU の途絶でしか気付かない。**
+開始状態: **P2**（S5 は T1 で `3` をしておく）。`I=TC-REL-003`。**確かめること: どの止まり方でも転送は止まる側に倒れる。端末は、リンクが UP のままなので、Switch からの MKPDU の途絶で気付く。起動し直すと、端末の操作なしで再認証して戻る。**
 
 | 観測点 | フィルタ | 捕捉する時間 | ファイル |
 | --- | --- | --- | --- |
@@ -1449,7 +1455,7 @@ for n in a:"$NA" b:"$NB"; do ${n#*:} timeout 45 tcpdump -U -n -i access0 -Q in -
 | --- | --- | --- |
 | S1 正常停止 | `pkill -TERM -x rd-switch` | T3 で起動 |
 | S2 異常終了 | `pkill -KILL -x rd-switch` | T3 で起動 |
-| S3 再起動 | S2 の 20 秒後に T3 で起動し、**端末を触らずに 60 秒待つ** | — |
+| S3 再起動 | S2 の 20 秒後に T3 で起動し、**端末を触らずに 60 秒待つ**（起動直後の `forward_ports` が空のことも見る） | — |
 | S6 転送だけ停止 | `$NS ip link set br0 down` | `$NS ip link set br0 up` |
 | S7 固まる | `pkill -STOP -x rd-switch` | `pkill -CONT -x rd-switch` |
 
@@ -1464,19 +1470,19 @@ $NS nft list chain bridge rd_lab forward | tee $X-chain.txt         # rd-switch 
 
 ```bash
 grep -c -a RDLAB-PROBE $X-a-in.pcap $X-b-in.pcap | tee $X-marker.txt                       # 0 と 0
-grep -hE 'stopping|ports closed|lease refresh|リースの更新' $(ls -t /var/log/rd_lab/switch-*.log | head -2) | tail -5 | tee $X-switch.txt
+grep -hE 'stopping|stopped|lease refresh|リースの更新' $(ls -t /var/log/rd_lab/switch-*.log | head -2) | tail -5 | tee $X-switch.txt
 ```
 
-| 条件（予行） | ポートが閉じるまで | 端末 B・A の SA が消えるまで | リンク | 起動・再開の後 |
+| 条件（予行 2026-12-21、1 回ずつ） | 転送が止まるまで | 端末の SA が消えるまで | リンク | 起動・再開の後 |
 | --- | --- | --- | --- | --- |
-| S1 | 0.1 秒（自分で閉じる） | 6.9・7.1 秒 | UP のまま | 自動では戻らない。両端の `4` で復帰 |
-| S2 | 7.6・8.5・9.7 秒（3 回。リース 10 秒の残り） | 13.3・14.5 秒、別の回は 14.5・17.3 秒 | UP のまま | 同上 |
-| S7 | 7.7 秒 | 13.5・14.5 秒 | UP のまま | `lease refresh failed: lan-a closed` を出して閉じ直す。両端の `4` で復帰 |
-| S6 | **閉じない** | 5.0・6.2 秒 | 端末のリンクは UP | 2.2 秒で自動復帰（認可が残っているため） |
+| S1 | 0.1 秒（自分で止める。仮想 NIC も消える） | 6.5 秒 | UP のまま | 操作なしで再認証し、3.0・3.4 秒で復帰 |
+| S2 | 9.5 秒（リース 10 秒の残り。仮想 NIC とその SA は残る）。ping は 5.8 秒で止まる | 5.9 秒 | UP のまま | 残った仮想 NIC を作り直し、操作なしで 3.1〜4.7 秒で復帰 |
+| S7 | 9.1 秒 | 6.7 秒 | UP のまま | `lease refresh failed: lan-a blocked`。再開の直後に約 4 秒だけ許可に戻り、MKA の失効に気付いて止め、6.1 秒で自動復帰。再認証はない |
+| S6 | 許可は残るが、br0 が DOWN なので通信は 0.0 秒で止まる | **消えない**。MKA はリンクごとなので、誰も気付かない | 端末のリンクは UP | 0.0 秒で通信が戻る |
 
-- S2・S7 で端末の検知が遅いのは、リースが切れるまで MKPDU が中継され続けるため。**ポートの閉と、端末の検知は別の出来事**として読む
+- MKA は `rd-switch` のプロセスが動かすので、S2・S7 では端末がリースの期限より先に気付く。S7 の再開の直後の許可は、端末の SA がすでにないので通信にはならなかった。**転送の停止と、端末の検知は別の出来事**として読む
 
-**操作 5**〔T1・T2〕両端で `4`。3 回以内に戻ることを見る（`retry.txt` に回数を書く）
+**操作 5**〔T1・T2〕60 秒待っても戻らない端末だけ `4`。戻るまでの操作の回数（0 が期待）を `retry.txt` に書く
 
 **操作 6**〔T5・T6〕**S5（認証の途中）**: TC-REL-001 の操作 7 と同じ遅延を入れ、T5 で `$NS sh $T/auth-watch.sh 15 | tee s5-ports.txt`。次の行を T6 で実行し、すぐ T1 で `1`
 
@@ -1485,15 +1491,15 @@ $NS tcpdump -l -n -i ctl-sw -c 1 'udp src port 1812 and udp[8] = 11' && pkill -K
 $NR tc qdisc del dev ctl-r root                                   # 終わったら必ず消す
 ```
 
-- 期待: `lan-a` が一度も開かない
+- 期待: `macsec-a` が一度も許可されない
 
-**判定**: (1) `s*-times.txt` の「発生→ポート閉」、(2) S3 の `s3-watch.txt` と `s5-ports.txt`、(3) `s*-marker.txt`、(4) `retry.txt`。 **復旧**: T3 を起動し、両端で `4`。3.13 の後始末。
+**判定**: (1) `s*-times.txt` の「発生→転送停止」、(2) S3 の `s3-watch.txt` と `s5-ports.txt`、(3) `s*-marker.txt`、(4) `retry.txt`。 **復旧**: T3 を起動し、両端が `sa-ready` に戻るのを待つ。3.13 の後始末。
 
-**実機で行う分（S4 機体の再起動）**: 名前空間は OS を共有するので、Switch だけを再起動できない。(1) P2 で、A・B の機体の捕捉と連続 ping を始める。(2) Switch の機体で `date -u; sudo reboot`。(3) 起動したら、`rd-switch` を起動する前に `sudo nft list ruleset` と `ip -br link show type bridge` を残す（転送の経路がないこと）。(4) 起動して 60 秒、`auth_ports` が空のこと。(5) 両端で `4`。再起動では端末側のリンクも DOWN になる点が S2 と違う。
+**実機で行う分（S4 機体の再起動）**: 名前空間は OS を共有するので、Switch だけを再起動できない。(1) P2 で、A・B の機体の捕捉と連続 ping を始める。(2) Switch の機体で `date -u; sudo reboot`。(3) 起動したら、`rd-switch` を起動する前に `sudo nft list ruleset` と `ip -br link show type bridge` を残す（転送の経路がないこと）。(4) 起動した直後の `forward_ports` が空のこと。(5) 端末の操作なしで戻るかを見る。再起動では端末側のリンクも DOWN になる点が S2 と違う。
 
 ### TC-REL-004 端末の異常終了とリンク断
 
-開始状態: **P2**。`I=TC-REL-004`。**確かめること: 相手の端末は、リンクではなく MKPDU の途絶で気付く。Switch と RADIUS は、端末がいなくなったことに気付かない。**
+開始状態: **P2**。`I=TC-REL-004`。**確かめること: Switch が、リンク断は即時に、端末の停止は MKA の失効（約 6〜7 秒）で気付き、その端末への転送だけを止める。もう一方の端末と RADIUS は影響を受けない。**
 
 観測点は 3.13（lan-a・lan-b・ctl-sw・全機器の状態）。
 
@@ -1508,15 +1514,15 @@ $NR tc qdisc del dev ctl-r root                                   # 終わった
 | E3 固まる | `pkill -STOP -f 'bin/rd-supplicant.*terminal-a'` | 20 秒 | `pkill -CONT -f 'bin/rd-supplicant.*terminal-a'` | UP |
 | E4 リンク断 | `$NS ip link set lan-a down` | 4 秒、次に 30 秒 | `$NS ip link set lan-a up` | **DOWN** |
 | E5 端末側の IF 断 | `$NA ip link set access0 down` | 20 秒 | `$NA ip link set access0 up` | **DOWN** |
-| E6 認証の EAPOL だけ欠落 | 下のコマンド | 40 秒 | `$NS nft list table bridge rdlab_fault \| grep counter; $NS nft delete table bridge rdlab_fault` | UP |
+| E6 認証の EAPOL だけ欠落 | 下のコマンド | 40 秒 | `$NS nft list table netdev rdlab_fault \| grep counter; $NS nft delete table netdev rdlab_fault` | UP |
 | E7 端末 B の強制終了 | `pkill -KILL -f 'bin/rd-supplicant.*terminal-b'` | 15 秒 | T2 で起動して `1` | UP |
 
 ```bash
 # E6。規則を入れて 5 秒後に T1 で 4（再接続）を押す。Logoff も新しい認証も Switch に届かない
-$NS nft 'table bridge rdlab_fault { chain p { type filter hook prerouting priority -400; policy accept; ether type 0x888e @ll,120,8 != 5 counter drop; }; }'
+$NS nft 'table netdev rdlab_fault { chain i { type filter hook ingress device "lan-a" priority -510; policy accept; ether type 0x888e @ll,120,8 != 5 counter drop; }; }'
 ```
 
-**操作 3**〔T6〕障害の 10 秒後に、Switch が開けたままのポートで平文が通らないことを見る
+**操作 3**〔T6〕障害の 10 秒後に、平文が通らないことと、転送が止まっていることを見る
 
 ```bash
 $NS bash $OBS snap $X.snap; $NB python3 $SF access0 $A_MAC plain 10; $NA python3 $SF access0 $B_MAC plain 10
@@ -1525,19 +1531,19 @@ $NS bash $OBS diff $X.snap | tee $X-plain.txt;  $NA ip -br link show type macsec
 
 **操作 4**〔T5〕3.13 の終わりの操作
 
-| 条件（予行） | 端末 A | 端末 B が気付くまで | ポート A | RADIUS | 解除の後 |
+| 条件（予行 2026-12-21、1 回ずつ） | 端末 A | A への転送が止まるまで | A の認可 | 端末 B | 解除の後 |
 | --- | --- | --- | --- | --- | --- |
-| E1 | 片付けて終了。Logoff なし | 7.2 秒 | **開いたまま** | 気付かない | `1` から 7.0 秒で `sa-ready` |
-| E2 | macsec0 と SA が**カーネルに残る** | 5.5 秒（それまで ping は通る） | **開いたまま** | 気付かない | **戻らない**。macsec0 を消すと戻る |
-| E3 | 表示もカーネルも変わらない | 5.5 秒 | 開いたまま | 気付かない | 4 秒後に A も SA を消し、6.0 秒で自動復帰 |
-| E4 4 秒 | リンク DOWN を表示せず、SA はそのまま | 気付かない | 開いたまま | 気付かない | 0.2 秒で通信が戻る |
-| E4 20 秒 | 6.4 秒で SA が消える | 5.2 秒 | 開いたまま | 気付かない | 2.4 秒で自動復帰 |
-| E5 20 秒 | 6.2 秒で SA が消える | 5.2 秒 | 開いたまま | 気付かない | 2.2 秒で自動復帰 |
-| E6 触らない 35 秒 | 変化なし | 変化なし | 開いたまま | 気付かない | — |
-| E6 再接続あり | 30 秒でタイムアウト | 6 秒 | **開いたまま**（Logoff が届かない） | 要求なし | `1` で復帰 |
-| E7 | 6.5 秒で A が B の喪失に気付く | — | ポート B は開いたまま | 気付かない | E2 と同じ |
+| E1 | 片付けて終了。Logoff なし | 6.2 秒（MKA の失効） | 残る | `sa-ready` のまま | `1` から 6.7 秒で復帰 |
+| E2 | macsec0 と SA が**カーネルに残る** | 7.1 秒 | 残る | 同上 | **戻らない**。A は `authenticated-waiting-mka` のままで、Switch の転送は約 6 秒の許可と 2 秒の停止をくり返す。macsec0 を消すと戻る |
+| E3 20 秒 | 表示もカーネルも変わらない | 5.5 秒 | 残る | 同上 | 9.5 秒で自動復帰 |
+| E4 4 秒 | SA は残る | 0.2 秒（リンク断） | **取り消し** | 同上 | 操作なしで再認証し、6.6 秒で復帰 |
+| E4 20 秒 | 6.1 秒で SA が消える | 0.2 秒以内 | **取り消し** | 同上 | 5.5 秒で復帰（再認証） |
+| E5 20 秒 | 7.9 秒で SA が消える | 0.2 秒 | **取り消し** | 同上 | 4.7 秒で復帰（再認証） |
+| E6 再接続あり | 30 秒でタイムアウトし `disconnected` | 再接続の操作から約 5 秒（Logoff は届かず、MKA の失効で止まる） | 残る | 同上 | `1` で復帰 |
+| E7 | `sa-ready` のまま | B への転送が 7.2 秒で止まる | B の認可は残る | — | E2 と同じ（B の macsec0） |
 
-- E4・E5 の発生の直後に、カーネルは `macsec0` を `LOWERLAYERDOWN` にする（`macsec_notify`）が、KaY も rd-supplicant もそれを使わない。SA が消えるのは、あくまで MKA Life Time の後
+- リンク断では Switch が認可を取り消すので、抜いた隙に別の機器をつないでも、認証からやり直しになる
+- E1〜E3・E7 では、プロセスの停止から失効までの間、カーネルの SA が残っている端末との通信は続くことがある（E2・E3 で 5.4〜6.8 秒）
 
 **操作 5**〔T1、T6〕復帰。E2・E7 で 60 秒待っても `sa-ready` にならなければ、`3` → `0` の後に次を行い、起動し直して `1`。**消さずに戻ったか、消して戻ったかを分けて書く**
 
@@ -1555,7 +1561,7 @@ $NA ip link del macsec0                       # E7 では $NB
 
 ### TC-REL-005 MKA の対向喪失と鍵更新中の MKA の欠落
 
-開始状態: **P2**。A が鍵サーバー。`I=TC-REL-005`。**確かめること: リンクは UP、ポートは開いたままで、鍵の管理だけ・データだけが止まる。誰が気付くか。**
+開始状態: **P2**。`I=TC-REL-005`。**確かめること: リンクは UP、認可はそのままで、端末 A と Switch の間の鍵の管理だけ・データだけが止まる。誰が気付くか。**
 
 | 観測点 | フィルタ | 捕捉する時間 | ファイル |
 | --- | --- | --- | --- |
@@ -1572,44 +1578,42 @@ python3 $T/mka_pcap.py k0.pcap | tee k0-mka.txt | tail -7
 
 **操作 2**〔T5〕3.13 の観測を `X=k2 D=60` で始める。**操作 3**〔T6〕障害を起こす（前に `mark fault`）
 
-| サブケース | `RULE=` | 長さ |
+| サブケース | `fault` の引数（端末→Switch、Switch→端末） | 長さ |
 | --- | --- | --- |
-| K1 | `'ether type 0x888e'` | 4 秒 |
-| K2 | `'ether type 0x888e'` | 20 秒 |
-| K3 | `'ether type 0x888e'`。規則を入れる直前に、鍵の更新の契機（下） | 4 秒、次に 10 秒 |
-| K4 | `'ether type 0x88e5'`（MACsec のデータだけ） | 20 秒 |
-| K5 | `'iifname "lan-a" ether type 0x888e'`（A→B だけ） | 20 秒 |
-| K6 | `'iifname "lan-b" ether type 0x888e'`（B→A だけ） | 20 秒 |
-| K7 | `'iifname "lan-a"'`（A→B の全フレーム） | 20 秒 |
+| K1 | `"$MKA" "$MKA"` | 4 秒 |
+| K2 | `"$MKA" "$MKA"` | 20 秒 |
+| K3 | `"$MKA" "$MKA"`。規則を入れる直前に、鍵の更新の契機（下） | 4 秒、次に 10 秒 |
+| K4 | `'ether type 0x88e5' 'ether type 0x88e5'`（MACsec のデータだけ） | 20 秒 |
+| K5 | `"$MKA" "$NONE"`（端末 A→Switch だけ） | 20 秒 |
+| K6 | `"$NONE" "$MKA"`（Switch→端末 A だけ） | 20 秒 |
+| K7 | `'meta length > 0' "$NONE"`（端末 A→Switch の全フレーム） | 20 秒 |
 
 ```bash
-# K3 だけ: AN=$($NA ip macsec show macsec0 | sed -n 's/.*TXSC.* on SA //p' | tr -d ' '); $NA ip macsec set macsec0 tx sa $AN pn 3221225728 on
-RULE='ether type 0x888e'; SEC_DOWN=20
-mark fault; $NS nft "table bridge rdlab_fault { chain f { type filter hook forward priority -10; policy accept; $RULE counter drop; }; }"
-sleep $SEC_DOWN; $NS nft list table bridge rdlab_fault | grep counter | tee $X-counter.txt
-$NS nft delete table bridge rdlab_fault; mark clear
+# K3 だけ: AN=$($NS ip macsec show macsec-a | sed -n 's/.*TXSC.* on SA //p' | tr -d ' '); $NS ip macsec set macsec-a tx sa $AN pn 3221225728 on
+mark fault; fault "$MKA" "$MKA"
+sleep 20; unfault; mark clear
 ```
 
-- `counter packets` が 1 以上 = 障害が本当に起きた。規則は中継点（forward）にあるので、**lan-a には写り、lan-b には写らない**。これで「送っていない」のではなく「届いていない」と言える
+- `counter packets` が 1 以上 = 障害が本当に起きた。入口で落とすフレームは **lan-a の捕捉に写る**（捕捉は規則より先）。出口で落とすフレームは lan-a に写らないので、カウンタで確かめる
+- 障害は A のリンクだけに起こす。**B のリンク（`B state`・`switch sa_b`）が変わらないこと**も毎回見る
 
-**操作 4**〔T5〕3.13 の終わりの操作。確認する機能: MKA Life Time、SA の削除、復帰
+**操作 4**〔T5〕3.13 の終わりの操作。確認する機能: MKA Life Time、SA の削除、転送の停止、復帰
 
-| 条件（予行） | 端末 B の SA が消えるまで | 端末 A の SA が消えるまで | ping の途切れ | 解除から SA の復活まで | ポート・リンク |
-| --- | --- | --- | --- | --- | --- |
-| K1 4 秒 | 消えない | 消えない | なし | — | 変化なし |
-| K2 20 秒 | 7.1 秒 | 6.7 秒 | 16.1 秒 | 2.6 秒 | 変化なし |
-| （参考）10 秒 | 6.7 秒 | 6.5 秒 | 6.0 秒 | 2.2 秒 | 変化なし |
-| K3 4 秒 | 消えない。更新は解除の後に行われた | 同左 | なし | — | 変化なし |
-| K3 10 秒 | 5.3 秒 | 6.3 秒（新しい RX SA ができた後に消えた） | 7.2 秒 | 2.2 秒（AN は 1 つ飛んだ） | 変化なし |
-| K4 20 秒 | **誰も気付かない** | 同左。`sa-ready` のまま | 20.8 秒 | —（SA は消えない） | 変化なし |
-| K5 20 秒 | 5.2 秒 | 10.4 秒 | 17.2 秒（両方向） | 2.4 秒 | 変化なし |
-| K6 20 秒 | 11.5 秒 | 6.5 秒 | 16.1 秒（両方向） | 2.5 秒 | 変化なし |
-| K7 20 秒 | 5.2 秒 | 10.2 秒 | 22.3 秒（両方向） | 2.2 秒 | 変化なし |
+| 条件（予行 2026-12-21、1 回ずつ） | 転送が止まるまで（Switch） | 端末 A の SA が消えるまで | 解除から復帰まで | 端末 B・認可・リンク |
+| --- | --- | --- | --- | --- |
+| K1 4 秒 | 止まらない | 消えない | — | 変化なし |
+| K2 20 秒 | 5.5 秒 | 6.7 秒 | 3.5 秒 | 変化なし |
+| K3 4 秒 | 止まらない | 消えない | — | 変化なし |
+| K3 10 秒 | 6.6 秒 | 6.0 秒 | 2.6 秒 | 変化なし |
+| K4 20 秒 | **誰も気付かない**（通信は 0.0 秒で止まる） | 同左。`sa-ready` のまま | 0.2 秒 | 変化なし |
+| K5 20 秒 | 5.5 秒 | 10.7 秒 | 1.5 秒 | 変化なし |
+| K6 20 秒 | 11.0 秒（通信は 6.1 秒で止まる） | 6.2 秒 | 3.0 秒 | 変化なし |
+| K7 20 秒 | 6.7 秒（通信は 0.0 秒で止まる） | 11.9 秒 | 2.6 秒 | 変化なし |
 
-- K5〜K7 で送信側の検知が約 5 秒遅れるのは、受信側が SA を消して SAK Use を載せなくなり、送信側の KaY がその MKPDU を捨てるので、そこから寿命の 6 秒が始まるため（`ieee802_1x_kay_decode_mkpdu`）。`$X-mka-b.txt` の `SAKUse` が消える時刻と、OSS ログの次の行で確かめる
+- K5〜K7 で送信側の検知が約 5 秒遅れるのは、受信側が SA を消して SAK Use を載せなくなり、送信側の KaY がその MKPDU を捨てるので、そこから寿命の 6 秒が始まるため（`ieee802_1x_kay_decode_mkpdu`）。lan-a の捕捉の、受信側の `SAKUse` が消える時刻と、OSS ログの次の行で確かめる
 
 ```bash
-grep -h 'stopped sending SAK-USE\|exhaustion' $(ls -t /var/log/rd_lab/supplicant-[AB]-wpa-*.log | head -2) | tail -5 | tee $X-oss.txt
+grep -h 'stopped sending SAK-USE\|exhaustion' $(ls -t /var/log/rd_lab/supplicant-A-wpa-*.log | head -1) $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tail -5 | tee $X-oss.txt
 ```
 
 - K4 で誰も気付かないのは、アプリケーションやデータの死活監視が実装されていないため。**検知できないことが、この条件の結果**
@@ -1629,7 +1633,7 @@ source $RDENV; cd $E
 echo "試行 $TRIAL macsecIF=$($NA ip -br link show type macsec | wc -l) nft=$($NS nft list tables | wc -l) プロセス=$(pgrep -c '^rd-')" >> leftovers.txt
 $NS bash $OBS snap l1.snap > /dev/null
 $NA python3 $SF access0 $B_MAC macsec 1 > /dev/null; $NA python3 $SF access0 $B_MAC plain 1 > /dev/null
-$NS bash $OBS diff l1.snap | grep -E '^[ab] +(macsec|plain)' | sed "s/^/$TRIAL /" >> inject.txt
+$NS bash $OBS diff l1.snap | grep -E '^[ab] +(macsec|plain|data)' | sed "s/^/$TRIAL /" >> inject.txt
 X
 export E RDENV=$T/env.sh
 python3 $T/cycle.py --count 100 --gap 5 --out l1.csv --before "bash $E/before.sh" \
@@ -1646,11 +1650,11 @@ python3 $T/rekey.py --count 20 --side a --gap 15 --out l2.csv | tee l2.txt
 
 ```bash
 cut -d, -f4,5 l1.csv | sort | uniq -c | tee l1-summary.txt;  sed 's/試行 [0-9]* //' leftovers.txt | sort | uniq -c | tee leftovers-summary.txt
-awk '$2=="b" && $5>0' inject.txt | wc -l | tee inject-leak.txt      # ポート B へ出てしまった件数。0 であること
-cut -d, -f3-5 l2.csv | tee l2-an.txt                                 # 結果, 旧 AN, 新 AN
+awk '$2=="b" && $3=="data" && $5>0' inject.txt | wc -l | tee inject-leak.txt      # B へ転送してしまった件数。0 であること
+cut -d, -f5-8 l2.csv | tee l2-an.txt                                 # 結果, もう一方のリンク, 旧 AN, 新 AN
 ```
 
-- 見るところ: `leftovers-summary.txt` が 1 種類だけ（数が変わらない）。`l2-an.txt` が 0→1→2→3→0 と巡り、`旧 SA が残った` がない
+- 見るところ: `leftovers-summary.txt` が 1 種類だけ（数が変わらない）。`l2-an.txt` が 0→1→2→3→0 と巡り、`旧 SA が残った` がなく、もう一方のリンクは全部 `不変`
 
 **判定**: (1) `inject-leak.txt` と `inject.txt` の in、(2) `l2-an.txt`・`l2.txt`。ほかは CHARACTERIZED。 **復旧**: T1 で A を起動し直し、P2 に戻す。
 
@@ -1694,11 +1698,11 @@ sleep 2; kill $(jobs -p); wait;  SWLOG=$(ls -t /var/log/rd_lab/switch-*.log | he
 for o in o1 o3; do
   python3 $T/wire_times.py connect $o.csv --lan-a lan-a.pcap --lan-b lan-b.pcap --radius radius.pcap --switch-log $SWLOG --out $o-wire.csv
   python3 $T/stats.py $o.csv | tee $o-stats.txt
-  python3 $T/stats.py $o-wire.csv S_AUTH_W_ms S_RAD_ms S_RAD_LAST_ms S_AUTHZ_ms S_SAKD_ms S_SA_ms | tee -a $o-stats.txt
+  python3 $T/stats.py $o-wire.csv S_AUTH_W_ms S_RAD_ms S_RAD_LAST_ms S_AUTHZ_ms S_SAKD_ms S_FWD_ms S_SA_ms S_RELAY_ms | tee -a $o-stats.txt
 done
 ```
 
-- 見るところ: `S_AUTH_ms`・`S_KAY_ms`・`S_MKA_ms`・`S_FIRST_ms`・`S_TOTAL_ms` と失敗の数。予行では、回線上の認証（`S_AUTH_W_ms`）は約 22 ミリ秒で、`S_AUTH_ms`（2〜4 秒）の大半は始まるまでの待ち。`S_SAKD_ms` は MKPDU の間隔 2 秒の倍数に近い
+- 見るところ: `S_AUTH_ms`・`S_KAY_ms`・`S_MKA_ms`・`S_FIRST_ms`・`S_TOTAL_ms` と失敗の数。予行（3 回）では、回線上の認証（`S_AUTH_W_ms`）は 15〜17 ミリ秒で、`S_AUTH_ms`（2〜4 秒）の大半は始まるまでの待ち。`S_SAKD_ms` は 2.2〜3.0 秒、SAK の配布から転送の許可（`S_FWD_ms`）は 9〜60 ミリ秒（Switch の確認は 0.2 秒ごと）
 
 **判定**: `o*-stats.txt` に 30 回ずつの統計と失敗の数があること。 **復旧**: 端末を起動し直す。 **実機**: 絶対値は物理 PC でしか測れない。端末と Switch が別の機体になるので、`chronyc tracking` のずれを添える。
 
@@ -1723,13 +1727,13 @@ for d in d1 d2; do python3 $T/wire_times.py connect $d.csv --lan-a lan-a.pcap --
 { python3 $T/stats.py d1.csv D_TERM_ms; python3 $T/stats.py d1-wire.csv S_AUTHZ_ms D_LOGOFF_ms D_LEAK_ms; python3 $T/stats.py d2.csv S_TOTAL_ms; } | tee stats.txt
 ```
 
-- 見るところ: `D_LOGOFF_ms`（Logoff からポートの閉まで）、`D_LEAK_ms`（0 以下なら漏れなし。正なら TC-SEC-003 の不具合の候補）。予行（3 回）: `D_TERM_ms` 43〜54、`D_LOGOFF_ms` 2.0〜2.3、`D_LEAK_ms` −14〜−10、再接続 12.6・14.6 秒
+- 見るところ: `D_LOGOFF_ms`（Logoff から認可の解除まで）、`D_LEAK_ms`（0 以下なら漏れなし。正なら TC-SEC-003 の不具合の候補）。予行（3 回）: `D_TERM_ms` 37〜47、`D_LOGOFF_ms` 0.5〜0.8、`D_LEAK_ms` −4.6〜−0.6、再接続 12.4〜14.6 秒
 
 **判定**: `stats.txt` に 30 回ずつの統計。 **復旧**: TC-PRF-001 と同じ。
 
 ### TC-PRF-003 鍵更新の時間と通信断
 
-開始状態: **P2**。A が鍵サーバー。`I=TC-PRF-003`。捕捉: lan-a・lan-b（TC-PRF-001 の操作 1 の 1 行目）。
+開始状態: **P2**。`I=TC-PRF-003`。SAK はリンクごとなので、A と B のリンクを別々に測る。捕捉: lan-a・lan-b（TC-PRF-001 の操作 1 の 1 行目）。
 
 **操作 1**〔T6〕対照: 更新なしで、同じ ping を 60 秒流す。欠落のうち、更新と関係ない分を知るため
 
@@ -1738,12 +1742,12 @@ $NA ping -D -n -i 0.01 -w 60 -I macsec0 $B_SEC > c-ab.txt & $NB ping -D -n -i 0.
 for d in ab ba; do python3 $MF pingstat c-$d.txt; done | tee control.txt
 ```
 
-**操作 2**〔T6〕U1（鍵サーバー側）と U2（反対側）を 20 回ずつ
+**操作 2**〔T6〕U1（A のリンク。契機は鍵サーバーの Switch）と U2（B のリンク。契機は端末 B）を 20 回ずつ
 
 ```bash
 mkdir -p ping-u1 ping-u2
-python3 $T/rekey.py --count 20 --side a --out u1.csv --keep-ping ping-u1 | tee u1.txt
-python3 $T/rekey.py --count 20 --side b --out u2.csv --keep-ping ping-u2 | tee u2.txt
+python3 $T/rekey.py --count 20 --side a --trigger switch --out u1.csv --keep-ping ping-u1 | tee u1.txt
+python3 $T/rekey.py --count 20 --side b --trigger terminal --out u2.csv --keep-ping ping-u2 | tee u2.txt
 ```
 
 **操作 3**〔T5〕
@@ -1751,10 +1755,10 @@ python3 $T/rekey.py --count 20 --side b --out u2.csv --keep-ping ping-u2 | tee u
 ```bash
 sleep 2; kill $(jobs -p); wait
 for u in u1 u2; do python3 $T/wire_times.py rekey $u.csv --lan-a lan-a.pcap --lan-b lan-b.pcap --out $u-wire.csv
-  python3 $T/stats.py $u.csv a_switch a_retire a_gap b_gap a_rtt_before a_rtt_after; python3 $T/stats.py $u-wire.csv; done | tee stats.txt
+  python3 $T/stats.py $u.csv switch_switch switch_retire a_gap b_gap a_rtt_before a_rtt_after; python3 $T/stats.py $u-wire.csv; done | tee stats.txt
 ```
 
-- 見るところ: `a_switch`（契機から切り替えまで、秒）、`a_retire`（旧 SA の退役まで）、`a_gap`・`b_gap`（ping の最大間隔）、`K_DIST_ms`・`K_SWITCH_*_ms`。予行: 切り替え 4.5 秒、退役 3.0 秒、配布から切り替えは 3〜5 ミリ秒。契機から配布までは MKPDU の周期の待ち
+- 見るところ: `switch_switch`（契機から Switch の切り替えまで、秒）、`switch_retire`（旧 SA の退役まで）、`a_gap`・`b_gap`（ping の最大間隔）、`other_link` が `不変`、`K_DIST_ms`・`K_SWITCH_up_ms`（端末→Switch）・`K_SWITCH_down_ms`。予行（2 回ずつ）: 切り替え 4.6 秒（U1）・5.2〜5.3 秒（U2）、退役 3.0 秒、配布から切り替えは 0.5〜12 ミリ秒。契機から配布までは MKPDU の周期の待ち
 
 **判定**: `stats.txt` に 20 回ずつと、`control.txt`。欠落は [9.1](#91-通信の欠落を数えるとき) に従い、対照と比べて読む。 **復旧**: P2 のまま。
 
@@ -1764,16 +1768,16 @@ for u in u1 u2; do python3 $T/wire_times.py rekey $u.csv --lan-a lan-a.pcap --la
 
 | 区間 | 内容 | `fault_times.py` の行 |
 | --- | --- | --- |
-| T1 | 異常の発生 → 検知 | 端末: `発生→A_state離脱`・`B_state離脱`。リンク: `発生→A_link断`。Switch: なし（RADIUS の再送は Switch のログ） |
-| T2 | 検知 → 通信の遮断 | `発生→ポートA閉`・`発生→ab最後の応答` から T1 を引く（負なら、検知より先に通信が止まった） |
+| T1 | 異常の発生 → 検知 | 端末: `発生→A_state離脱`・`B_state離脱`。リンク: `発生→A_link断`。Switch: `発生→SwitchのA側SA消失`（RADIUS の再送は Switch のログ） |
+| T2 | 検知 → 通信の遮断 | `発生→転送A停止`・`発生→ab最後の応答` から T1 を引く（負なら、検知より先に通信が止まった） |
 | T3 | 検知 → SA の無効化・削除 | `発生→A_SA消失` − T1 |
-| T4 | 解除 → 再認証の完了 | `解除→RADIUS判定`、`解除→ポートA開`（F3・F4 は「なし」） |
+| T4 | 解除 → 再認証の完了 | `解除→RADIUS判定`（F4 は「なし」）、`解除→転送A許可` |
 | T5 | 解除 → MKA の再確立 | `解除→A_sa-ready`、`解除→A_SA復活` |
 | T6 | 解除 → MACsec 通信の復旧 | `解除→ab最初の応答` |
 
 **操作 1**〔T5〕3.13 の観測を始める。F3 は `X=f3 D=800`、F4 は `X=f4 D=600`
 
-**操作 2**〔T6〕F3 と F4 は、端末を触らずに 10 回くり返す
+**操作 2**〔T6〕F2・F3・F4 は、端末を触らずに 10 回くり返す（F4 の `fault`・`unfault` は 3.13）
 
 ```bash
 X=f3; rm -f $X-marks.txt      # 3.13 の mark を定義してから
@@ -1783,12 +1787,11 @@ for i in $(seq 10); do mark fault; $NS ip link set lan-a down; sleep 30; $NS ip 
 ```bash
 X=f4; rm -f $X-marks.txt
 for i in $(seq 10); do
-  mark fault; $NS nft 'table bridge rdlab_fault { chain f { type filter hook forward priority -10; policy accept; ether type 0x888e counter drop; }; }'
-  sleep 10; $NS nft delete table bridge rdlab_fault; mark clear; sleep 45
+  mark fault; fault "$MKA" "$MKA"; sleep 10; unfault; mark clear; sleep 45
 done
 ```
 
-**操作 3**〔T3・T1・T2・T6〕F2（Switch の異常終了と再起動）は手で 10 回。毎回 `X=f2-1`、`f2-2`… で 3.13 を `D=80` で行う: T6 `mark fault; pkill -KILL -x rd-switch` → 20 秒後に T3 で起動 → `ready:` が出たら T6 `mark clear` → 5 秒後に T1・T2 で `4`。macsec0 が作り直されるので、`sa-ready` の後に ping を始め直し、最初の応答を T6 とする
+**操作 3**〔T3・T1・T2・T6〕F2（Switch の異常終了と再起動）は手で 10 回。毎回 `X=f2-1`、`f2-2`… で 3.13 を `D=80` で行う: T6 `mark fault; pkill -KILL -x rd-switch` → 20 秒後に T3 で起動 → `ready:` が出たら T6 `mark clear` → 端末は触らない
 
 **操作 4**〔T6〕F1（RADIUS の復旧）は TC-REL-002 の操作 2 のデータを使ってよい。1 回目の接続操作から成功までを計算する（起点は復旧ではなく、復旧の 5 秒後の操作）
 
@@ -1810,26 +1813,31 @@ python3 $T/fault_times.py $X-watch.csv $X-marks.txt --ping ab=$X-ab.txt --ping b
 python3 $T/stats.py $X-times.csv | tee $X-stats.txt
 ```
 
-| 予行（1 回ずつ） | T1 端末 B・A | T2 | T3 | T4 | T5 | T6 |
-| --- | --- | --- | --- | --- | --- | --- |
-| F2 Switch の異常終了 | 13.5・14.5 秒 | ポートの閉は検知より先（7.6 秒） | 0.2 秒以内 | 手動の再接続 | 操作から 7 秒 | — |
-| F3 リンク断 20 秒 | 5.4・6.6 秒（リンクの DOWN は 0.0 秒） | 通信は発生と同時に止まる。ポートは閉じない | 0.2 秒以内 | なし | 2.4・2.6 秒 | 2.3〜2.4 秒 |
-| F4 MKPDU 欠落 10 秒（3 回） | B 6.4〜7.4・A 4.8〜6.0 秒 | SA の削除と同時。ポートは閉じない | 0.2 秒以内 | なし | 2.8〜4.0 秒 | 2.9〜3.9 秒 |
+| 予行（2026-12-21、1 回ずつ） | T1 端末 A | T2（転送の停止は発生から） | T4 | T5 | T6 |
+| --- | --- | --- | --- | --- | --- |
+| F2 Switch の異常終了 | 6.1 秒 | 9.5 秒（通信は 5.8 秒で止まる） | 0.7 秒（自動の再認証） | 3.1・4.7 秒 | 5.1 秒 |
+| F3 リンク断 20 秒 | 6.3 秒（リンクの DOWN は 0.0 秒） | 0.2 秒以内 | 0.1 秒（自動の再認証） | 5.7 秒 | 5.5 秒 |
+| F4 MKPDU 欠落 | 6.9 秒（20 秒の欠落。10 秒は未実施） | 5.5 秒 | なし | 3.5 秒 | 3.9 秒 |
 
 **判定**: `*-stats.txt` に 10 回ずつの最小・中央値・最大と、戻らなかった数。10 回なので P95 は出さない。 **復旧**: 3.13 の後始末。 **実機**: F3 は、NIC のリンク確立の時間が加わるので、ケーブルを抜いて測り直す。
 
 ### TC-PRF-005 MACsec の有無による通信性能
 
-開始状態: **P2**。`I=TC-PRF-005`。**この項目だけ、比較のために Switch の平文の遮断をゆるめる。隔離した環境でだけ行い、必ず元に戻す。** 捕捉はしない（性能に影響するため）。
+開始状態: **P2**。`I=TC-PRF-005`。平文は Switch の物理 NIC の入口で捨てるので、同じ経路では平文を測れない。**Switch の遮断はゆるめず**、比較用に別のケーブルと、平文だけの別のブリッジ（名前空間 `rd-plain`）を足して測る。捕捉はしない（性能に影響するため）。
 
-**操作 1**〔T6・rd-sw〕平文を許す規則を先頭に入れ、その番号を残す
+**操作 1**〔T6〕平文用の経路を作る
 
 ```bash
-$NS nft -a list chain bridge rd_lab forward | tee fw-before.txt
-$NS nft insert rule bridge rd_lab forward iifname '{ "lan-a", "lan-b" }' ether type '{ ip, arp }' accept
-H=$($NS nft -a list chain bridge rd_lab forward | sed -n 's/.*arp.*# handle //p'); echo "handle $H" | tee handle.txt
+ip netns add rd-plain; ip -n rd-plain link add br-plain type bridge; ip -n rd-plain link set br-plain up
+for n in a b; do
+  ip link add access1 netns rd-$n type veth peer name plain-$n netns rd-plain
+  ip -n rd-plain link set plain-$n master br-plain up; ip -n rd-$n link set access1 up
+done
+$NA ip addr add 198.18.50.11/24 dev access1; $NB ip addr add 198.18.50.12/24 dev access1; B_PLAIN=198.18.50.12
 { $NA ip link show macsec0 | grep -o 'mtu [0-9]*'; $NA ethtool -k access0 | grep -E 'segmentation|macsec'; } | tee offload.txt
 ```
+
+- 比べる差には、暗号化のほかに、Switch での復号と再暗号化、nftables の規則の分も入る
 
 **操作 2**〔T5・rd-b〕受信側: `$NB iperf3 -s`（Ctrl-C で止めるまで動く）
 
@@ -1840,7 +1848,7 @@ for i in $(seq 10); do
   $NA iperf3 -c $B_SEC   -t 30 -O 5 -J > tcp-sec-$i.json;    $NA iperf3 -c $B_PLAIN -t 30 -O 5 -J > tcp-plain-$i.json
   $NA iperf3 -c $B_SEC   -t 30 -O 5 -R -J > rev-sec-$i.json; $NA iperf3 -c $B_PLAIN -t 30 -O 5 -R -J > rev-plain-$i.json
   $NA iperf3 -c $B_SEC   -t 30 -O 5 --bidir -J > bi-sec-$i.json; $NA iperf3 -c $B_PLAIN -t 30 -O 5 --bidir -J > bi-plain-$i.json
-  $NA ping -q -i 0.01 -c 1000 -I macsec0 $B_SEC > rtt-sec-$i.txt; $NA ping -q -i 0.01 -c 1000 -I access0 $B_PLAIN > rtt-plain-$i.txt
+  $NA ping -q -i 0.01 -c 1000 -I macsec0 $B_SEC > rtt-sec-$i.txt; $NA ping -q -i 0.01 -c 1000 -I access1 $B_PLAIN > rtt-plain-$i.txt
 done
 ```
 
@@ -1872,17 +1880,11 @@ P
 grep -h rtt rtt-sec-*.txt rtt-plain-*.txt | tee rtt.txt | head
 ```
 
-- 低下率 = (平文 − MACsec) / 平文 × 100。予行（5 秒を 2 回）: MACsec 410・389、平文 21,895・21,407 Mbit/s。**veth の平文は実際の線を通らず、まとめ送りも効くので、この差を実機の差とみなさない**
+- 低下率 = (平文 − MACsec) / 平文 × 100。予行（3 秒を 1 回）: MACsec 242 Mbit/s、平文 35.0 Gbit/s。MACsec は 2 本のリンクで 2 回ずつ暗号化・復号する。**veth の平文は実際の線を通らず、まとめ送りも効くので、この差を実機の差とみなさない**
 
-**復旧**〔T6〕**必ず行う**。T5 の iperf3 も Ctrl-C で止める
+**復旧**〔T6〕T5 の iperf3 を Ctrl-C で止め、`ip netns del rd-plain`（`access1` も消える）。`B_PLAIN=198.18.40.12` に戻す
 
-```bash
-$NS nft delete rule bridge rd_lab forward handle $(awk '{print $2}' handle.txt)
-$NS nft -a list chain bridge rd_lab forward | tee fw-after.txt | diff - fw-before.txt && echo 元どおり
-$NS bash $OBS snap z.snap; $NA python3 $SF access0 $B_MAC plain 10; $NS bash $OBS diff z.snap      # b の plain out が 0
-```
-
-**判定**: `summary.txt` に全条件があり、`元どおり` が出ること。出なければ INCONCLUSIVE とし、Switch を起動し直す。 **実機**: 物理 PC で同じ手順（3.12 の読み替え）。NIC の速度と `ethtool -k` を残す。
+**判定**: `summary.txt` に全条件があること。 **実機**: 端末と Switch に NIC をもう 1 枚ずつ足して、別の Linux ブリッジにつなぐ。`br0` には入れない（`bridge rd_lab` の規則は機体の全ブリッジに効くので、平文用のブリッジは別の名前空間か別の機体に置く）。NIC の速度と `ethtool -k` を残す。
 
 ## 8. 補助スクリプト
 
@@ -1893,14 +1895,14 @@ $NS bash $OBS snap z.snap; $NA python3 $SF access0 $B_MAC plain 10; $NS bash $OB
 | [`env.sh`](../../tests/netns/env.sh) | 各ターミナルの最初 | `source …/env.sh` | なし。変数を定義する | 全部 |
 | [`state_watch.py`](../../tests/netns/state_watch.py) | 全機器の状態の時系列 | `python3 $T/state_watch.py 秒 [--interval 0.2] [--csv F] [--counters F]` | 変化の行。CSV は epoch, utc, device, item, old, new | REL-001〜005、PRF-004 |
 | [`fault_times.py`](../../tests/netns/fault_times.py) | 検知・遮断・復旧の時間 | `python3 $T/fault_times.py WATCH.csv MARKS.txt [--ping 名前=F] [--out F]` | 試行ごとの「発生→」「解除→」の秒数 | 同上 |
-| [`auth-watch.sh`](../../tests/netns/auth-watch.sh) | ポートの開閉の監視 | `$NS sh $T/auth-watch.sh 秒 [間隔]` | 変化と「一度でも開いたポート」 | FUN-001〜003、SEC-003〜007、REL-001・003、PRF-002 |
+| [`auth-watch.sh`](../../tests/netns/auth-watch.sh) | 転送の許可の監視 | `$NS sh $T/auth-watch.sh 秒 [間隔]` | 変化と「一度でも転送を許した仮想 NIC」 | FUN-001〜003、SEC-003〜007、REL-001・003、PRF-002 |
 | [`sa_watch.py`](../../tests/netns/sa_watch.py) | PN・AN・SA の定期取得、併存時間 | `$NA python3 $T/sa_watch.py macsec0 秒 [--interval 0.05] [--csv F]` | SA の変化と併存の秒数。CSV は毎回の PN | FUN-004 |
 | [`mka_pcap.py`](../../tests/netns/mka_pcap.py) | MKPDU の周期と中身 | `python3 $T/mka_pcap.py PCAP [--src MAC] [--summary]` | 1 行 1 MKPDU（間隔、MN、MI、Live、Pot、SAK Use、配布）と集計 | FUN-001・004、SEC-008、REL-001〜005 |
 | [`inject.py`](../../tests/netns/inject.py) | 異常系フレームの生成 | `$NA python3 $T/inject.py access0 種類 [--dst] [--src] [--count] [--pcap F --from MAC] [--flip-sci]` | 送った数と宛先・種別 | SEC-012・014・015 |
 | [`radius_probe.py`](../../tests/netns/radius_probe.py) | 不正な RADIUS 要求、Disconnect-Request | `python3 $T/radius_probe.py --source IP [--server IP] (--secret-file F / --random-secret) [--no-ma] [--disconnect]` | 1 回ごとの応答、応答なし、待ち受けなし | SEC-013、REL-001 |
 | [`mkvariants.sh`](../../tests/netns/mkvariants.sh) | 異常系の証明書と鍵 | `mkvariants.sh 秘密のDIR 出力DIR [c9]` | 変種の名前（C9 は有効期間も） | SEC-004〜006・008 |
 | [`cycle.py`](../../tests/netns/cycle.py) | 接続・切断・再接続のくり返し | `python3 $T/cycle.py --count N --out F [--op reconnect] [--both] [--retries N] [--gap 秒] [--before CMD] [--after CMD]` | 1 試行 1 行の CSV | REL-002・006、PRF-001・002 |
-| [`rekey.py`](../../tests/netns/rekey.py) | 鍵の更新のくり返しと通信断 | `python3 $T/rekey.py --count N --side a/b --out F [--gap 秒] [--keep-ping DIR]` | 1 更新 1 行の CSV | REL-006、PRF-003 |
+| [`rekey.py`](../../tests/netns/rekey.py) | 鍵の更新のくり返しと通信断 | `python3 $T/rekey.py --count N --side a/b [--trigger switch/terminal] --out F [--gap 秒] [--keep-ping DIR]` | 1 更新 1 行の CSV | REL-006、PRF-003 |
 | [`wire_times.py`](../../tests/netns/wire_times.py) | 捕捉から回線上の時刻を取る | `python3 $T/wire_times.py connect/rekey CSV --lan-a P --lan-b P … --out F` | 試行ごとの区間（ミリ秒） | PRF-001〜003 |
 | [`stats.py`](../../tests/netns/stats.py) | 統計 | `python3 $T/stats.py CSV [列…]` | 件数、最小、中央値と 95% 信頼区間、平均、最大、標準偏差、IQR、P95（20 件以上）、P99（100 件以上） | PRF-001〜004 |
 
@@ -1910,20 +1912,24 @@ $NS bash $OBS snap z.snap; $NA python3 $SF access0 $B_MAC plain 10; $NS bash $OB
 
 ## 9. 予行で分かったこと
 
-手順の予行（2026-12-18・19）で見つけた、仕様や設計と違う動作。**試験の正式な判定ではない**。製品のコードは変えていない。設計への追加の候補は[試験設計書 11 章](test-design.md#11-現行実装の制限事項と追加設計候補)にまとめた。
+手順の予行（1〜10 は端末間 MACsec の構成で 2026-12-18・19。11〜14 はスイッチ終端の構成で 2026-12-21）で見つけた、仕様や設計と違う動作。**試験の正式な判定ではない**。「スイッチ終端」の列は 2026-12-21 の予行で見た範囲。設計への追加の候補は[試験設計書 11 章](test-design.md#11-現行実装の制限事項と追加設計候補)にまとめた。
 
-| 番号 | 動作 | 関係する項目 |
-| --- | --- | --- |
-| 1 | **端末を SIGKILL で異常終了させると、再接続できなくなる**。`macsec0` がカーネルに残り、次の起動がそれを使い回すため、SA の作成が失敗する（OSS ログに `link already exists, using it`、`Object exists`）。`ip link del macsec0` で戻る。原因と修正方法は[端末のメニュー操作と障害時の内部動作](../supplicant-operation-and-faults.md)の 5 章 | TC-REL-004 |
-| 2 | CAK のファイルに誤りがあっても、端末は起動時に止まらない。認証が成功してポートが開き、MKA の開始の失敗を約 0.2 秒ごとにログへ出し続ける | なし（対象外） |
-| 3 | `radius.key` と `client.key` は、グループから読める権限（0640）でも読み込まれる | なし（対象外） |
-| 4 | メニュー 0、SIGTERM、異常終了では Logoff を送らず、ポートが開いたまま残る。リンク断でも閉じない | TC-REL-004、全項目の準備 |
-| 5 | Message-Authenticator のない RADIUS 要求には応答しないが、ログに理由が出ない | TC-SEC-013 |
-| 6 | Switch を起動し直しても、端末は自動で再認証せず、通信は手動の再接続まで戻らない | TC-REL-003 |
-| 7 | **両方向に同時に通信すると、鍵の更新や障害がなくても、少数のフレームが失われる**。50 ミリ秒間隔の ping を両方向に 30 秒流すと、2 回で 2,356 個中 28 個が欠け、両端の `rxsc.InPktsLate` の増加の合計も 28 だった。片方向だけなら 589 個中 0。リプレイ保護の窓が 0 なので、順序が少しでも入れ替わったフレームは捨てられる。入れ替わりが起きる理由（複数 CPU での処理と推定）は確かめていない | TC-FUN-004、TC-REL-001〜005、TC-PRF-003〜005 |
-| 8 | 片方向だけの障害では、送れている側の検知が、受け取れない側より約 5 秒遅れる | TC-REL-005 |
-| 9 | MACsec のデータだけが欠けても、誰も検知しない。端末は `sa-ready` のまま | TC-REL-005 |
-| 10 | RADIUS の Accept が失われると、RADIUS のログには許可が残るのに、Switch はポートを開かない | TC-REL-001 |
+| 番号 | 動作 | 関係する項目 | スイッチ終端での状態 |
+| --- | --- | --- | --- |
+| 1 | **端末を SIGKILL で異常終了させると、再接続できなくなる**。`macsec0` がカーネルに残り、次の起動がそれを使い回すため、SA の作成が失敗する（OSS ログに `link already exists, using it`、`Object exists`）。`ip link del macsec0` で戻る。原因と修正方法は[端末のメニュー操作と障害時の内部動作](../supplicant-operation-and-faults.md)の 5 章 | TC-REL-004 | 同じ（11 も参照） |
+| 2 | CAK のファイルに誤りがあっても、端末は起動時に止まらない。認証が成功してポートが開き、MKA の開始の失敗を約 0.2 秒ごとにログへ出し続ける | なし（対象外） | 未確認 |
+| 3 | `radius.key` と `client.key` は、グループから読める権限（0640）でも読み込まれる | なし（対象外） | 未確認 |
+| 4 | メニュー 0、SIGTERM、異常終了では Logoff を送らず、ポートが開いたまま残る。リンク断でも閉じない | TC-REL-004、全項目の準備 | 改善。転送は 6〜7 秒で止まる。リンク断では認可も取り消す |
+| 5 | Message-Authenticator のない RADIUS 要求には応答しないが、ログに理由が出ない | TC-SEC-013 | 未確認 |
+| 6 | Switch を起動し直しても、端末は自動で再認証せず、通信は手動の再接続まで戻らない | TC-REL-003 | 解消。操作なしで再認証して戻る |
+| 7 | **両方向に同時に通信すると、鍵の更新や障害がなくても、少数のフレームが失われる**。50 ミリ秒間隔の ping を両方向に 30 秒流すと、2 回で 2,356 個中 28 個が欠け、両端の `rxsc.InPktsLate` の増加の合計も 28 だった。片方向だけなら 589 個中 0。リプレイ保護の窓が 0 なので、順序が少しでも入れ替わったフレームは捨てられる。入れ替わりが起きる理由（複数 CPU での処理と推定）は確かめていない | TC-FUN-004、TC-REL-001〜005、TC-PRF-003〜005 | 鍵更新の予行で 1 秒あたり 100 個の ping に 0〜5 個の欠け。原因は未確認 |
+| 8 | 片方向だけの障害では、送れている側の検知が、受け取れない側より約 5 秒遅れる | TC-REL-005 | 同じ。端末と Switch の間で起こる |
+| 9 | MACsec のデータだけが欠けても、誰も検知しない。端末は `sa-ready` のまま | TC-REL-005 | 同じ |
+| 10 | RADIUS の Accept が失われると、RADIUS のログには許可が残るのに、Switch はポートを開かない | TC-REL-001 | 同じ |
+| 11 | 端末の macsec0 が残った状態で再接続すると、端末は `authenticated-waiting-mka` のまま、Switch は約 6 秒の許可と 2 秒の停止をくり返す。Switch は、端末の MKPDU と自分の SA だけを見ており、端末のカーネルの SA の失敗は見えない | TC-REL-004 | 新しく見つけた |
+| 12 | `rd-switch` が固まって再開した直後、MKA の失効に気付くまで約 4 秒、転送の許可が戻る。端末の SA は消えているので、通信はなかった | TC-REL-003 | 新しく見つけた |
+| 13 | `br0` だけが止まっても、端末も Switch も気付かない | TC-REL-003 | 新しく見つけた（旧構成では MKA の途絶で気付いた） |
+| 14 | 認可済みのケーブルに別の MAC からフレームを入れると、端末 A の表示が `authenticating` になった。転送と通信は続いた。原因は未確認 | TC-SEC-015 | 新しく見つけた |
 
 ### 9.1 通信の欠落を数えるとき
 
