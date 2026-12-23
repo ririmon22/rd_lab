@@ -27,8 +27,9 @@ import time
 
 from sa_watch import read_sas
 
-LOG_DIR = "/var/log/rd_lab"
-DECISIONS = "/run/rd_lab/radius/decisions.log"
+ROOT = os.environ.get("RD_LAB_ROOT")
+LOG_DIR = os.path.join(ROOT, "logs") if ROOT else "/var/log/rd_lab"
+DECISIONS = os.path.join(ROOT, "run/radius/decisions.log") if ROOT else "/run/rd_lab/radius/decisions.log"
 TERMINALS = {"A": "rd-a", "B": "rd-b"}
 
 
@@ -179,3 +180,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

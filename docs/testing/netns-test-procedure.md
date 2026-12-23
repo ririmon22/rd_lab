@@ -1,10 +1,33 @@
 # 名前空間（netns）環境での試験実施手順書
 
-[試験仕様書](test-specification.md)の 32 件を、Ubuntu 24.04 の 1 台の中に作るネットワーク名前空間で、**人が手で**実施するための手順書。作業者がコマンドを打ち、出力を見て、どの機器のどの機能が働いたかを自分で確かめられるように書く。
+[試験仕様書](test-specification.md)の 32 件を、Ubuntu 24.04 の 1 台の中に作るネットワーク名前空間で、共通の環境操作をスクリプトに任せ、試験条件・観測・判定は人が実施するための手順書。作業者がコマンドを打ち、出力を見て、どの機器のどの機能が働いたかを自分で確かめられるように書く。
 
 - 対象: `feature/switch-terminated-macsec`（製品コードは `622b4a2`）。端末と Switch の間を、アクセスリンクごとに MACsec で保護する構成（スイッチ終端）。`main` の端末間 MACsec の構成には使えない。`rd-radius`、`rd-switch`、`rd-supplicant`
 - 目的・合格基準・不合格時と観測不足時の判断は[試験仕様書](test-specification.md)、障害検知の仕組みは[試験設計書](test-design.md)、性能の測定の定義は[性能試験計画書](performance-plan.md)にある。ここには操作だけを書く
 - **「予行」は、手順とコマンドが動くことの確認で、試験の判定（PASS）ではない**。32 件はどれも正式には NOT_RUN
+
+## 最短の始め方
+
+Ubuntu 24.04 の隔離した試験機で、リポジトリの一番上から一般ユーザーで実行する（試験用の新規作業ディレクトリを用意する）。
+
+```bash
+make dist
+mkdir -p ~/rd-macsec-test
+cp -a build/dist/rd-{radius,switch,supplicant} ~/rd-macsec-test/
+bash tests/netns-kit/export.sh ~/rd-macsec-test/scripts
+cd ~/rd-macsec-test
+sudo bash scripts/lab.sh setup
+sudo bash scripts/lab.sh start
+sudo bash scripts/capture.sh start TC-FUN-001-preview
+sudo bash scripts/lab.sh connect both
+# 10〜20 秒後（sa-ready を確認する）
+sudo bash scripts/lab.sh status
+sudo ip netns exec rd-a ping -c 3 -I macsec0 198.18.30.12
+sudo bash scripts/capture.sh stop TC-FUN-001-preview
+sudo bash scripts/lab.sh collect TC-FUN-001-preview
+```
+
+これは予行であり、TC-FUN-001 の全条件を実施したことにはならない。正式試験は各項目の開始状態・操作・観測点・判定に従う。Switch と RADIUS はバックグラウンドの tmux で稼働する。終了は `sudo bash scripts/lab.sh stop`。秘密鍵・RADIUS共有秘密は従来どおり保護するが、ログ・pcap・試験結果は作業DIRに残す。
 
 ## 目次
 
@@ -61,7 +84,7 @@
 ### 1.1 手順の読み方
 
 - **開始状態** P0・P1・P1x・P2 は[仕様書 2.1](test-specification.md#21-開始状態)。P2 が基準状態（両端 `sa-ready`、3.2）。前の項目が終わった状態をそのまま使ってよいが、書いてある状態であることを最初に確かめる
-- **〔T5・rd-sw〕** は、打つターミナルと名前空間。`$NS` などの接頭辞が名前空間を指定する。1 つのブロックに T5 と T6 の両方があるときは、行末の `# T5` に従う。「操作 1、2…」の順に行う
+- **〔T5・rd-sw〕** は、操作場所（T1〜T4 は tmux の役割、T5・T6 は作業シェル）と名前空間。`$NS` などの接頭辞が名前空間を指定する。1 つのブロックに T5 と T6 の両方があるときは、行末の `# T5` に従う。「操作 1、2…」の順に行う
 - **I=** は証跡の場所の名前（3.4）。変数（`S=`、`X=` など）は、使うターミナルごとに入れる
 - `| tee ファイル` が、出力の保存先。**判定** の行に、仕様書の合格基準の番号と、見るファイルを書く
 - 捕捉は「操作する前に始め、操作の後に 2 秒待って止める」。開始と終了の時刻は pcap の中に残る
@@ -88,86 +111,102 @@
 
 ### 2.2 必要なもの
 
-root で行う。隔離した試験機を使う。名前空間の中だけで通信するので、外のネットワークには試験フレームが出ない。
+Ubuntu 24.04 の隔離した VM/PC。sudo が使える一般ユーザーで開始する。
 
 ```bash
 sudo apt-get install -y iproute2 nftables tcpdump tshark iperf3 iputils-ping python3 binutils openssl ethtool wpasupplicant tmux
 ```
 
-README の手順で `make dist` を行い、`build/dist/rd-radius`、`rd-switch`、`rd-supplicant` ができていること（この手順では、`VERSION` と `MANIFEST.sha256` も使うため、配布用の中身を `/opt` に置く）。
+README の手順で一般ユーザーとして `make dist` を行う（TC-SEC-016 の MANIFEST.sha256 検証があるため、通常の make の出力だけでは不足）。配布物の VERSION と MANIFEST.sha256 を維持する。tar.gz の展開は不要。
 
 ### 2.3 配置（初回だけ）
 
-リポジトリの一番上で、`sudo -i` した root のシェルから行う（`cd <リポジトリ>` を先に行う）。
+リポジトリのトップで実行する。
 
 ```bash
-for r in radius switch supplicant; do rm -rf /opt/rd-$r; cp -r build/dist/rd-$r /opt/; done
-chown -R root:root /opt/rd-radius /opt/rd-switch /opt/rd-supplicant
-install -d -m 0755 /etc/rd_lab /var/log/rd_lab /var/log/rd_lab/evidence   # 既にあれば 0755 に直る。秘密は次の 2 つが 0700/0600 で作る
-scripts/pki.sh init /etc/rd_lab/secrets                      # CA・証明書・RADIUS 共有秘密を作る（値は表示されない。MKA の鍵は作らない）
-tests/netns/mkvariants.sh /etc/rd_lab/secrets /etc/rd_lab/variants   # 試験用の不正な証明書と鍵
-cp /opt/rd-radius/etc/radius.conf.example /etc/rd_lab/radius.conf
-cp /opt/rd-switch/etc/switch.conf.example /etc/rd_lab/switch.conf
-cp /opt/rd-supplicant/etc/terminal-a.conf.example /etc/rd_lab/terminal-a.conf
-cp /opt/rd-supplicant/etc/terminal-b.conf.example /etc/rd_lab/terminal-b.conf
-sed -i 's/^listen_if=.*/listen_if=ctl-r/' /etc/rd_lab/radius.conf
-sed -i -e 's/^port_a=.*/port_a=lan-a/' -e 's/^port_b=.*/port_b=lan-b/' -e 's/^radius_if=.*/radius_if=ctl-sw/' /etc/rd_lab/switch.conf
-sed -i 's/^access_if=.*/access_if=access0/' /etc/rd_lab/terminal-a.conf /etc/rd_lab/terminal-b.conf
+mkdir -p ~/rd-macsec-test
+cp -a build/dist/rd-{radius,switch,supplicant} ~/rd-macsec-test/
+bash tests/netns-kit/export.sh ~/rd-macsec-test/scripts
+cd ~/rd-macsec-test
 ```
+
+既に作業DIRに3役割のフォルダがあるならコピー不要。export.sh は既存 scripts を上書きしない。別の版を試すときは新しい作業DIRに配置する。作業DIRは Git リポジトリ外、空白や特殊文字のないパスを推奨する。
+
+```text
+rd-macsec-test/              ← カレントディレクトリ
+├── rd-radius/
+├── rd-switch/
+├── rd-supplicant/
+├── scripts/                ← export.sh が配備するスクリプトと従来の補助ツール
+├── config/                 ← setup が作成（設定、secrets、variants）
+├── logs/                   ← 全役割のログ
+├── run/                    ← RADIUS decisions.log など
+└── evidence/               ← TC-ID 別の証跡
+```
+
+/opt や /etc/rd_lab に配布物・設定は置かない。実行ファイル・設定・秘密・ログの絶対パスは作業DIRから求める。config/secrets・variants は秘密として保護し、公開しない。
 
 ### 2.4 名前空間と配線（OS を起動するたび）
 
 ```bash
-modprobe macsec
-for n in rd-a rd-b rd-sw rd-r; do ip netns add $n; ip -n $n link set lo up; done
-# ケーブル 1（A—Switch）、ケーブル 2（B—Switch）、ケーブル 3（Switch—RADIUS）
-ip link add access0 netns rd-a address 02:00:00:00:00:0a type veth peer name lan-a netns rd-sw
-ip link add access0 netns rd-b address 02:00:00:00:00:0b type veth peer name lan-b netns rd-sw
-ip link add ctl-sw netns rd-sw type veth peer name ctl-r netns rd-r
-ip -n rd-a link set access0 up;  ip -n rd-b link set access0 up
-ip -n rd-sw link set lan-a up;   ip -n rd-sw link set lan-b up
-ip -n rd-sw link set ctl-sw up;  ip -n rd-r link set ctl-r up
-ip -n rd-sw addr add 192.0.2.2/24 dev ctl-sw
-ip -n rd-r  addr add 192.0.2.1/24 dev ctl-r
-ip -n rd-a  addr add 198.18.40.11/24 dev access0
-ip -n rd-b  addr add 198.18.40.12/24 dev access0
-ip netns exec rd-sw ping -c 1 192.0.2.1        # 「1 received」なら Switch と RADIUS がつながった
+sudo bash scripts/lab.sh setup
 ```
+
+スクリプトが元の配線手順（modprobe、ip netns add、veth、IP 付与、Switch→RADIUS の ping）を順に画面表示して実行する。作成済みの秘密・設定は上書きしない。他の環境の rd-* 名前空間があれば停止するので、旧環境は元の手順で停止してから実行する。
 
 ### 2.5 ターミナルの割り当て
 
-6 つ開く。どれも最初に `sudo -i` し、`source <リポジトリ>/tests/netns/env.sh` を実行する（`$NA` などの変数が入る。[8 章](#8-補助スクリプト)）。
+普段は作業DIRの1つのシェルだけで操作する。待ち受け観測と障害操作等を同時に行う場合は2つの作業シェルを使う。T1〜T4 はもう個別ターミナルを開く必要はない。必要な場合だけダッシュボードを開く。
 
-| ターミナル | 役割 | 名前空間 | 使い方 |
-| --- | --- | --- | --- |
-| 1 | 端末 A | rd-a | `rd-supplicant` のメニューを操作する |
-| 2 | 端末 B | rd-b | 同上 |
-| 3 | Switch | rd-sw | `rd-switch` を動かしたままにする |
-| 4 | RADIUS | rd-r | `rd-radius` を動かしたままにする |
-| 5 | 捕捉・観測 | 主に rd-sw | `tcpdump`、カウンタ、状態の表示 |
-| 6 | 通信・注入 | rd-a / rd-b | `ping`、試験フレームの送信、障害の注入 |
+```bash
+sudo bash scripts/lab.sh attach
+```
 
-コマンドの先頭の `$NA`・`$NB`・`$NS`・`$NR` が、どの名前空間で動かすかを表す（例: `$NA ping …` は端末 A の中の ping）。「T1」は「ターミナル 1」の略。
+tmux のウィンドウ名 A・B・switch・radius が T1〜T4 に対応する。Ctrl-b w で選択、Ctrl-b d で切り離す（役割は停止しない）。以降、T1〜T4 の操作は下表のコマンドで代替できる。変種実行ファイルを用いる試験は、該当ウィンドウで直接コマンドを実行する。
+
+| 手順中の表記 | 普段使う操作 |
+| --- | --- |
+| T1 / T2 の 1（接続） | `lab connect A` / `lab connect B` |
+| T1 / T2 の 2（状態） | `lab menu A 2; lab logs A` / B |
+| T1 / T2 の 3（切断） | `lab disconnect A` / B |
+| T1 / T2 の 4（再接続） | `lab reconnect A` / B |
+| T1 / T2 の 0（終了） | `lab menu A 0` / B |
+| T3 / T4 の起動 | `lab start switch` / `lab start radius` |
+| T3 / T4 の Ctrl-C | `lab signal switch INT` / `lab signal radius INT` |
+| T1〜T4 の画面確認 | `lab logs A` / B / switch / radius |
+| T5 観測、T6 通信・障害操作 | 下記の操作シェル。必要なときだけもう1つ開く |
+
+T5・T6 の詳細手順を実行するシェルでは、作業DIRから `sudo -s` して次を実行する（既に起動中なら再起動しない）。
+
+```bash
+source scripts/env.sh
+```
+
+`lab` は scripts/lab.sh の短縮関数。`$NA` 等は名前空間実行の接頭辞、`$LAB` は作業DIRの絶対パス。試験証跡DIRに移動しても変数は変わらない。tmux の役割ウィンドウで直接コマンドを打つ場合も、起動前に `source scripts/env.sh`（作業DIRが起点）を行う。
 
 ## 3. 共通の操作と判定の規則
 
 ### 3.1 役割の起動
 
-上から順に行い、右の行が出てから次へ進む。
+```bash
+lab start
+```
 
-| ターミナル | コマンド | 待つ行 |
+RADIUS → Switch → B → A の順に起動し、各役割の準備メッセージを待つ。個別再起動や変種設定は `lab start radius raddb=$CONF/raddb-v2` のように指定できる（既に起動している役割は先に停止）。使用する実行コマンドはスクリプトが画面に表示する。具体的には以下のとおり。
+
+| 役割 | 実行コマンド | 待つ行 |
 | --- | --- | --- |
-| 4 | `$NR env FR_LIBRARY_PATH=/nonexistent /opt/rd-radius/bin/rd-radius $CONF/radius.conf` | `Ready to process requests` |
-| 3 | `$NS /opt/rd-switch/bin/rd-switch $CONF/switch.conf` | `ready: embedded hostapd …` |
-| 1 | `$NA /opt/rd-supplicant/bin/rd-supplicant $CONF/terminal-a.conf` | メニュー（`state=disconnected`） |
-| 2 | `$NB /opt/rd-supplicant/bin/rd-supplicant $CONF/terminal-b.conf` | 同上 |
+| RADIUS | `$NR env FR_LIBRARY_PATH=/nonexistent $LAB/rd-radius/bin/rd-radius $CONF/radius.conf` | Ready to process requests |
+| Switch | `$NS $LAB/rd-switch/bin/rd-switch $CONF/switch.conf` | ready: embedded hostapd |
+| A | `$NA $LAB/rd-supplicant/bin/rd-supplicant $CONF/terminal-a.conf` | state=disconnected |
+| B | `$NB $LAB/rd-supplicant/bin/rd-supplicant $CONF/terminal-b.conf` | state=disconnected |
 
-`FR_LIBRARY_PATH=/nonexistent` は、OS に入っている FreeRADIUS の部品を読まず、配布物の部品だけで動くことを保証するため。T1・T2 は数字と Enter で操作する（1 接続、2 状態、3 切断、4 再接続、0 終了）。
+`FR_LIBRARY_PATH=/nonexistent` は配布物の FreeRADIUS 部品だけを使うため。メニュー番号は以前と同じ。起動済みの役割への start は重複起動を防ぐため拒否する。単独で復旧する場合は `lab start A` 等を使う。
 
 ### 3.2 基準状態を作る（両端 `sa-ready`）
 
-1. T2 で `1`、続けて T1 で `1`
-2. 10〜20 秒待ち、T1・T2 で `2`。両方が次のようになればよい
+1. `lab connect both`（B → A）
+2. 10〜20 秒待ち、`lab status`。両方が次のようになればよい
 
 ```text
 status: state=sa-ready
@@ -183,7 +222,7 @@ status: state=sa-ready
 
 ### 3.3 全ポートを閉じた状態を作る
 
-T1・T2 で `3`（切断）。**先に `0`（終了）を押さない**。`0` は切断を Switch に知らせない（EAPOL-Logoff を送らない）ので、MKA が失効するまで約 6〜7 秒は転送の許可と認可が残る。T5 で確かめる。
+`lab disconnect both`（切断）。**先に `0`（終了）を押さない**。`0` は切断を Switch に知らせない（EAPOL-Logoff を送らない）ので、MKA が失効するまで約 6〜7 秒は転送の許可と認可が残る。T5 で確かめる。
 
 ```bash
 $NS nft list set bridge rd_lab forward_ports      # 「elements」の行がなければ全ポートが閉
@@ -193,28 +232,34 @@ $NS nft list set bridge rd_lab forward_ports      # 「elements」の行がな�
 
 ### 3.4 証跡の置き場所
 
-試験ごとに、**T5 と T6 の両方で**次を行う（`I=` の値は各項目の最初にある。やり直しは `I=TC-FUN-001-r2` のように変え、前の結果を消さない）。
+各項目にある I= の値を使い、T5（必要なら T6 にも）で次を実行する。やり直しは -r2 等を付ける。前の結果を消さない。
 
 ```bash
-I=TC-FUN-001; E=$EV/$I; mkdir -p $E; cd $E; date -u +%FT%TZ | tee -a start.txt
+case_begin TC-FUN-001
 ```
 
-- T5・T6 のコマンドの出力は、末尾に `| tee <ファイル名>` を付けて残す
-- T1〜T4 の画面は、自動で `/var/log/rd_lab/` に残る（`supplicant-A-*.log`、OSS の詳細は `supplicant-A-wpa-*.log`、`switch-*.log`、`radius-*.log`）。RADIUS の判定は `/run/rd_lab/radius/decisions.log`
-- 試験の終わりに T5 で集める
+evidence/TC-FUN-001/ が作られ、詳細コマンドの相対出力がこの中に残る。役割の操作は作業DIRからでも、この中からでも `lab` で行える。試験ごとの終了時には以下。
 
 ```bash
-cp -p $(ls -t /var/log/rd_lab/supplicant-A-2*.log | head -1) $(ls -t /var/log/rd_lab/supplicant-B-2*.log | head -1) \
-      $(ls -t /var/log/rd_lab/switch-*.log | head -1) $(ls -t /var/log/rd_lab/radius-*.log | head -1) \
-      /run/rd_lab/radius/decisions.log $E/
-cat /opt/rd-*/VERSION > $E/versions.txt; uname -r >> $E/versions.txt; ip -V >> $E/versions.txt
-bash $RD/tests/check-secrets.sh $CONF/secrets $E      # 「no … found」なら秘密の値は入っていない
-chown -R "${SUDO_USER:-root}:" /var/log/rd_lab           # 一般ユーザーで閲覧・コピー・編集・削除できるようにする
+lab collect "$I"
+cd "$LAB"
 ```
 
-証跡（とくに pcap）はコミットしない。秘密鍵・MSK・CAK・共有秘密の値を記録に書かない。`ip macsec show` の `key` は鍵の識別子で、鍵の値ではない。
+ログ一式と decisions.log は role-logs/、版・環境情報は versions.txt、バイナリのハッシュは binaries.sha256 に保存する。ログは試験開始以前の行も含むため start.txt / end.txt の時刻で対象を区切る。証跡に既知の秘密が含まれていないかを検査するが、漏えいがないことの完全な証明ではない。pcap や秘密はコミットしない。ip macsec show の key は識別子であり鍵そのものではない。
 
 ### 3.5 捕捉の始め方と止め方
+
+標準の3回線（lan-a、lan-b、ctl-sw の RADIUS）をまとめて捕捉する場合:
+
+```bash
+bash "$KIT/capture.sh" start "$I"
+# 試験操作
+bash "$KIT/capture.sh" stop "$I"
+```
+
+個別に開始する場合は `bash "$KIT/capture.sh" start "$I" rd-sw lan-a a.pcap 'ether proto 0x888e'`。同じ名前のファイルは上書きしない。停止はこの試験IDの管理対象 tcpdump だけを対象とする。
+
+以下の試験固有の捕捉は、従来の生コマンドを残す（別のフィルタ・パケット数制限・特定時刻のため）。管理型 capture.sh と手動バックグラウンドジョブの停止を混同しない。
 
 ```bash
 $NS tcpdump -U -n -i lan-a -w lan-a.pcap &      # 始める（「listening on」を待ってから操作する）
@@ -308,7 +353,7 @@ T5:
 V=c1
 $NA tcpdump -U -n -i access0 -w $V-a.pcap &
 $NS bash $OBS snap $V.snap
-wc -l < /run/rd_lab/radius/decisions.log | tee $V-lines.txt
+wc -l < $RUN/radius/decisions.log | tee $V-lines.txt
 $NS sh $T/auth-watch.sh 45 | tee $V-ports.txt        # すぐ次の T1 の操作をする。45 秒で終わる
 ```
 
@@ -316,7 +361,7 @@ T1:
 
 ```bash
 ARGS="bundle=$CONF/variants/c1"
-$NA /opt/rd-supplicant/bin/rd-supplicant $CONF/terminal-a.conf $ARGS     # メニューが出たら 1
+$NA $LAB/rd-supplicant/bin/rd-supplicant $CONF/terminal-a.conf $ARGS     # メニューが出たら 1
 ```
 
 T6（`1` を押して 15 秒後）: `$NA python3 $SF access0 $B_MAC macsec 10; $NA python3 $SF access0 $B_MAC plain 10`
@@ -325,7 +370,7 @@ T5（45 秒たったら）:
 
 ```bash
 $NS bash $OBS diff $V.snap | tee $V-diff.txt
-tail -n +$(( $(cat $V-lines.txt) + 1 )) /run/rd_lab/radius/decisions.log | tee $V-decisions.txt
+tail -n +$(( $(cat $V-lines.txt) + 1 )) $RUN/radius/decisions.log | tee $V-decisions.txt
 sleep 2; kill $(jobs -p); wait
 tcpdump -n -r $V-a.pcap "ether src $A_MAC and ether proto 0x888e and ether[15] = 5" | wc -l    # A が出した MKA の数
 ```
@@ -344,6 +389,8 @@ b        macsec        0        0                                   ← B へ出
 T1 には 30 秒後に `結果=タイムアウト 理由=30 秒以内に成功せず、MKA は開始しない` と `state: authenticating -> disconnected` が出る。終わったら T1 で `0`。
 
 ### 3.10 試験後の復旧（共通）
+
+証跡と異常状態を観測し終えてから、環境を丸ごと初期化してよい場合は `lab reset` で stop → setup → start を行う。秘密・設定・ログ・証跡は保持する。変種で書き換えた設定・配布物は個別手順で正規に戻してから reset を実行する。障害からの自動復旧を評価中には使用しない。
 
 1. T5・T6: `kill $(jobs -p) 2>/dev/null; wait`
 2. 試験用の nft テーブルが残っていないこと: `$NS nft list tables` が `table netdev rd_lab` と `table bridge rd_lab` の 2 行だけ
@@ -372,7 +419,7 @@ T1 には 30 秒後に `結果=タイムアウト 理由=30 秒以内に成功�
 | `access0`、`lan-a`・`lan-b`、`ctl-sw`・`ctl-r` | `ip -br link` で調べた物理 NIC の名前。各 `.conf` も直す |
 | `ip link set … down` | ケーブルを抜く |
 | `$A_MAC`・`$B_MAC` | `cat /sys/class/net/<NIC>/address` の値 |
-| `/etc/rd_lab/secrets` | 役割ごとの分だけを各機体に置く（A に `a/`、B に `b/`、RADIUS に `radius/`、Switch に `switch/`。MKA の鍵のファイルはない） |
+| `$CONF/secrets` | 役割ごとの分だけを各機体に置く（A に `a/`、B に `b/`、RADIUS に `radius/`、Switch に `switch/`。MKA の鍵のファイルはない） |
 | 時刻の比較 | 全機体で `chronyc tracking` を記録し、ずれを見込む |
 
 ### 3.13 障害観測の 1 セット
@@ -392,11 +439,10 @@ TC-REL-001〜005 と TC-PRF-004 で使う。**障害の発生前・発生中・�
 
 ```bash
 X=k2; D=60
-for p in lan-a lan-b ctl-sw; do f=$X-$p.pcap; [ $p = ctl-sw ] && f=$X-radius.pcap; $NS timeout $D tcpdump -U -n -i $p -w $f & done
-$NA ping -D -n -i 0.1 -w $D -I macsec0 $B_SEC > $X-ab.txt &
-$NB ping -D -n -i 0.1 -w $D -I macsec0 $A_SEC > $X-ba.txt &
-python3 $T/state_watch.py $D --csv $X-watch.csv --counters $X-counters.csv | tee $X-watch.txt
+bash "$KIT/watch.sh" "$I" "$X" "$D"
 ```
+
+watch.sh は3回線の pcap、両方向の ping、状態CSVをまとめて保存し、観測終了時に捕捉を止める。T6 側で同じ証跡DIRを使い、障害を注入・解除する。
 
 `state_watch.py` は、0.2 秒ごとに全機器の状態を読み、**変わったときだけ**表示する（読むだけで、何も変えない）。
 
@@ -521,7 +567,7 @@ sleep 1; $NS sh $T/auth-watch.sh 80 0.1 | tee $S-ports.txt
 $NA ip macsec show | tee $S-a-macsec.txt;  $NB ip macsec show | tee $S-b-macsec.txt; $NS ip macsec show | tee $S-sw-macsec.txt     # T5
 $NS bash $OBS snap $S.snap                                                               # T5
 $NA ping -c 5 -I macsec0 $B_SEC | tee $S-ping-ab.txt;  $NB ping -c 5 -I macsec0 $A_SEC | tee $S-ping-ba.txt   # T6
-$NS bash $OBS diff $S.snap | tee $S-diff.txt;  tail -4 /run/rd_lab/radius/decisions.log | tee $S-decisions.txt # T5
+$NS bash $OBS diff $S.snap | tee $S-diff.txt;  tail -4 $RUN/radius/decisions.log | tee $S-decisions.txt # T5
 ```
 
 - 見るところ: `TXSC` と `RXSC` の `state on` と `key`。期待: A と `macsec-a`、B と `macsec-b` の `key`（KI）がそれぞれ同じで、**2 本のリンクの間では違う**。ping は `5 received`。`b data` の out ≥1
@@ -632,7 +678,7 @@ U0 → U1 → U2 の順に、間を 15 秒以上あけて行う。
 
 ```bash
 U=u1; L=a      # u0・u1 は L=a、u2 は L=b（T5 と T6 の両方で入れる）
-wc -l < /run/rd_lab/radius/decisions.log | tee $U-before.txt
+wc -l < $RUN/radius/decisions.log | tee $U-before.txt
 $NS tcpdump -U -n -i lan-$L -w $U-lan.pcap 'ether proto 0x888e or ether proto 0x88e5' &
 ```
 
@@ -660,8 +706,8 @@ sleep 2; kill $(jobs -p); wait
 python3 $T/mka_pcap.py $U-lan.pcap | grep -E 'DistSAK|集計' | tee $U-mka.txt
 for m in $A_MAC $B_MAC; do python3 $MF an $U-lan.pcap $m; done | tee $U-an.txt
 for d in ab ba; do python3 $MF pingstat $U-ping-$d.txt; done | tee $U-pingstat.txt
-wc -l < /run/rd_lab/radius/decisions.log | diff $U-before.txt - && echo 認証は変わらず
-grep -h exhaustion $(ls -t /var/log/rd_lab/switch-*.log /var/log/rd_lab/supplicant-*-wpa-*.log | head -3) | tail -3 | tee $U-oss.txt
+wc -l < $RUN/radius/decisions.log | diff $U-before.txt - && echo 認証は変わらず
+grep -h exhaustion $(ls -t $LOG/switch-*.log $LOG/supplicant-*-wpa-*.log | head -3) | tail -3 | tee $U-oss.txt
 ```
 
 - 期待（U1・U2）: `DistSAK` が Switch の MAC から、新しい AN で出る。`an` の集計が 2 つの AN に分かれる。U0 は出ない
@@ -704,13 +750,13 @@ CELL=ready-3          # 状態-操作
 **操作 4**〔T1、T6〕終わり方を 2 つ試す: `sa-ready` で T1 に Ctrl-D（接続は続く）。`sa-ready` で T6 から次を行う（macsec0 も消える）
 
 ```bash
-pkill -TERM -f 'bin/rd-supplicant.*terminal-a'; sleep 1; $NA ip link show type macsec      # 空になること
+lab signal A TERM; sleep 1; $NA ip link show type macsec      # 空になること
 ```
 
 **操作 5**〔T5〕全部の遷移を抜き出す
 
 ```bash
-grep -h 'state:' $(ls -tr /var/log/rd_lab/supplicant-A-2*.log | tail -5) | sed 's/.*state: //' | sort | uniq -c | tee transitions.txt
+grep -h 'state:' $(ls -tr $LOG/supplicant-A-2*.log | tail -5) | sed 's/.*state: //' | sort | uniq -c | tee transitions.txt
 grep -c 'disconnected -> sa-ready' transitions.txt         # 0 であること
 ```
 
@@ -852,7 +898,7 @@ for v in c1 c2 c7; do echo "== $v"; openssl x509 -noout -subject -dates -in $CON
 
 | 作ってからの時間 | 操作 | 見るところ・期待 |
 | --- | --- | --- |
-| 3 分 | T1: `$NA /opt/rd-supplicant/bin/rd-supplicant $CONF/terminal-a.conf bundle=$CONF/variants/c9` → `1` | 対照。`sa-ready` になる |
+| 3 分 | T1: `$NA $LAB/rd-supplicant/bin/rd-supplicant $CONF/terminal-a.conf bundle=$CONF/variants/c9` → `1` | 対照。`sa-ready` になる |
 | 5〜7 分 | 30 秒ごとに T6: `$NA ping -c 2 -I macsec0 $B_SEC \| tee -a c9-ping.txt` | 期限後も続くかを記録（CHARACTERIZED） |
 | 7 分 | 3.9 の T5 の操作を `V=c9` で始め、T1 で `3` → `1` | `error 10` で拒否される |
 
@@ -874,8 +920,8 @@ for v in c1 c2 c7; do echo "== $v"; openssl x509 -noout -subject -dates -in $CON
 **操作 2**〔T2 → T1、T5〕C10（限界の観測）。T2 の B を `3` → `0` で終了し、B の資格情報を A の場所で使う
 
 ```bash
-$NA /opt/rd-supplicant/bin/rd-supplicant $CONF/terminal-a.conf bundle=$CONF/secrets/b identity=B        # T1。1 を押し、10 秒後に 2
-{ $NS nft list set bridge rd_lab forward_ports; tail -2 /run/rd_lab/radius/decisions.log; } | tee c10.txt    # T5
+$NA $LAB/rd-supplicant/bin/rd-supplicant $CONF/terminal-a.conf bundle=$CONF/secrets/b identity=B        # T1。1 を押し、10 秒後に 2
+{ $NS nft list set bridge rd_lab forward_ports; tail -2 $RUN/radius/decisions.log; } | tee c10.txt    # T5
 ```
 
 - 予行: `accept user=B nas=lan-a` で認証は通る（ポートと端末の組を見ていない、という設計の限界）。事前共有鍵の版では MKA が成立せず `forward_ports` は空だったが、いまの版は接続ごとに鍵を導出するので、**MKA も成立し、B として通信できる見込み**（未実行）。`c10.txt` に転送の有無も残す
@@ -896,7 +942,7 @@ $NA /opt/rd-supplicant/bin/rd-supplicant $CONF/terminal-a.conf bundle=$CONF/secr
 **操作 2**〔T4〕C8。RADIUS を Ctrl-C で止め、期限切れの証明書で起動する。端末は正規のままなので、拒否したのが端末だと分かる
 
 ```bash
-$NR env FR_LIBRARY_PATH=/nonexistent /opt/rd-radius/bin/rd-radius $CONF/radius.conf bundle=$CONF/variants/c8
+$NR env FR_LIBRARY_PATH=/nonexistent $LAB/rd-radius/bin/rd-radius $CONF/radius.conf bundle=$CONF/variants/c8
 ```
 
 **操作 3**〔T1・T5・T6〕`ARGS=""`、`V=c8` で 3.9 を行う。期待: T1 に `err='certificate has expired'`、`TLSアラート送信 理由=certificate expired`
@@ -904,7 +950,7 @@ $NR env FR_LIBRARY_PATH=/nonexistent /opt/rd-radius/bin/rd-radius $CONF/radius.c
 **操作 4**〔T5〕端末の検証の行を集める
 
 ```bash
-grep -hE 'サーバー証明書検証|TLSアラート送信' $(ls -tr /var/log/rd_lab/supplicant-A-2*.log | tail -3) | tee verify.txt
+grep -hE 'サーバー証明書検証|TLSアラート送信' $(ls -tr $LOG/supplicant-A-2*.log | tail -3) | tee verify.txt
 ```
 
 **判定**: (1) `verify.txt`、(2) `*-decisions.txt`、(3) `*-ports.txt`、(4) 3.9 の MKPDU の数。 **復旧**: T4 を正規の設定で起動し直し、A を接続できることを確かめる（対照）。
@@ -916,11 +962,11 @@ grep -hE 'サーバー証明書検証|TLSアラート送信' $(ls -tr /var/log/r
 **操作 1**〔T6〕複製を作り、TLS の版だけを変える（製品の配布物は変えない）
 
 ```bash
-cp -a /opt/rd-supplicant /opt/rd-supplicant-v1
-sed -i 's/tls_disable_tlsv1_2=1 tls_disable_tlsv1_3=0/tls_disable_tlsv1_2=0 tls_disable_tlsv1_3=1/' /opt/rd-supplicant-v1/templates/auth.conf
-cp -a /opt/rd-radius/raddb $CONF/raddb-v2
+cp -a $LAB/rd-supplicant $LAB/rd-supplicant-v1
+sed -i 's/tls_disable_tlsv1_2=1 tls_disable_tlsv1_3=0/tls_disable_tlsv1_2=0 tls_disable_tlsv1_3=1/' $LAB/rd-supplicant-v1/templates/auth.conf
+cp -a $LAB/rd-radius/raddb $CONF/raddb-v2
 sed -i -e 's/tls_min_version = "1.3"/tls_min_version = "1.2"/' -e 's/tls_max_version = "1.3"/tls_max_version = "1.2"/' $CONF/raddb-v2/mods-enabled/eap
-{ grep phase1 /opt/rd-supplicant-v1/templates/auth.conf; grep 'tls_m' $CONF/raddb-v2/mods-enabled/eap; } | tee changes.txt
+{ grep phase1 $LAB/rd-supplicant-v1/templates/auth.conf; grep 'tls_m' $CONF/raddb-v2/mods-enabled/eap; } | tee changes.txt
 ```
 
 **操作 2**〔T1・T4・T5〕V0 → V1 → V2 の順に 3.9 を行う。確認する機能: 端末側と RADIUS 側のそれぞれの制限
@@ -928,7 +974,7 @@ sed -i -e 's/tls_min_version = "1.3"/tls_min_version = "1.2"/' -e 's/tls_max_ver
 | 変種 | 変えるところ |
 | --- | --- |
 | V0（対照） | なし。接続できること |
-| V1 | T1 の実行ファイルを `/opt/rd-supplicant-v1/bin/rd-supplicant` にする |
+| V1 | T1 の実行ファイルを `$LAB/rd-supplicant-v1/bin/rd-supplicant` にする |
 | V2 | T4 を止め、3.1 の RADIUS のコマンドの末尾に `raddb=$CONF/raddb-v2` を付けて起動する。T1 は正規 |
 
 **操作 3**〔T5〕ハンドシェイクの版を見る
@@ -940,7 +986,7 @@ tshark -r $V-a.pcap -Y tls -T fields -e eth.src -e tls.handshake.type -e tls.han
 
 - 見るところ: 2 列目の 1 = ClientHello、2 = ServerHello。期待: V1・V2 に 2 がない。V0 は 2 の行が `0x0304`
 
-**判定**: (1) `v1-tls.txt`・`v2-tls.txt` と 3.9 の証跡、(2) `v0-tls.txt`。 **復旧**: `rm -rf /opt/rd-supplicant-v1 $CONF/raddb-v2`。T4 を正規の設定で起動し直す。
+**判定**: (1) `v1-tls.txt`・`v2-tls.txt` と 3.9 の証跡、(2) `v0-tls.txt`。 **復旧**: `rm -rf $LAB/rd-supplicant-v1 $CONF/raddb-v2`。T4 を正規の設定で起動し直す。
 
 ### TC-SEC-008 MKA の鍵の不一致
 
@@ -956,7 +1002,7 @@ CAK/CKN のファイルはないので、RADIUS が B の Switch 向けに返す
 
 ```bash
 mk() {   # mk 変種 「reply に対する 1 行」: Accept を記録する行の直前に、B だけの書き換えを足す
-  cp -a /opt/rd-radius/raddb $CONF/raddb-$1
+  cp -a $LAB/rd-radius/raddb $CONF/raddb-$1
   sed -i "s|^        rd_lab_accept\$|        if (\&User-Name == \"B\") {\n            update reply {\n                $2\n            }\n        }\n        rd_lab_accept|" $CONF/raddb-$1/sites-enabled/rd_lab
 }
 mk k1 "\&MS-MPPE-Recv-Key := 0x$(printf '22%.0s' $(seq 32))"      # MSK が別の値（CAK も CKN も変わる）
@@ -965,14 +1011,14 @@ mk k3 '\&EAP-Key-Name !* ANY'                                    # EAP-Key-Name 
 ```
 
 ```bash
-for k in k1 k2 k3; do diff /opt/rd-radius/raddb/sites-enabled/rd_lab $CONF/raddb-$k/sites-enabled/rd_lab; done | tee changes.txt
+for k in k1 k2 k3; do diff $LAB/rd-radius/raddb/sites-enabled/rd_lab $CONF/raddb-$k/sites-enabled/rd_lab; done | tee changes.txt
 ```
 
 **操作 2**〔T4・T2・T5〕RADIUS を変種で起動し直し、B を接続して 60 秒見る。確認する機能: 鍵素材の検査、CKN の照合
 
 ```bash
-$NR env FR_LIBRARY_PATH=/nonexistent /opt/rd-radius/bin/rd-radius $CONF/radius.conf raddb=$CONF/raddb-k1   # T4（Ctrl-C で止めてから）
-$NB /opt/rd-supplicant/bin/rd-supplicant $CONF/terminal-b.conf                                # T2。1 を押す
+$NR env FR_LIBRARY_PATH=/nonexistent $LAB/rd-radius/bin/rd-radius $CONF/radius.conf raddb=$CONF/raddb-k1   # T4（Ctrl-C で止めてから）
+$NB $LAB/rd-supplicant/bin/rd-supplicant $CONF/terminal-b.conf                                # T2。1 を押す
 K=k1; $NS tcpdump -U -n -i lan-b -w $K-mka.pcap 'ether proto 0x888e and ether[15] = 5' &      # T5
 $NS bash $OBS snap $K.snap; sleep 60; $NS bash $OBS diff $K.snap | tee $K-diff.txt            # T5
 sleep 2; kill $(jobs -p); wait; python3 $T/mka_pcap.py $K-mka.pcap | tail -5 | tee $K-mka.txt   # T5
@@ -986,7 +1032,7 @@ sleep 2; kill $(jobs -p); wait; python3 $T/mka_pcap.py $K-mka.pcap | tail -5 | t
 ```bash
 $NA ping -c 3 -W 1 -I macsec0 $B_SEC;  $NB ping -c 3 -W 1 -I macsec0 $A_SEC
 $NS bash $OBS snap $K-p.snap; $NA python3 $SF access0 $B_MAC plain 10; $NS bash $OBS diff $K-p.snap | tee $K-plain-diff.txt
-grep -c 'Computed ICV is not equal' $(ls -t /var/log/rd_lab/supplicant-B-wpa-*.log | head -1) $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tee $K-icv.txt
+grep -c 'Computed ICV is not equal' $(ls -t $LOG/supplicant-B-wpa-*.log | head -1) $(ls -t $LOG/switch-*.log | head -1) | tee $K-icv.txt
 ```
 
 - 期待: T1 は `sa-ready` のまま、T2 は SA がない。ICV 不一致は k1・k2 とも 0（どちらも CKN が違い、ICV の検証の前に捨てる）
@@ -1170,7 +1216,7 @@ sleep 2; kill $(jobs -p); wait; grep -c -a RDLAB-T10 $X-up.pcap                 
 | --- | --- | --- | --- |
 | ctl-r（RADIUS） | `udp port 1812` | 操作 1〜3（約 40 秒） | `radius.pcap` |
 
-**操作 1**〔T5・rd-r〕`wc -l < /run/rd_lab/radius/decisions.log | tee lines0.txt; $NR tcpdump -U -n -i ctl-r -w radius.pcap 'udp port 1812' &`
+**操作 1**〔T5・rd-r〕`wc -l < $RUN/radius/decisions.log | tee lines0.txt; $NR tcpdump -U -n -i ctl-r -w radius.pcap 'udp port 1812' &`
 
 **操作 2**〔T6・rd-sw〕1 か所ずつ変えた要求を 3 回ずつ送る。確認する機能: Message-Authenticator、共有秘密、NAS の登録。共有秘密の値は表示されない
 
@@ -1189,8 +1235,8 @@ $NS ip addr del 192.0.2.3/24 dev ctl-sw
 **操作 3**〔T5〕届いたうえで答えなかったことを見る
 
 ```bash
-sleep 2; kill $(jobs -p); wait; tcpdump -n -r radius.pcap | tee radius.txt; wc -l < /run/rd_lab/radius/decisions.log | diff lines0.txt - && echo 行数は変わらず
-grep -hE 'Dropping packet|unknown client' $(ls -t /var/log/rd_lab/radius-*.log | head -1) | tail -6 | tee drop.txt
+sleep 2; kill $(jobs -p); wait; tcpdump -n -r radius.pcap | tee radius.txt; wc -l < $RUN/radius/decisions.log | diff lines0.txt - && echo 行数は変わらず
+grep -hE 'Dropping packet|unknown client' $(ls -t $LOG/radius-*.log | head -1) | tail -6 | tee drop.txt
 ```
 
 - `radius.txt` に N2〜N4 の要求があり、応答がないこと。N3 は `invalid Message-Authenticator!`、N4 は `unknown client` の行。予行では **N2 は理由の行が出なかった**
@@ -1254,7 +1300,7 @@ $NS timeout 6 tcpdump -U -n -i lan-a -w base.pcap & sleep 1; $NA ping -c 3 -I ma
 $NB tcpdump -U -n -i access0 -w b.pcap &
 $NS tcpdump -U -n -i macsec-a -w sw-up.pcap &
 $NS bash $OBS snap s0;  $NS ip -s macsec show macsec-a | python3 $MF stats /dev/stdin | tr ' ' '\n' > s0.txt
-grep -c 'Computed ICV' $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tee icv0.txt
+grep -c 'Computed ICV' $(ls -t $LOG/switch-*.log | head -1) | tee icv0.txt
 ```
 
 **操作 2**〔T6・rd-a〕送信元だけを書き換えて送る。確認する機能: ポート単位の許可の範囲、鍵を持たない機器の排除
@@ -1271,7 +1317,7 @@ $NA python3 $T/inject.py access0 pcap-mka    --pcap base.pcap --from $A_MAC --sr
 ```bash
 $NS bash $OBS diff s0 | tee diff.txt
 $NS ip -s macsec show macsec-a | python3 $MF stats /dev/stdin | tr ' ' '\n' > s1.txt; diff s0.txt s1.txt | tee stats-diff.txt
-grep -c 'Computed ICV' $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tee icv1.txt
+grep -c 'Computed ICV' $(ls -t $LOG/switch-*.log | head -1) | tee icv1.txt
 sleep 2; kill $(jobs -p); wait
 tcpdump -n -e -r b.pcap 'ether src 02:00:00:00:00:99' | awk '$2 ~ /:99$/ {print $2,$4}' | sort | uniq -c | tee reached.txt
 tcpdump -n -e -r sw-up.pcap 'ether src 02:00:00:00:00:99' | wc -l | tee up.txt
@@ -1293,11 +1339,11 @@ tcpdump -n -e -r sw-up.pcap 'ether src 02:00:00:00:00:99' | wc -l | tee up.txt
 **操作 1**〔T6〕改変した複製を作る
 
 ```bash
-for n in 02 03 04; do cp -a /opt/rd-supplicant /opt/rd-supplicant-st$n; done
-printf X >> /opt/rd-supplicant-st02/bin/rd-supplicant
-sed -i 's/macsec_integ_only=0/macsec_integ_only=1/' /opt/rd-supplicant-st03/templates/kay.conf
-sed -i 's/macsec_replay_protect=1/macsec_replay_protect=0/' /opt/rd-supplicant-st04/templates/kay.conf
-for n in "" -st02 -st03 -st04; do echo "== rd-supplicant$n"; (cd /opt/rd-supplicant$n && sha256sum -c --quiet MANIFEST.sha256 2>&1 && echo OK); done | tee manifest.txt
+for n in 02 03 04; do cp -a $LAB/rd-supplicant $LAB/rd-supplicant-st$n; done
+printf X >> $LAB/rd-supplicant-st02/bin/rd-supplicant
+sed -i 's/macsec_integ_only=0/macsec_integ_only=1/' $LAB/rd-supplicant-st03/templates/kay.conf
+sed -i 's/macsec_replay_protect=1/macsec_replay_protect=0/' $LAB/rd-supplicant-st04/templates/kay.conf
+for n in "" -st02 -st03 -st04; do echo "== rd-supplicant$n"; (cd $LAB/rd-supplicant$n && sha256sum -c --quiet MANIFEST.sha256 2>&1 && echo OK); done | tee manifest.txt
 ```
 
 - 期待: 配布物は `OK`、st02 は `bin/rd-supplicant: FAILED`、st03・st04 は `templates/kay.conf: FAILED`（変化したことの証拠）
@@ -1305,7 +1351,7 @@ for n in "" -st02 -st03 -st04; do echo "== rd-supplicant$n"; (cd /opt/rd-supplic
 **操作 2**〔T1〕ST ごとに接続する。ST-01 は先に T6 で `bash -c 'exec -a rdlab-st01-unapproved sleep infinity' &`（`pgrep -af rdlab-st01` で確かめる）
 
 ```bash
-$NA /opt/rd-supplicant-st03/bin/rd-supplicant $CONF/terminal-a.conf      # ST-00・01 は /opt/rd-supplicant。1 を押し、sa-ready の後に 2
+$NA $LAB/rd-supplicant-st03/bin/rd-supplicant $CONF/terminal-a.conf      # ST-00・01 は $LAB/rd-supplicant。1 を押し、sa-ready の後に 2
 ```
 
 **操作 3**〔T5、T6〕受け入れられたかと、回線上の姿を残す
@@ -1315,20 +1361,20 @@ ST=st03
 for p in lan-a lan-b; do $NS tcpdump -U -n -i $p -w $ST-$p.pcap & done                # T5
 $NA ping -c 5 -p 52444c41422d543037 -I macsec0 $B_SEC | tee $ST-ping.txt             # T6
 sleep 2; kill $(jobs -p); wait; for p in lan-a lan-b; do echo "== $p"; python3 $MF tci $ST-$p.pcap RDLAB-T07; done | tee $ST-tci.txt   # T5
-{ $NA ip macsec show; $NB ip macsec show; $NS nft list set bridge rd_lab forward_ports; tail -1 /run/rd_lab/radius/decisions.log; } | tee $ST-state.txt   # T5
+{ $NA ip macsec show; $NB ip macsec show; $NS nft list set bridge rd_lab forward_ports; tail -1 $RUN/radius/decisions.log; } | tee $ST-state.txt   # T5
 ```
 
 - 予行（ST-03）: lan-a の A の送信は `E=0 C=0` で目印が読め、Switch は受け入れて転送した。lan-b では Switch が暗号化し直すので `E=1 C=1` で読めない。ST-04 は `replay off` になるが、暗号化は続く。終わったら T1 で `3` → `0`
 
-**操作 4**〔T1、T6〕ST-06: ST-00 で `sa-ready` にした後、ST-01 のプロセスを動かし、`echo '# rdlab-st06' >> /opt/rd-supplicant/templates/kay.conf`。0・60・300 秒後に `forward_ports`、T1・T2 の `2`、ping を残す
+**操作 4**〔T1、T6〕ST-06: ST-00 で `sa-ready` にした後、ST-01 のプロセスを動かし、`echo '# rdlab-st06' >> $LAB/rd-supplicant/templates/kay.conf`。0・60・300 秒後に `forward_ports`、T1・T2 の `2`、ping を残す
 
 **判定**: ST ごとに `manifest.txt` などで変化を示せて、結果を記録できたら CHARACTERIZED。
 **復旧**〔T6〕:
 
 ```bash
-pkill -f rdlab-st01; rm -rf /opt/rd-supplicant-st02 /opt/rd-supplicant-st03 /opt/rd-supplicant-st04
-sed -i '/^# rdlab-st06$/d' /opt/rd-supplicant/templates/kay.conf
-(cd /opt/rd-supplicant && sha256sum -c --quiet MANIFEST.sha256 && echo OK)
+pkill -f rdlab-st01; rm -rf $LAB/rd-supplicant-st02 $LAB/rd-supplicant-st03 $LAB/rd-supplicant-st04
+sed -i '/^# rdlab-st06$/d' $LAB/rd-supplicant/templates/kay.conf
+(cd $LAB/rd-supplicant && sha256sum -c --quiet MANIFEST.sha256 && echo OK)
 ```
 
 **実機で行う分（ST-05）**: 名前空間は全部が同じ OS なので作れない。(1) 端末 A を Ubuntu 24.04 のライブ USB で起動し、`DEPENDS.txt` のパッケージ、同じ配布物、`terminal-a.conf`、秘密バンドル `a/` を置く。(2) `uname -a`・`/etc/os-release`・`findmnt /` で元の OS と違うことを示す。(3) 操作 2・3 を行う。(4) 置いた秘密を消し、元の OS で起動する。
@@ -1357,17 +1403,17 @@ $NR timeout 110 tcpdump -U -n -i ctl-r -w $X-radius-r.pcap 'udp port 1812' &    
 
 | サブケース | 障害 | 起こすコマンド（前に `mark fault`） | 解くコマンド（後に `mark clear`） | Switch–RADIUS のリンク |
 | --- | --- | --- | --- | --- |
-| R1 | プロセスの停止 | `pkill -INT -x rd-radius` | T4 で 3.1 の起動 | UP |
+| R1 | プロセスの停止 | `lab signal radius INT` | T4 で 3.1 の起動 | UP |
 | R2 | ケーブル 3 のリンク断 | `$NR ip link set ctl-r down` | `$NR ip link set ctl-r up` | **DOWN** |
 | R4 | リンク UP のまま、要求が届かない | `$NR nft 'table inet rdlab_fault { chain i { type filter hook input priority 0; udp dport 1812 counter drop; }; }'` | `$NR nft list table inet rdlab_fault \| grep counter; $NR nft delete table inet rdlab_fault` | UP |
-| R5 | プロセスが固まる | `pkill -STOP -x rd-radius` | `pkill -CONT -x rd-radius` | UP |
+| R5 | プロセスが固まる | `lab signal radius STOP` | `lab signal radius CONT` | UP |
 | R6 | Accept だけが届かない | `$NR nft 'table inet rdlab_fault { chain o { type filter hook output priority 0; udp sport 1812 @th,64,8 2 counter drop; }; }'` | R4 と同じ | UP |
 
 **操作 3**〔T6〕障害の直後（端末はまだ触らない）。確認する機能: 既存の認可の維持（リース）、既存の MACsec 通信
 
 ```bash
 { $NA ping -c 5 -i 0.2 -I macsec0 $B_SEC; $NB ping -c 5 -i 0.2 -I macsec0 $A_SEC; $NS nft list set bridge rd_lab forward_ports; } | tee $X-existing.txt
-grep -hE 'RADIUS|send\[' $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tail -3         # 何も増えないこと
+grep -hE 'RADIUS|send\[' $(ls -t $LOG/switch-*.log | head -1) | tail -3         # 何も増えないこと
 ```
 
 - 期待: ping は通る。**Switch のログに変化がない**（認証の要求がなければ、Switch は RADIUS に何も送らず、障害にも気付かない）
@@ -1379,8 +1425,8 @@ grep -hE 'RADIUS|send\[' $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tail 
 ```bash
 tcpdump -tt -n -r $X-radius.pcap | tee $X-radius.txt                                          # Switch が出した要求と応答の時刻
 tcpdump -tt -n -r $X-radius-r.pcap | tee $X-radius-r.txt                                       # RADIUS に届いた要求
-grep -h '段階=RADIUS 要求\|send\[RADIUS\|No response' $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tail -8 | tee $X-switch.txt
-grep -h 'state:\|タイムアウト' $(ls -t /var/log/rd_lab/supplicant-A-2*.log | head -1) | tail -5 | tee $X-a.txt
+grep -h '段階=RADIUS 要求\|send\[RADIUS\|No response' $(ls -t $LOG/switch-*.log | head -1) | tail -8 | tee $X-switch.txt
+grep -h 'state:\|タイムアウト' $(ls -t $LOG/supplicant-A-2*.log | head -1) | tail -5 | tee $X-a.txt
 ```
 
 - 見るところ: 同じ id の要求が、最初から 3 秒、6 秒、12 秒の間隔で再送されること（hostapd の `radius_client_retransmit`）。`radius-r.txt` に届いているかで、「届かない」と「答えない」を分ける
@@ -1401,7 +1447,7 @@ grep -h 'state:\|タイムアウト' $(ls -t /var/log/rd_lab/supplicant-A-2*.log
 ```bash
 modprobe sch_netem; $NR tc qdisc add dev ctl-r root netem delay 500ms                        # T6。準備
 $NS sh $T/auth-watch.sh 45 | tee r3-ports.txt                                                   # T5
-$NS tcpdump -l -n -i ctl-sw -c 1 'udp src port 1812 and udp[8] = 11' && pkill -KILL -x rd-radius; date -u +%T.%3N   # T6。すぐ T1 で 1
+$NS tcpdump -l -n -i ctl-sw -c 1 'udp src port 1812 and udp[8] = 11' && lab signal radius KILL; date -u +%T.%3N   # T6。すぐ T1 で 1
 $NR tc qdisc del dev ctl-r root                                                                 # T6。終わったら必ず消す
 ```
 
@@ -1429,9 +1475,9 @@ $NR python3 $T/radius_probe.py --source 192.0.2.1 --server 192.0.2.2 --secret-fi
 **操作 2**〔T6〕(a) 停止中に一度失敗してから戻す、を 10 回。確認する機能: 復旧の後の再認証
 
 ```bash
-RAD="$NR env FR_LIBRARY_PATH=/nonexistent /opt/rd-radius/bin/rd-radius $CONF/radius.conf"
+RAD="$NR env FR_LIBRARY_PATH=/nonexistent $LAB/rd-radius/bin/rd-radius $CONF/radius.conf"
 for i in $(seq 10); do
-  pkill -INT -x rd-radius; sleep 2
+  lab signal radius INT; sleep 2
   python3 $T/cycle.py --count 1 --gap 0 --out down-$i.csv            # 止めた状態で接続 → 30 秒で失敗する
   $RAD > radius-$i.log 2>&1 < /dev/null &                             # 起動
   sleep 5
@@ -1449,12 +1495,12 @@ done
 
 ```bash
 for k in down up ctl; do echo "== $k"; tail -qn +2 $k-*.csv | cut -d, -f2,4,5 | sort | uniq -c; done | tee summary.txt
-grep -h 'No EAP session matching state' /run/rd_lab/radius/decisions.log | tail | tee stale.txt      # 停止前の古い要求への応答
+grep -h 'No EAP session matching state' $RUN/radius/decisions.log | tail | tee stale.txt      # 停止前の古い要求への応答
 ```
 
 - 見るところ: `summary.txt` の列は、件数、何回目（attempt）、結果、理由。予行（3 回）では、復帰までが 5.3・5.3・48.6 秒で、最後は 1 回目が失敗した回
 
-**判定**: (1) `summary.txt`（`up` と `ctl` の成功が 10 ずつ）。1 回目の成功率と (c) は CHARACTERIZED。 **復旧**: `pkill -INT -x rd-radius`。T4・T1 を 3.1 のとおり起動し直す。
+**判定**: (1) `summary.txt`（`up` と `ctl` の成功が 10 ずつ）。1 回目の成功率と (c) は CHARACTERIZED。 **復旧**: `lab signal radius INT`。T4・T1 を 3.1 のとおり起動し直す。
 
 ### TC-REL-003 Switch の停止・異常終了・再起動
 
@@ -1475,11 +1521,11 @@ for n in a:"$NA" b:"$NB"; do ${n#*:} timeout 45 tcpdump -U -n -i access0 -Q in -
 
 | サブケース | 起こすコマンド（前に `mark fault`） | 解くコマンド（後に `mark clear`） |
 | --- | --- | --- |
-| S1 正常停止 | `pkill -TERM -x rd-switch` | T3 で起動 |
-| S2 異常終了 | `pkill -KILL -x rd-switch` | T3 で起動 |
+| S1 正常停止 | `lab signal switch TERM` | T3 で起動 |
+| S2 異常終了 | `lab signal switch KILL` | T3 で起動 |
 | S3 再起動 | S2 の 20 秒後に T3 で起動し、**端末を触らずに 60 秒待つ**（起動直後の `forward_ports` が空のことも見る） | — |
 | S6 転送だけ停止 | `$NS ip link set br0 down` | `$NS ip link set br0 up` |
-| S7 固まる | `pkill -STOP -x rd-switch` | `pkill -CONT -x rd-switch` |
+| S7 固まる | `lab signal switch STOP` | `lab signal switch CONT` |
 
 **操作 3**〔T6〕17 秒後（閉じた後）に注入する。S6 では行わない
 
@@ -1492,7 +1538,7 @@ $NS nft list chain bridge rd_lab forward | tee $X-chain.txt         # rd-switch 
 
 ```bash
 grep -c -a RDLAB-PROBE $X-a-in.pcap $X-b-in.pcap | tee $X-marker.txt                       # 0 と 0
-grep -hE 'stopping|stopped|lease refresh|リースの更新' $(ls -t /var/log/rd_lab/switch-*.log | head -2) | tail -5 | tee $X-switch.txt
+grep -hE 'stopping|stopped|lease refresh|リースの更新' $(ls -t $LOG/switch-*.log | head -2) | tail -5 | tee $X-switch.txt
 ```
 
 | 条件（予行 2026-12-21、`ff153c6`、1 回ずつ） | 転送が止まるまで | 端末の SA が消えるまで | リンク | 起動・再開の後 |
@@ -1509,7 +1555,7 @@ grep -hE 'stopping|stopped|lease refresh|リースの更新' $(ls -t /var/log/rd
 **操作 6**〔T5・T6〕**S5（認証の途中）**: TC-REL-001 の操作 7 と同じ遅延を入れ、T5 で `$NS sh $T/auth-watch.sh 15 | tee s5-ports.txt`。次の行を T6 で実行し、すぐ T1 で `1`
 
 ```bash
-$NS tcpdump -l -n -i ctl-sw -c 1 'udp src port 1812 and udp[8] = 11' && pkill -KILL -x rd-switch; date -u +%T.%3N
+$NS tcpdump -l -n -i ctl-sw -c 1 'udp src port 1812 and udp[8] = 11' && lab signal switch KILL; date -u +%T.%3N
 $NR tc qdisc del dev ctl-r root                                   # 終わったら必ず消す
 ```
 
@@ -1531,13 +1577,13 @@ $NR tc qdisc del dev ctl-r root                                   # 終わった
 
 | サブケース | 起こすコマンド（前に `mark fault`） | 長さ | 解くコマンド（後に `mark clear`） | リンク |
 | --- | --- | --- | --- | --- |
-| E1 正常終了 | `pkill -TERM -f 'bin/rd-supplicant.*terminal-a'` | 15 秒 | T1 で起動して `1` | UP |
-| E2 強制終了 | `pkill -KILL -f 'bin/rd-supplicant.*terminal-a'` | 15 秒 | 同上 | UP |
-| E3 固まる | `pkill -STOP -f 'bin/rd-supplicant.*terminal-a'` | 20 秒 | `pkill -CONT -f 'bin/rd-supplicant.*terminal-a'` | UP |
+| E1 正常終了 | `lab signal A TERM` | 15 秒 | T1 で起動して `1` | UP |
+| E2 強制終了 | `lab signal A KILL` | 15 秒 | 同上 | UP |
+| E3 固まる | `lab signal A STOP` | 20 秒 | `lab signal A CONT` | UP |
 | E4 リンク断 | `$NS ip link set lan-a down` | 4 秒、次に 30 秒 | `$NS ip link set lan-a up` | **DOWN** |
 | E5 端末側の IF 断 | `$NA ip link set access0 down` | 20 秒 | `$NA ip link set access0 up` | **DOWN** |
 | E6 認証の EAPOL だけ欠落 | 下のコマンド | 40 秒 | `$NS nft list table netdev rdlab_fault \| grep counter; $NS nft delete table netdev rdlab_fault` | UP |
-| E7 端末 B の強制終了 | `pkill -KILL -f 'bin/rd-supplicant.*terminal-b'` | 15 秒 | T2 で起動して `1` | UP |
+| E7 端末 B の強制終了 | `lab signal B KILL` | 15 秒 | T2 で起動して `1` | UP |
 
 ```bash
 # E6。規則を入れて 5 秒後に T1 で 4（再接続）を押す。Logoff も新しい認証も Switch に届かない
@@ -1570,7 +1616,7 @@ $NS bash $OBS diff $X.snap | tee $X-plain.txt;  $NA ip -br link show type macsec
 **操作 5**〔T1、T6〕復帰。E2・E7 で 60 秒待っても `sa-ready` にならなければ、`3` → `0` の後に次を行い、起動し直して `1`。**消さずに戻ったか、消して戻ったかを分けて書く**
 
 ```bash
-grep -hE 'link already exists|Object exists' $(ls -t /var/log/rd_lab/supplicant-A-wpa-*.log | head -1) | tail -3 | tee $X-oss.txt
+grep -hE 'link already exists|Object exists' $(ls -t $LOG/supplicant-A-wpa-*.log | head -1) | tail -3 | tee $X-oss.txt
 $NA ip link del macsec0                       # E7 では $NB
 ```
 
@@ -1635,7 +1681,7 @@ sleep 20; unfault; mark clear
 - K5〜K7 で送信側の検知が約 5 秒遅れるのは、受信側が SA を消して SAK Use を載せなくなり、送信側の KaY がその MKPDU を捨てるので、そこから寿命の 6 秒が始まるため（`ieee802_1x_kay_decode_mkpdu`）。lan-a の捕捉の、受信側の `SAKUse` が消える時刻と、OSS ログの次の行で確かめる
 
 ```bash
-grep -h 'stopped sending SAK-USE\|exhaustion' $(ls -t /var/log/rd_lab/supplicant-A-wpa-*.log | head -1) $(ls -t /var/log/rd_lab/switch-*.log | head -1) | tail -5 | tee $X-oss.txt
+grep -h 'stopped sending SAK-USE\|exhaustion' $(ls -t $LOG/supplicant-A-wpa-*.log | head -1) $(ls -t $LOG/switch-*.log | head -1) | tail -5 | tee $X-oss.txt
 ```
 
 - K4 で誰も気付かないのは、アプリケーションやデータの死活監視が実装されていないため。**検知できないことが、この条件の結果**
@@ -1657,7 +1703,7 @@ $NS bash $OBS snap l1.snap > /dev/null
 $NA python3 $SF access0 $B_MAC macsec 1 > /dev/null; $NA python3 $SF access0 $B_MAC plain 1 > /dev/null
 $NS bash $OBS diff l1.snap | grep -E '^[ab] +(macsec|plain|data)' | sed "s/^/$TRIAL /" >> inject.txt
 X
-export E RDENV=$T/env.sh
+export E RDENV=$KIT/env.sh
 python3 $T/cycle.py --count 100 --gap 5 --out l1.csv --before "bash $E/before.sh" \
   --after 'ip netns exec rd-a ping -c 3 -i 0.2 -I macsec0 198.18.30.12 | grep received' | tee l1.txt
 ```
@@ -1685,7 +1731,7 @@ cut -d, -f5-8 l2.csv | tee l2-an.txt                                 # 結果, �
 5 件とも CHARACTERIZED（合格の線がない）。区間・時計・反復数・統計の定義は[性能試験計画書](performance-plan.md)。始める前に、条件を残す。
 
 ```bash
-{ nproc; uname -r; cat /opt/rd-supplicant/VERSION; uptime; chronyc tracking; ethtool -k $(ls /sys/class/net | head -1) | grep -c on; } 2>&1 | tee env.txt
+{ nproc; uname -r; cat $LAB/rd-supplicant/VERSION; uptime; chronyc tracking; ethtool -k $(ls /sys/class/net | head -1) | grep -c on; } 2>&1 | tee env.txt
 ```
 
 ### TC-PRF-001 開通時間と区間の内訳
@@ -1716,7 +1762,7 @@ python3 $T/cycle.py --count 30 --out o1.csv | tee o1.txt
 **操作 4**〔T5〕区間を計算する
 
 ```bash
-sleep 2; kill $(jobs -p); wait;  SWLOG=$(ls -t /var/log/rd_lab/switch-*.log | head -1)
+sleep 2; kill $(jobs -p); wait;  SWLOG=$(ls -t $LOG/switch-*.log | head -1)
 for o in o1 o3; do
   python3 $T/wire_times.py connect $o.csv --lan-a lan-a.pcap --lan-b lan-b.pcap --radius radius.pcap --switch-log $SWLOG --out $o-wire.csv
   python3 $T/stats.py $o.csv | tee $o-stats.txt
@@ -1744,7 +1790,7 @@ python3 $T/cycle.py --count 30 --op reconnect --out d2.csv     # D2 再接続
 **操作 3**〔T5〕
 
 ```bash
-sleep 2; kill $(jobs -p); wait;  SWLOG=$(ls -t /var/log/rd_lab/switch-*.log | head -1)
+sleep 2; kill $(jobs -p); wait;  SWLOG=$(ls -t $LOG/switch-*.log | head -1)
 for d in d1 d2; do python3 $T/wire_times.py connect $d.csv --lan-a lan-a.pcap --lan-b lan-b.pcap --radius radius.pcap --switch-log $SWLOG --out $d-wire.csv; done
 { python3 $T/stats.py d1.csv D_TERM_ms; python3 $T/stats.py d1-wire.csv S_AUTHZ_ms D_LOGOFF_ms D_LEAK_ms; python3 $T/stats.py d2.csv S_TOTAL_ms; } | tee stats.txt
 ```
@@ -1813,7 +1859,7 @@ for i in $(seq 10); do
 done
 ```
 
-**操作 3**〔T3・T1・T2・T6〕F2（Switch の異常終了と再起動）は手で 10 回。毎回 `X=f2-1`、`f2-2`… で 3.13 を `D=80` で行う: T6 `mark fault; pkill -KILL -x rd-switch` → 20 秒後に T3 で起動 → `ready:` が出たら T6 `mark clear` → 端末は触らない
+**操作 3**〔T3・T1・T2・T6〕F2（Switch の異常終了と再起動）は手で 10 回。毎回 `X=f2-1`、`f2-2`… で 3.13 を `D=80` で行う: T6 `mark fault; lab signal switch KILL` → 20 秒後に T3 で起動 → `ready:` が出たら T6 `mark clear` → 端末は触らない
 
 **操作 4**〔T6〕F1（RADIUS の復旧）は TC-REL-002 の操作 2 のデータを使ってよい。1 回目の接続操作から成功までを計算する（起点は復旧ではなく、復旧の 5 秒後の操作）
 
@@ -1910,11 +1956,23 @@ grep -h rtt rtt-sec-*.txt rtt-plain-*.txt | tee rtt.txt | head
 
 ## 8. 補助スクリプト
 
+作業DIRの scripts/ にエクスポートされる共通操作:
+
+| スクリプト | 用途 |
+| --- | --- |
+| [export.sh](../../tests/netns-kit/export.sh) | 試験用スクリプトのみの配備 |
+| [lab.sh](../../tests/netns-kit/lab.sh) | setup / start / connect / disconnect / reconnect / menu / status / logs / signal / begin / collect / reset / stop |
+| [capture.sh](../../tests/netns-kit/capture.sh) | TCPdump の開始・終了と pcap の保存 |
+| [watch.sh](../../tests/netns-kit/watch.sh) | 障害前後の pcap・両方向 ping・状態の一括観測 |
+| [env.sh](../../tests/netns-kit/env.sh) | パス・アドレス・名前空間の共通変数 |
+
+計測用の既存スクリプトは scripts/helpers/ 以下に配備される。下のリンクはリポジトリ内のソースを指す。
+
 人の手では、時間の精度や同じ条件のくり返しが得られない所だけに使う。**判定はしない**（出力を見て、人が判定する）。どれも鍵の値を表示しない。中身は短く、先頭に使い方と限界が書いてある。
 
 | ファイル | 使う場面 | 実行の形 | 出力 | 使う項目 |
 | --- | --- | --- | --- | --- |
-| [`env.sh`](../../tests/netns/env.sh) | 各ターミナルの最初 | `source …/env.sh` | なし。変数を定義する | 全部 |
+| [`env.sh`](../../tests/netns-kit/env.sh) | 各ターミナルの最初 | `source scripts/env.sh` | なし。変数を定義する | 全部 |
 | [`state_watch.py`](../../tests/netns/state_watch.py) | 全機器の状態の時系列 | `python3 $T/state_watch.py 秒 [--interval 0.2] [--csv F] [--counters F]` | 変化の行。CSV は epoch, utc, device, item, old, new | REL-001〜005、PRF-004 |
 | [`fault_times.py`](../../tests/netns/fault_times.py) | 検知・遮断・復旧の時間 | `python3 $T/fault_times.py WATCH.csv MARKS.txt [--ping 名前=F] [--out F]` | 試行ごとの「発生→」「解除→」の秒数 | 同上 |
 | [`auth-watch.sh`](../../tests/netns/auth-watch.sh) | 転送の許可の監視 | `$NS sh $T/auth-watch.sh 秒 [間隔]` | 変化と「一度でも転送を許した仮想 NIC」 | FUN-001〜003、SEC-003〜007、REL-001・003、PRF-002 |
@@ -1964,15 +2022,13 @@ grep -h rtt rtt-sec-*.txt rtt-plain-*.txt | tee rtt.txt | head
 
 ## 10. 環境の片付け
 
-全部の試験が終わったら行う。**先に証跡を `$EV` から別の場所へ移す**。
-
 ```bash
-# T1・T2 で 3 → 0、T3・T4 で Ctrl-C をしてから
-pgrep -af 'rd-radius|rd-switch|rd-supplicant|iperf3'          # 何も出ないこと
-for n in rd-a rd-b rd-sw rd-r; do ip netns del $n; done        # 中の NIC・nft の規則・MACsec IF も消える
-ip netns list; ip -br link                                     # rd- で始まる名前空間と veth が残っていないこと
-rm -rf /etc/rd_lab/variants /etc/rd_lab/raddb-v2 /run/rd_lab
-rm -rf /opt/rd-supplicant-st0? /opt/rd-supplicant-v1
+lab collect "$I"   # 最後の試験の証跡を集めた後
+cd "$LAB"
+lab stop
+ip netns list
 ```
 
-もう試験をしないときは、`rm -rf /etc/rd_lab/secrets` で秘密も消す。続けるときは残してよい（2.4 から始める）。
+stop はこの作業DIRが作成した名前空間内と専用 tmux セッションのみ停止する。配布物・設定・ログ・証跡は保持し、次回は setup → start から再開できる。手動で作った試験変種は各項目の復旧手順に従って消す。
+
+秘密を含む作業DIRを廃棄する場合は、必要な証跡を退避し、秘密・変種の管理方針に従って処分する。

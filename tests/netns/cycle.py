@@ -23,9 +23,12 @@ import subprocess
 import threading
 import time
 
+ROOT = os.environ.get("RD_LAB_ROOT")
+BIN = os.path.join(ROOT, "rd-supplicant/bin/rd-supplicant") if ROOT else "/opt/rd-supplicant/bin/rd-supplicant"
+CONF = os.path.join(ROOT, "config") if ROOT else "/etc/rd_lab"
 SUPPLICANT = {
-    "a": ("rd-a", "/opt/rd-supplicant/bin/rd-supplicant", "/etc/rd_lab/terminal-a.conf"),
-    "b": ("rd-b", "/opt/rd-supplicant/bin/rd-supplicant", "/etc/rd_lab/terminal-b.conf"),
+    "a": ("rd-a", BIN, os.path.join(CONF, "terminal-a.conf")),
+    "b": ("rd-b", BIN, os.path.join(CONF, "terminal-b.conf")),
 }
 PEER = "198.18.30.12"
 # 列名: 端末 A のログの行に現れる文字列。試行を始めてから最初の 1 行の時刻を取る。
@@ -207,3 +210,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
